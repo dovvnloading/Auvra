@@ -151,6 +151,28 @@ describe('app dialogs', () => {
     }
   });
 
+  it('contains body-targeted keys after focus is lost', async () => {
+    const editorKeys: string[] = [];
+    const onKey = (event: KeyboardEvent) => editorKeys.push(event.key);
+    window.addEventListener('keydown', onKey);
+    try {
+      render(<AppDialogHost />);
+      let answer: Promise<boolean> = Promise.resolve(true);
+      act(() => { answer = appConfirm('Delete?', { danger: true }); });
+      const cancel = screen.getByRole('button', { name: 'Cancel' });
+      expect(cancel).toHaveFocus();
+      cancel.blur();
+      fireEvent.keyDown(document.body, { key: 'Delete' });
+      expect(cancel).toHaveFocus();
+      cancel.blur();
+      fireEvent.keyDown(document.body, { key: 'Escape' });
+      await expect(answer).resolves.toBe(false);
+      expect(editorKeys).toEqual([]);
+    } finally {
+      window.removeEventListener('keydown', onKey);
+    }
+  });
+
   it('restores focus to a surviving editor root when the opener disappears', async () => {
     const { rerender } = render(<div id="root"><button key="opener">Delete me</button><AppDialogHost key="dialogs" /></div>);
     const root = document.getElementById('root');
@@ -161,7 +183,15 @@ describe('app dialogs', () => {
     fireEvent.click(screen.getByRole('button', { name: 'OK' }));
     await expect(answer).resolves.toBe(true);
     expect(root).toHaveFocus();
-    expect(root).not.toHaveAttribute('tabindex');
+    expect(root).toHaveAttribute('tabindex', '-1');
+    const next = document.createElement('button');
+    root?.append(next);
+    try {
+      next.focus();
+      expect(root).not.toHaveAttribute('tabindex');
+    } finally {
+      next.remove();
+    }
   });
 
   it('shows queued dialogs one at a time, oldest first', async () => {

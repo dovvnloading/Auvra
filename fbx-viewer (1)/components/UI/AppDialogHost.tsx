@@ -23,11 +23,19 @@ const restoreFocus = (previous: HTMLElement | null) => {
     // The confirmed action may have removed its initiating control.
     const fallback = document.getElementById('root') ?? document.body;
     if (fallback.closest('[inert], [hidden]')) return;
-    const tabIndex = fallback.getAttribute('tabindex');
+    if (fallback.hasAttribute('tabindex')) {
+        fallback.focus({ preventScroll: true });
+        return;
+    }
+    // Chromium blurs a focused non-interactive element if its tabindex is removed.
+    // Keep the temporary programmatic focus target until the user moves away.
     fallback.setAttribute('tabindex', '-1');
+    const release = () => {
+        if (fallback.getAttribute('tabindex') === '-1') fallback.removeAttribute('tabindex');
+    };
     fallback.focus({ preventScroll: true });
-    if (tabIndex === null) fallback.removeAttribute('tabindex');
-    else fallback.setAttribute('tabindex', tabIndex);
+    if (document.activeElement === fallback) fallback.addEventListener('blur', release, { once: true });
+    else release();
 };
 
 const AppDialogForm: React.FC<{ request: AppDialogRequest }> = ({ request }) => {
@@ -126,8 +134,27 @@ const AppDialogSession: React.FC<{ request: AppDialogRequest }> = ({ request }) 
     }, []);
 
     useLayoutEffect(() => {
-        if (overlayRef.current) focusInitial(overlayRef.current, true);
-    }, [request.id]);
+        const overlay = overlayRef.current;
+        if (!overlay) return;
+        focusInitial(overlay, true);
+        // Clicking non-interactive text or losing focus can leave document.body as
+        // the key target without a focusin event. Do not let those keys reach the editor.
+        const guardKey = (event: KeyboardEvent) => {
+            if (event.target instanceof Node && overlay.contains(event.target)) return;
+            event.preventDefault();
+            event.stopPropagation();
+            if (event.type === 'keydown') {
+                if (event.key === 'Escape') cancelDialog(request);
+                else focusInitial(overlay);
+            }
+        };
+        document.addEventListener('keydown', guardKey, true);
+        document.addEventListener('keyup', guardKey, true);
+        return () => {
+            document.removeEventListener('keydown', guardKey, true);
+            document.removeEventListener('keyup', guardKey, true);
+        };
+    }, [request]);
 
     return (
         <div
@@ -151,7 +178,11 @@ const AppDialogSession: React.FC<{ request: AppDialogRequest }> = ({ request }) 
                 }
             }}
             onKeyUp={(event) => event.stopPropagation()}
-            onPointerDown={(event) => event.stopPropagation()}
+            onPointerDown={(event) => {
+                event.stopPropagation();
+                // A click on the scrim is not an action and must not drop focus.
+                if (event.target === event.currentTarget) event.preventDefault();
+            }}
             onPointerUp={(event) => event.stopPropagation()}
             onClick={(event) => event.stopPropagation()}
         >
