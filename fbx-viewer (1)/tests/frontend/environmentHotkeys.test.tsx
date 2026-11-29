@@ -318,7 +318,9 @@ describe('Environment Delete/Backspace ownership', () => {
   it('rejects deletion during a transform and retains the selection after its own coordinate update', () => {
     renderHook(() => useEnvironmentHotkeys(configFor('paint')));
     const { mounted, props, onTypesChange } = mountFoliageView();
-    const gizmo = findGizmo(mounted.result.current);
+    const tree = mounted.result.current;
+    if (!isValidElement(tree)) throw new Error('Expected the synchronous foliage viewport element');
+    const gizmo = findGizmo(tree);
     expect(gizmo?.onMouseDown).toBeTypeOf('function');
     act(() => gizmo!.onMouseDown!());
     expect(press('Delete').defaultPrevented).toBe(true);
