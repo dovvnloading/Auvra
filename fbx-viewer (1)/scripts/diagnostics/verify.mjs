@@ -492,6 +492,7 @@ const EXEMPT = new Map(Object.entries({
   'runtime/splineRegistry.ts': 'pure-derived-state',
   'components/Environment/splineEditing.ts': 'pure-derived-state',
   'components/Environment/splineTerrain.ts': 'pure-utility',
+  'components/Environment/brushPointer.ts': 'input-adapter',
   'components/Environment/gizmoPointer.ts': 'input-adapter',
   'runtime/patrolPath.ts': 'hot-loop',
   'runtime/scripting/scriptSplines.ts': 'pure-utility',
