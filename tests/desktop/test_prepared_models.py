@@ -6,7 +6,7 @@ import os
 from pathlib import Path
 import tempfile
 import unittest
-from unittest import mock
+import unittest.mock
 
 from Auvra.desktop.assets import AssetUpload
 from Auvra.desktop.prepared_models import PreparedModelStore
@@ -53,7 +53,7 @@ class PreparedModelPublicationTests(unittest.TestCase):
                 raise PermissionError("model is locked")
             return replace(source, destination)
 
-        with mock.patch("Auvra.desktop.prepared_models.os.replace", side_effect=refuse_payload):
+        with unittest.mock.patch("Auvra.desktop.prepared_models.os.replace", side_effect=refuse_payload):
             with self.assertRaises(PermissionError):
                 self.store.ingest(KEY, upload)
         reopened = self.reopen()
@@ -74,7 +74,7 @@ class PreparedModelPublicationTests(unittest.TestCase):
                 raise OSError("publication interrupted")
             return replace(source, destination)
 
-        with mock.patch("Auvra.desktop.prepared_models.os.replace", side_effect=refuse_payload):
+        with unittest.mock.patch("Auvra.desktop.prepared_models.os.replace", side_effect=refuse_payload):
             with self.assertRaises(OSError):
                 self.store.ingest(KEY, upload)
         self.assertEqual(model.read_bytes(), OLD)
@@ -91,20 +91,20 @@ class PreparedModelPublicationTests(unittest.TestCase):
                         replace(source, destination)
                     raise SystemExit("simulated process interruption")
 
-                with mock.patch("Auvra.desktop.prepared_models.os.replace", side_effect=interrupt):
+                with unittest.mock.patch("Auvra.desktop.prepared_models.os.replace", side_effect=interrupt):
                     with self.assertRaises(SystemExit):
                         self.store.ingest(KEY, self.upload(NEW))
                 self.assertEqual(self.reopen().read(KEY), expected)
 
     def test_failed_flush_never_publishes_staged_bytes(self) -> None:
         self.store.ingest(KEY, self.upload(OLD))
-        with mock.patch("Auvra.desktop.prepared_models.os.fsync", side_effect=OSError("disk full")):
+        with unittest.mock.patch("Auvra.desktop.prepared_models.os.fsync", side_effect=OSError("disk full")):
             with self.assertRaises(OSError):
                 self.store.ingest(KEY, self.upload(NEW))
         self.assertEqual(self.reopen().read(KEY), OLD)
 
     def test_failed_first_publication_leaves_no_visible_entry(self) -> None:
-        with mock.patch("Auvra.desktop.prepared_models.os.replace", side_effect=OSError("disk full")):
+        with unittest.mock.patch("Auvra.desktop.prepared_models.os.replace", side_effect=OSError("disk full")):
             with self.assertRaises(OSError):
                 self.store.ingest(KEY, self.upload(NEW))
         reopened = self.reopen()
