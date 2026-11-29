@@ -353,7 +353,7 @@ const TimelinePlayer: React.FC<ComponentRenderProps> = ({ object, component }) =
         const current = playback.current;
         if (cinematic && skippable && current.started && !current.finished && cinematics.skipCount() !== skipsSeen.current) {
             skipsSeen.current = cinematics.skipCount();
-            const events = crossedTimelineEvents(data, current.time, data.duration, false);
+            const events = crossedTimelineEvents(data, current.time, data.duration, 0);
             playback.current = { time: data.duration, started: true, finished: true };
             stopSounds();
             const evaluation = evaluateTimeline(data, data.duration);
@@ -393,8 +393,7 @@ const TimelinePlayer: React.FC<ComponentRenderProps> = ({ object, component }) =
 
         // Sounds: those running count down; those whose start was passed begin.
         const advance = step * speed;
-        const wraps = loop ? Math.floor((current.time + advance) / data.duration) : 0;
-        dispatchTimelineParticleCues('runtime', particleCues, current.started ? current.time : -1, time, wraps);
+        dispatchTimelineParticleCues('runtime', particleCues, current.started ? current.time : -1, time, advanced.wraps);
         sounds.current = sounds.current.filter(playingSound => {
             playingSound.left -= advance;
             if (playingSound.left > 0) return true;
@@ -403,9 +402,8 @@ const TimelinePlayer: React.FC<ComponentRenderProps> = ({ object, component }) =
             playingSound.release();
             return false;
         });
-        const wrapped = current.started && time < current.time;
         if (!finished) {
-            for (const start of crossedTimelineSounds(data, current.started ? current.time : -1, time, wrapped)) startSound(start, time);
+            for (const start of crossedTimelineSounds(data, current.started ? current.time : -1, time, advanced.wraps)) startSound(start, time);
         }
 
         if (finished) finish();

@@ -1,5 +1,6 @@
 import { particleEmitters, type ParticleEmitterHandle, type ParticleScope } from '../particleEmitters';
 import type { TimelineData, TimelineParticleCueValue } from './types';
+import { crossedTimelineLaps } from './evaluate';
 
 interface ParticleCue {
     time: number;
@@ -46,12 +47,11 @@ export function dispatchTimelineParticleCues(
     scope: ParticleScope, cues: readonly ParticleCue[], previous: number, time: number, wraps = 0,
 ): void {
     if (!cues.length) return;
-    for (let lap = 0; lap <= wraps; lap++) {
-        const from = lap === 0 ? previous : -1;
-        const to = lap === wraps ? time : Infinity;
+    // Compilation already excludes cues past the timeline duration.
+    for (const lap of crossedTimelineLaps(previous, time, wraps, Infinity)) {
         for (const cue of cues) {
-            if (cue.time > to) break;
-            if (cue.time <= from) continue;
+            if (cue.time > lap.to) break;
+            if (cue.time <= lap.from) continue;
             if (scope === 'editor') {
                 for (const handle of particleEmitters.editorViews(cue.objectId, cue.componentId)) auditionCue(handle, cue.value);
             } else {
