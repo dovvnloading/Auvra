@@ -438,6 +438,7 @@ export const ScriptEditorModal: React.FC<ScriptEditorModalProps> = ({ title, sou
                             type="button"
                             onClick={() => setAssistantOpen(open => !open)}
                             aria-expanded={assistantOpen}
+                            title="Hiding the assistant requests cancellation of its running job; provider charges may still apply."
                             className={`flex items-center gap-1.5 rounded px-2 py-1 text-2xs transition-colors ${assistantOpen ? 'bg-gray-800 text-white' : 'text-gray-400 hover:bg-gray-800 hover:text-white'}`}
                         >
                             <SparklesIcon size={12} /> AI
