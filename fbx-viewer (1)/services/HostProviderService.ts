@@ -79,6 +79,12 @@ export interface InferenceJob {
   [key: string]: unknown;
 }
 
+/** Optional ownership fence for an inference initiated by a particular editor session. */
+export interface InferenceScope {
+  projectId: string;
+  isCurrent: () => boolean;
+}
+
 export interface MediaPreview {
   assetId?: string;
   previewAssetId?: string;
@@ -309,16 +315,18 @@ export class HostProviderService {
   }
 
   /** Follows a job until it is finished, however long the queue. */
-  async waitForJob(initial: InferenceJob, onProgress?: (job: InferenceJob) => void, waitMs = JOB_WAIT_MS): Promise<InferenceJob> {
+  async waitForJob(initial: InferenceJob, onProgress?: (job: InferenceJob) => void, waitMs = JOB_WAIT_MS, scope?: InferenceScope): Promise<InferenceJob> {
     let job = initial;
     const deadline = Date.now() + waitMs;
     for (;;) {
+      this.assertInferenceScope(scope);
       onProgress?.(job);
       if (job.status === 'succeeded' || job.status === 'failed' || job.status === 'cancelled') return job;
       if (!job.jobId) throw new HostProviderError('The host did not return a job id.', 'invalid_job');
       if (Date.now() > deadline) throw new HostProviderError('The provider took too long. You can try again.', 'timeout', true);
       await new Promise<void>((resolve) => setTimeout(resolve, JOB_POLL_MS));
-      job = await this.getInference(job.jobId);
+      this.assertInferenceScope(scope);
+      job = await this.getInference(job.jobId, scope);
     }
   }
 
@@ -328,20 +336,23 @@ export class HostProviderService {
     return normalizeHealth(result);
   }
 
-  async submitInference(payload: Record<string, unknown>): Promise<InferenceJob> {
+  async submitInference(payload: Record<string, unknown>, scope?: InferenceScope): Promise<InferenceJob> {
     const capability = payload.capability as ProviderCapability;
+    this.assertInferenceScope(scope);
     await this.ensureConfiguredRoutes();
+    this.assertInferenceScope(scope);
     const configured = this.configuredModels[capability];
     if (!configured) throw new HostProviderError('Configure a provider and model for this capability in Settings first.', 'provider_not_configured');
     if (configured.route === 'cloud' && payload.consent !== 'explicit') throw new HostProviderError('Explicit cost consent is required before submitting cloud work.');
     // Route and model are always sourced from host-backed Settings state. A
     // component cannot silently select a browser-only provider or fallback.
     const effective = { ...payload, providerId: configured.providerId, modelId: configured.modelId, route: configured.route };
-    return normalizeJob(await this.call('inference.submit', this.withProjectRevision(effective)));
+    return normalizeJob(await this.call('inference.submit', this.withProjectRevision(effective), scope && (() => this.assertInferenceScope(scope))));
   }
 
-  async getInference(jobId: string): Promise<InferenceJob> {
-    return normalizeJob(await this.call('inference.get', this.withProjectId({ jobId })));
+  async getInference(jobId: string, scope?: InferenceScope): Promise<InferenceJob> {
+    this.assertInferenceScope(scope);
+    return normalizeJob(await this.call('inference.get', scope ? { jobId, projectId: scope.projectId } : this.withProjectId({ jobId }), scope && (() => this.assertInferenceScope(scope))));
   }
 
   async listInference(payload: Record<string, unknown> = {}): Promise<InferenceJob[]> {
@@ -351,8 +362,10 @@ export class HostProviderService {
       [];
   }
 
-  async cancelInference(jobId: string): Promise<InferenceJob> {
-    return normalizeJob(await this.call('inference.cancel', this.withProjectId({ jobId })));
+  async cancelInference(jobId: string, projectId?: string): Promise<InferenceJob> {
+    // A late acknowledgement may belong to an editor that has already closed.
+    // Never substitute the newly opened project's identity for its job owner.
+    return normalizeJob(await this.call('inference.cancel', projectId ? { jobId, projectId } : this.withProjectId({ jobId })));
   }
 
   async retryInference(jobId: string): Promise<InferenceJob> {
@@ -425,7 +438,13 @@ export class HostProviderService {
     return this.host;
   }
 
-  private call<T = unknown>(method: string, payload: Record<string, unknown>): Promise<T> {
+  private assertInferenceScope(scope?: InferenceScope): void {
+    if (scope && (!scope.isCurrent() || projectService.getStatus().projectId !== scope.projectId)) {
+      throw new HostProviderError('The inference request no longer belongs to the active editor.', 'cancelled');
+    }
+  }
+
+  private call<T = unknown>(method: string, payload: Record<string, unknown>, beforeDispatch?: () => void): Promise<T> {
     const span = frontendDiagnostics.startSpan('provider', method, {
       category: 'service', detailedOnly: QUIET_PROVIDER_METHODS.has(method),
     });
@@ -433,6 +452,7 @@ export class HostProviderService {
     const run = async (): Promise<T> => {
       span.phase('executing', { method });
       const host = await this.getHost();
+      beforeDispatch?.();
       const wireRevision = typeof host.currentRevision === 'number' ? host.currentRevision : this.revision;
       this.revision = wireRevision;
       const response = await frontendDiagnostics.withContext(span.context, () => host.request({
