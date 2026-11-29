@@ -1,4 +1,5 @@
-import React from 'react';
+import { Children, isValidElement, type ComponentProps, type ReactNode } from 'react';
+import { TransformControls } from '@react-three/drei';
 import * as THREE from 'three';
 import { act, cleanup, fireEvent, render, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -76,20 +77,35 @@ const selectSplinePoint = () => {
   splineEditing.set({ objectId: 'prop', componentId: 'spline', index: 1, handle: 'point' });
 };
 
-const mountFoliage = () => {
+const mountFoliageView = (overrides: Partial<ComponentProps<typeof FoliageTool>> = {}) => {
   const onTypesChange = vi.fn<(types: FoliageType[]) => void>();
-  render(<FoliageTool
-    settings={foliageSettings}
-    onSettingsChange={vi.fn()}
-    set={foliageSet}
-    levelObjects={scene.levelObjects}
-    transformSettings={transformSettings}
-    enabled
-    onSnapshot={scene.snapshotHistory}
-    onTypesChange={onTypesChange}
-  />);
+  const props: ComponentProps<typeof FoliageTool> = {
+    settings: foliageSettings,
+    onSettingsChange: vi.fn(),
+    set: foliageSet,
+    levelObjects: scene.levelObjects,
+    transformSettings,
+    enabled: true,
+    onSnapshot: scene.snapshotHistory,
+    onTypesChange,
+    ...overrides,
+  };
+  // Exercise the actual hooks, not the R3F intrinsic elements in React DOM.
+  const mounted = renderHook((p: ComponentProps<typeof FoliageTool>) => FoliageTool(p), { initialProps: props });
   act(() => foliageToolStore.set({ selection: new Map([['trees', new Set([0])]]) }));
-  return onTypesChange;
+  return { mounted, props, onTypesChange };
+};
+const mountFoliage = () => mountFoliageView().onTypesChange;
+
+type GizmoProps = { children?: ReactNode; onMouseDown?: () => void; onMouseUp?: () => void };
+const findGizmo = (node: ReactNode): GizmoProps | undefined => {
+  for (const child of Children.toArray(node)) {
+    if (!isValidElement<GizmoProps>(child)) continue;
+    if (child.type === TransformControls) return child.props;
+    const found = findGizmo(child.props.children);
+    if (found) return found;
+  }
+  return undefined;
 };
 const press = (key: string, init: KeyboardEventInit = {}, target: Window | Element = window) => {
   const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...init });
@@ -100,12 +116,12 @@ const press = (key: string, init: KeyboardEventInit = {}, target: Window | Eleme
 beforeEach(() => {
   scene.levelObjects = [object('prop'), object('child', 'prop', 'prop'), foliageSet];
   editorSession.complete(editorSession.beginTransition(), 'project-1', 'level-1', 0);
-  // The real foliage component uses R3F intrinsic tags; jsdom/React DOM does not render them.
-  vi.spyOn(console, 'error').mockImplementation(() => undefined);
+  document.body.append(canvas);
 });
 
 afterEach(() => {
   cleanup();
+  canvas.remove();
   foliageToolStore.clearSelection();
   splineEditing.set(null);
   editorSession.close(editorSession.beginTransition());
@@ -223,10 +239,101 @@ describe('Environment Delete/Backspace ownership', () => {
   it('never mutates foliage when the editor session is transitioning', () => {
     renderHook(() => useEnvironmentHotkeys(configFor('paint')));
     const onTypesChange = mountFoliage();
-    editorSession.beginTransition();
+    act(() => { editorSession.beginTransition(); });
+    // Even a new stale selection and a direct panel command must fail closed.
+    act(() => {
+      foliageToolStore.set({ selection: new Map([['trees', new Set([0])]]) });
+      foliageToolStore.command({ kind: 'remove-selected' });
+    });
     expect(press('Delete').defaultPrevented).toBe(true);
     expect(scene.snapshotHistory).not.toHaveBeenCalled();
     expect(onTypesChange).not.toHaveBeenCalled();
+    expect(scene.removeLevelObjects).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    new Map([['trees', new Set([0, 5])]]),
+    new Map([['trees', new Set([-1])]]),
+    new Map([['trees', new Set([0.5])]]),
+    new Map([['trees', new Set([0])], ['missing-type', new Set([0])]]),
+  ])('rejects stale selections atomically without recording history (%j)', selection => {
+    renderHook(() => useEnvironmentHotkeys(configFor('paint')));
+    const onTypesChange = mountFoliage();
+    act(() => foliageToolStore.set({ selection }));
+    expect(press('Delete').defaultPrevented).toBe(true);
+    expect(scene.removeLevelObjects).not.toHaveBeenCalled();
+    expect(scene.snapshotHistory).not.toHaveBeenCalled();
+    expect(onTypesChange).not.toHaveBeenCalled();
+    expect(foliageToolStore.get().selection.size).toBe(0);
+  });
+
+  it.each(['replaced-buffer', 'removed-type', 'replaced-set'] as const)(
+    'invalidates selection when foliage data changes (%s)', reason => {
+      renderHook(() => useEnvironmentHotkeys(configFor('paint')));
+      const { mounted, props, onTypesChange } = mountFoliageView();
+      const replacement: LevelObject = reason === 'replaced-set'
+        ? { ...foliageSet, id: 'other-set' }
+        : { ...foliageSet, foliageData: { types: reason === 'removed-type' ? [] : [
+            { ...foliageType, instances: new Float32Array([...second, ...first]) },
+          ] } };
+      mounted.rerender({ ...props, set: replacement, levelObjects: [replacement] });
+      expect(foliageToolStore.get().selection.size).toBe(0);
+      expect(press('Backspace').defaultPrevented).toBe(true);
+      expect(scene.removeLevelObjects).not.toHaveBeenCalled();
+      expect(scene.snapshotHistory).not.toHaveBeenCalled();
+      expect(onTypesChange).not.toHaveBeenCalled();
+    },
+  );
+
+  it('preserves selection on a settings-only update, and removes it on a session change', () => {
+    const { mounted, props, onTypesChange } = mountFoliageView();
+    const updated: LevelObject = { ...foliageSet, foliageData: { types: [{ ...foliageType, density: 2 }] } };
+    mounted.rerender({ ...props, set: updated });
+    expect(foliageToolStore.get().selection.get('trees')).toEqual(new Set([0]));
+    act(() => { editorSession.advanceRevision('project-1', 1); });
+    expect(foliageToolStore.get().selection.get('trees')).toEqual(new Set([0]));
+    act(() => { editorSession.complete(editorSession.beginTransition(), 'project-1', 'level-2', 1); });
+    expect(foliageToolStore.get().selection.size).toBe(0);
+    // The old viewport must not act on a new level, even if given a selection.
+    act(() => {
+      foliageToolStore.set({ selection: new Map([['trees', new Set([0])]]) });
+      foliageToolStore.command({ kind: 'remove-selected' });
+    });
+    expect(scene.snapshotHistory).not.toHaveBeenCalled();
+    expect(onTypesChange).not.toHaveBeenCalled();
+  });
+
+  it('rejects the panel removal command when the viewport is disabled or has no set', () => {
+    const { mounted, props, onTypesChange } = mountFoliageView({ enabled: false });
+    act(() => foliageToolStore.command({ kind: 'remove-selected' }));
+    mounted.rerender({ ...props, enabled: true, set: null, levelObjects: [] });
+    act(() => {
+      foliageToolStore.set({ selection: new Map([['trees', new Set([0])]]) });
+      foliageToolStore.command({ kind: 'remove-selected' });
+    });
+    expect(scene.snapshotHistory).not.toHaveBeenCalled();
+    expect(onTypesChange).not.toHaveBeenCalled();
+  });
+
+  it('rejects deletion during a transform and retains the selection after its own coordinate update', () => {
+    renderHook(() => useEnvironmentHotkeys(configFor('paint')));
+    const { mounted, props, onTypesChange } = mountFoliageView();
+    const gizmo = findGizmo(mounted.result.current);
+    expect(gizmo?.onMouseDown).toBeTypeOf('function');
+    act(() => gizmo!.onMouseDown!());
+    expect(press('Delete').defaultPrevented).toBe(true);
+    act(() => foliageToolStore.command({ kind: 'remove-selected' }));
+    expect(onTypesChange).not.toHaveBeenCalled();
+    expect(scene.snapshotHistory).not.toHaveBeenCalled();
+    act(() => gizmo!.onMouseUp!());
+    expect(onTypesChange).toHaveBeenCalledTimes(1);
+    const moved: LevelObject = { ...foliageSet, foliageData: { types: onTypesChange.mock.calls[0][0] } };
+    mounted.rerender({ ...props, set: moved, levelObjects: [moved] });
+    expect(foliageToolStore.get().selection.get('trees')).toEqual(new Set([0]));
+    expect(press('Delete').defaultPrevented).toBe(true);
+    expect(onTypesChange).toHaveBeenCalledTimes(2);
+    expect(onTypesChange.mock.calls[1][0][0].instances).toEqual(new Float32Array(second));
+    expect(scene.snapshotHistory).toHaveBeenCalledTimes(2);
     expect(scene.removeLevelObjects).not.toHaveBeenCalled();
   });
 

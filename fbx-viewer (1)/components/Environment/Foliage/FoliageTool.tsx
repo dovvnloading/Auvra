@@ -1,9 +1,10 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { useFrame, useThree } from '@react-three/fiber';
 import { TransformControls } from '@react-three/drei';
 import { MeshSurfaceSampler } from 'three/examples/jsm/math/MeshSurfaceSampler.js';
 import type { LevelObject } from '../../../types';
+import { editorSession } from '../../../utils/editorSession';
 import {
     editFoliageInstances, FOLIAGE_INSTANCE_FLOATS, foliageInstanceCount, foliageInstanceMatrix, isFoliageTypePending, MAX_FOLIAGE_INSTANCES,
     writeFoliageMatrix, type FoliageType,
@@ -11,6 +12,7 @@ import {
 import type { FoliageViews, FoliageTypeView } from '../../../runtime/foliageLayer';
 import { createPlacementQuery, type PlacementHit, type PlacementQuery } from '../../../utils/surfacePlacement';
 import { gizmoPointer } from '../gizmoPointer';
+import { trackBrushPointer, type BrushStrokeEnd } from '../brushPointer';
 import { hideTerrainBrush, showTerrainBrush } from '../Terrain/terrainBrushOverlay';
 import { layerWeightNear } from '../Terrain/terrainWeightTools';
 import type { TerrainPaintTarget } from '../Terrain/TerrainBrushTool';
@@ -80,11 +82,46 @@ export const FoliageTool: React.FC<FoliageToolProps> = ({
     latest.current = { settings, onSettingsChange, types, onSnapshot, onTypesChange, enabled, levelObjects, set };
 
     const stroking = useRef(false);
+    const strokePointer = useRef(new THREE.Vector2());
     const shiftHeld = useRef(false);
     const strokes = useRef(new Map<string, TypeStroke>());
     const lasso = useRef<{ remove: boolean } | null>(null);
     const sampleRaycaster = useMemo(() => new THREE.Raycaster(), []);
     const singleCycle = useRef(0);
+    const dragStart = useRef<{ inverse: THREE.Matrix4 } | null>(null);
+    const dragViews = useRef<FoliageViews | null>(null);
+    const selectionSource = useRef({ setId: set?.id, levelId: set?.levelId, types });
+
+    // Selection indices refer to immutable instance buffers, not persistent instance IDs.
+    // Undo/redo, asset removal, and level replacement can make even in-range indices stale.
+    useLayoutEffect(() => {
+        const previous = selectionSource.current;
+        selectionSource.current = { setId: set?.id, levelId: set?.levelId, types };
+        const selection = foliageToolStore.get().selection;
+        const changed = !enabled || previous.setId !== set?.id || previous.levelId !== set?.levelId
+            || [...selection].some(([id, ids]) => ids.size > 0
+                && previous.types?.find(type => type.id === id)?.instances !== types?.find(type => type.id === id)?.instances);
+        if (changed) foliageToolStore.clearSelection();
+        if (changed || settings.tool !== 'select' || ![...selection.values()].some(ids => ids.size > 0)) {
+            dragStart.current = null;
+            dragViews.current = null;
+        }
+    }, [enabled, set?.id, set?.levelId, types, settings.tool, toolState.selection]);
+
+    useLayoutEffect(() => {
+        let previous = editorSession.getSnapshot();
+        return editorSession.subscribe(() => {
+            const current = editorSession.getSnapshot();
+            // A save revision does not change selection ownership.
+            if (current.generation !== previous.generation || current.levelId !== previous.levelId
+                || current.projectId !== previous.projectId || current.phase !== previous.phase) {
+                foliageToolStore.clearSelection();
+                dragStart.current = null;
+                dragViews.current = null;
+            }
+            previous = current;
+        });
+    }, []);
 
     const viewsOf = (): FoliageViews | null => {
         let views: FoliageViews | null = null;
@@ -293,17 +330,17 @@ export const FoliageTool: React.FC<FoliageToolProps> = ({
         if (changed) foliageToolStore.set({ selection });
     };
 
-    const commitStrokes = () => {
-        const { types: currentTypes } = latest.current;
+    const commitStrokes = (owner: Pick<typeof latest.current, 'types' | 'onSnapshot' | 'onTypesChange'> = latest.current) => {
+        const { types: currentTypes } = owner;
         const done = strokes.current;
         strokes.current = new Map();
         if (!currentTypes) return;
         let changed = false;
         for (const stroke of done.values()) if (stroke.added.length || stroke.removed.size) changed = true;
         if (!changed) return;
-        latest.current.onSnapshot();
+        owner.onSnapshot();
         foliageToolStore.clearSelection();
-        latest.current.onTypesChange(currentTypes.map((type) => {
+        owner.onTypesChange(currentTypes.map((type) => {
             const stroke = done.get(type.id);
             if (!stroke || (!stroke.added.length && !stroke.removed.size)) return type;
             return { ...type, instances: editFoliageInstances(type.instances, stroke.removed, stroke.added) };
@@ -455,14 +492,33 @@ export const FoliageTool: React.FC<FoliageToolProps> = ({
                 }
                 foliageToolStore.set({ selection });
             } else if (command.kind === 'remove-selected') {
+                // Both the keyboard and the panel use this destructive command.
+                const current = latest.current;
+                const lease = editorSession.captureReady();
+                if (!current.enabled || !current.set || !lease || lease.levelId !== current.set.levelId
+                    || stroking.current || dragStart.current) return;
                 const { selection } = foliageToolStore.get();
-                if (selection.size === 0) return;
-                latest.current.onSnapshot();
+                const removals = new Map<string, ReadonlySet<number>>();
+                for (const [id, ids] of selection) {
+                    if (ids.size === 0) continue;
+                    const type = currentTypes.find(entry => entry.id === id);
+                    const instances = type?.instances;
+                    const count = instances ? Math.floor(instances.length / FOLIAGE_INSTANCE_FLOATS) : 0;
+                    if (!instances || [...ids].some(index => !Number.isInteger(index) || index < 0 || index >= count)) {
+                        // Fail closed rather than delete part of a stale selection.
+                        foliageToolStore.clearSelection();
+                        return;
+                    }
+                    removals.set(id, ids);
+                }
+                if (removals.size === 0) return;
+                const nextTypes = currentTypes.map(type => {
+                    const ids = removals.get(type.id);
+                    return ids ? { ...type, instances: editFoliageInstances(type.instances, ids, []) } : type;
+                });
+                current.onSnapshot();
                 foliageToolStore.clearSelection();
-                latest.current.onTypesChange(currentTypes.map((type) => {
-                    const ids = selection.get(type.id);
-                    return ids?.size ? { ...type, instances: editFoliageInstances(type.instances, ids, []) } : type;
-                }));
+                current.onTypesChange(nextTypes);
             }
         };
         foliageToolStore.handleCommands(handle);
@@ -478,7 +534,7 @@ export const FoliageTool: React.FC<FoliageToolProps> = ({
             return;
         }
         const current = latest.current.settings;
-        raycaster.setFromCamera(pointer, camera);
+        raycaster.setFromCamera(stroking.current ? strokePointer.current : pointer, camera);
         const query = querySurfaces();
         const hit = query(raycaster);
         const brushTool = current.tool === 'paint' || current.tool === 'erase' || current.tool === 'reapply' || current.tool === 'lasso';
@@ -509,22 +565,35 @@ export const FoliageTool: React.FC<FoliageToolProps> = ({
         else if (current.tool === 'lasso' && lasso.current) lassoAt(hit.point, lasso.current.remove);
     });
 
-    // Input
-    useEffect(() => {
+    // Input. End the previous gesture before frames can run with a new tool or set.
+    useLayoutEffect(() => {
         // The editor's canvas takes no pointer events (pointer-events: none); input arrives on the
         // element R3F's events are connected to, the viewport's event source.
         const domElement: HTMLElement = events.connected ?? gl.domElement;
 
-        const endStroke = () => {
+        let strokeOwner: typeof latest.current | null = null;
+        const endStroke = (reason: BrushStrokeEnd) => {
             if (!stroking.current) return;
             stroking.current = false;
+            const wasLasso = lasso.current !== null;
             lasso.current = null;
-            if (latest.current.settings.tool === 'lasso') strokes.current = new Map();
-            else commitStrokes();
+            const owner = strokeOwner;
+            strokeOwner = null;
+            if (reason === 'interrupted') {
+                shiftHeld.current = false;
+                hideTerrainBrush();
+                if (cursorRef.current) cursorRef.current.visible = false;
+            }
+            if (wasLasso) strokes.current = new Map();
+            else if (owner) {
+                // Never commit an old stroke into a replacement foliage set.
+                commitStrokes(owner.set?.id === latest.current.set?.id ? latest.current : owner);
+            }
         };
+        const gesture = trackBrushPointer(endStroke);
 
         const handleDown = (event: PointerEvent) => {
-            if (!(event.target instanceof Node) || !domElement.contains(event.target)) return;
+            if (!(event.target instanceof Node) || !domElement.contains(event.target) || gesture.active) return;
             shiftHeld.current = event.shiftKey;
             const { enabled: isEnabled, settings: current } = latest.current;
             if (!isEnabled || event.button !== 0 || event.altKey || gizmoPointer.owns()) return;
@@ -553,10 +622,18 @@ export const FoliageTool: React.FC<FoliageToolProps> = ({
             }
             strokes.current = new Map();
             if (current.tool === 'lasso') lasso.current = { remove: event.shiftKey };
+            strokeOwner = latest.current;
+            strokePointer.current.copy(pointer);
             stroking.current = true;
+            gesture.begin(event.pointerId);
         };
 
-        const handleMove = (event: PointerEvent) => { shiftHeld.current = event.shiftKey; };
+        const handleMove = (event: PointerEvent) => {
+            if (!(event.target instanceof Node) || !domElement.contains(event.target)) return;
+            if (gesture.active && !gesture.owns(event.pointerId)) return;
+            if (gesture.active) strokePointer.current.copy(pointer);
+            shiftHeld.current = event.shiftKey;
+        };
 
         // Delete/Backspace are routed by useEnvironmentHotkeys, the sole owner of destructive shortcuts.
         const handleKey = (event: KeyboardEvent) => {
@@ -571,29 +648,25 @@ export const FoliageTool: React.FC<FoliageToolProps> = ({
             }
         };
 
-        const handleBlur = () => {
-            shiftHeld.current = false;
-            endStroke();
-        };
+        const handleBlur = () => { shiftHeld.current = false; };
 
         // On the window, to hear a press after the canvas: the gizmo comes and goes with the
         // selection, so its listener is always newer than this one and has to go first.
         window.addEventListener('pointerdown', handleDown);
-        domElement.addEventListener('pointermove', handleMove);
-        window.addEventListener('pointerup', endStroke);
+        // Read the view-relative R3F pointer after its canvas listeners have run.
+        window.addEventListener('pointermove', handleMove);
         window.addEventListener('keydown', handleKey);
         window.addEventListener('keyup', handleKey);
         window.addEventListener('blur', handleBlur);
         return () => {
             window.removeEventListener('pointerdown', handleDown);
-            domElement.removeEventListener('pointermove', handleMove);
-            window.removeEventListener('pointerup', endStroke);
+            window.removeEventListener('pointermove', handleMove);
             window.removeEventListener('keydown', handleKey);
             window.removeEventListener('keyup', handleKey);
             window.removeEventListener('blur', handleBlur);
-            endStroke();
+            gesture.dispose();
         };
-    }, [gl, events.connected, camera, raycaster, pointer]);
+    }, [gl, events.connected, camera, raycaster, pointer, enabled, settings.tool, set?.id]);
 
     // The brush leaves with the tool; so does the selection, which only means something here.
     useEffect(() => () => {
@@ -630,9 +703,6 @@ export const FoliageTool: React.FC<FoliageToolProps> = ({
             proxy.updateMatrixWorld(true);
         }
     }, [selection, types, proxy, hasSelection]);
-
-    const dragStart = useRef<{ inverse: THREE.Matrix4 } | null>(null);
-    const dragViews = useRef<FoliageViews | null>(null);
 
     const onGizmoDown = () => {
         gizmoPointer.take();
@@ -677,8 +747,12 @@ export const FoliageTool: React.FC<FoliageToolProps> = ({
         });
         dragStart.current = null;
         if (next.size === 0) return;
+        const nextTypes = types.map(type => (next.has(type.id) ? { ...type, instances: next.get(type.id)! } : type));
         latest.current.onSnapshot();
-        latest.current.onTypesChange(types.map(type => (next.has(type.id) ? { ...type, instances: next.get(type.id)! } : type)));
+        latest.current.onTypesChange(nextTypes);
+        // A transform only replaces coordinates, preserving all instance indices.
+        // Keep that selection on our own known replacement, but not on external edits.
+        selectionSource.current = { ...selectionSource.current, types: nextTypes };
     };
 
     return (

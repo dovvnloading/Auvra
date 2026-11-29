@@ -118,6 +118,15 @@ describe('foliage instances', () => {
     expect(instances[FOLIAGE_INSTANCE_FLOATS]).toBe(10);
   });
 
+  it('never truncates valid instances for stale or malformed removal indices', () => {
+    const instances = new Float32Array(FOLIAGE_INSTANCE_FLOATS * 3).map((_, index) => index);
+    expect(editFoliageInstances(instances, new Set([3, 5, -1, 0.5, NaN]), [])).toEqual(instances);
+    expect(editFoliageInstances(instances, new Set([1, 5, -1]), [])).toEqual(
+      new Float32Array([...instances.slice(0, FOLIAGE_INSTANCE_FLOATS), ...instances.slice(2 * FOLIAGE_INSTANCE_FLOATS)]),
+    );
+    expect(editFoliageInstances(undefined, new Set([0]), [])).toEqual(new Float32Array(0));
+  });
+
   it('follows the terrain where it stands on it, and only there', () => {
     const at = (x: number, y: number, z: number) => [x, y, z, 0, 0, 0, 1, 1, 1, 1];
     const instances = new Float32Array([...at(0, 10, 0), ...at(50, 10, 0), ...at(0, 30, 0), ...at(999, 10, 0)]);
