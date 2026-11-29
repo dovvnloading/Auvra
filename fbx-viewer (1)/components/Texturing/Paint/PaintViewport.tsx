@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import type { GpuImage, TextureGpu } from '../../../texturing/gpu/textureGpu';
@@ -569,9 +569,7 @@ export const PaintViewport: React.FC<{
     }, [draw, updateMaterials, version, uvVersion]);
 
     // ---- pointer ----
-    const gesture = useRef<{ kind: 'orbit' | 'pan'; x: number; y: number } | { kind: 'stroke'; stroke: Stroke; depth: GpuImage; anchor: { x: number; y: number } } | { kind: 'pathPoint'; index: number } | { kind: 'decal' } | { kind: 'wipe' } | null>(null);
-    /** The frame particles next move on in, while a stroke throwing them is held. */
-    const particleFrame = useRef<number | null>(null);
+    const gesture = useRef<{ kind: 'orbit' | 'pan'; x: number; y: number } | { kind: 'stroke'; stroke: Stroke; depth: GpuImage; generation: number; label: string; anchor: { x: number; y: number } } | { kind: 'pathPoint'; index: number } | { kind: 'decal' } | { kind: 'wipe' } | null>(null);
     /** Clone: where strokes copy from (Ctrl-click sets it). */
     const cloneSource = useRef<{ triangle: number; uv: THREE.Vector2 } | null>(null);
 
@@ -597,6 +595,7 @@ export const PaintViewport: React.FC<{
             onMessage(session.locked);
             return;
         }
+        if (!session.canStartStroke) { onMessage('Wait for the current Paint operation to finish before starting a stroke.'); return; }
         if (!target) {
             onMessage(tool === 'island' || tool === 'polygon' ? 'Pick a paint layer or a painted mask to fill, or a polygon or ID colour mask effect to pick for.' : 'Pick a paint layer, or a painted mask effect, to paint on. Fill layers take their values from their settings.');
             return;
@@ -632,17 +631,13 @@ export const PaintViewport: React.FC<{
             return;
         }
         if (brush.mode === 'clone' && cloneSource.current) stroke.cloneSource(cloneSource.current.triangle, cloneSource.current.uv);
-        gesture.current = { kind: 'stroke', stroke, depth, anchor: { x, y } };
-        // Particles run on while the stroke is held, between pointer moves too.
-        if (brush.particles?.enabled) {
-            const tick = () => {
-                const current = gesture.current;
-                if (current?.kind !== 'stroke' || current.stroke !== stroke) { particleFrame.current = null; return; }
-                stroke.advanceParticles();
-                particleFrame.current = requestAnimationFrame(tick);
-            };
-            particleFrame.current = requestAnimationFrame(tick);
-        }
+        gesture.current = { kind: 'stroke', stroke, label: strokeLabel(tool === 'erase' ? 'erase' : 'paint', brush), depth, generation: gpu.generation, anchor: { x, y } };
+        const element = host.current!;
+        session.pointerGesture.markStroke(element);
+        if (brush.particles?.enabled) session.pointerGesture.animate(element, () => {
+            if (!session.usable) { session.pointerGesture.cancel(element); return; }
+            stroke.advanceParticles();
+        });
         stroke.moveTo(x, y, pressure, (px, py) => hitAt(px, py), tilt);
     };
 
@@ -780,91 +775,117 @@ export const PaintViewport: React.FC<{
     const targetKey = target ? (target.kind === 'layer' ? `layer:${target.layerId}:${target.channels.join(',')}` : `mask:${target.effectId}`) : '';
     useEffect(() => () => dropDecal(true), [targetKey, dropDecal]);
 
-    const onPointerDown = (event: React.PointerEvent) => {
-        try { host.current?.setPointerCapture(event.pointerId); } catch { /* a pointer the page did not see start */ }
-        const { x, y } = toPixels(event);
-        if (event.button === 2 || event.button === 1 || event.altKey) {
-            gesture.current = { kind: event.button === 1 || event.shiftKey ? 'pan' : 'orbit', x: event.clientX, y: event.clientY };
-            return;
-        }
-        if (event.button !== 0) return;
-        // Comparing: the wipe's line is dragged, wherever the tool.
-        if (session.comparison && comparesIn(view) && Math.abs(x - session.comparison.wipe * size.width) < 10 * size.ratio) {
-            gesture.current = { kind: 'wipe' };
-            return;
-        }
-        if (tool === 'path' && pathEdit) {
-            // A point near the pointer is picked (and can be dragged); elsewhere a new point goes on the surface.
-            placeCamera();
-            const matrix = new THREE.Matrix4().multiplyMatrices(world.camera.projectionMatrix, world.camera.matrixWorldInverse);
-            const near = (pathEdit.path?.points ?? []).findIndex((point) => {
-                const v = new THREE.Vector3(...point.position).applyMatrix4(matrix);
-                return Math.hypot((v.x * 0.5 + 0.5) * size.width - x, (0.5 - v.y * 0.5) * size.height - y) < 9 * size.ratio;
-            });
-            if (near >= 0) {
-                pathEdit.onSelect(near);
-                gesture.current = { kind: 'pathPoint', index: near };
-                return;
+    const finishGesture = (commit: boolean) => {
+        const current = gesture.current;
+        gesture.current = null;
+        if (current?.kind !== 'stroke') return;
+        try {
+            if (!commit || !session.usable) current.stroke.cancel();
+            else {
+                let entry: HistoryEntry;
+                try { entry = current.stroke.finish(current.label); }
+                catch (error) { current.stroke.cancel(); throw error; }
+                session.record(entry);
             }
-            const hit = hitAt(x, y);
-            if (!hit) return;
-            const perspective = (size.height / 2) / Math.tan(THREE.MathUtils.degToRad(world.camera.fov / 2));
-            pathEdit.onAdd([hit.point.x, hit.point.y, hit.point.z], [hit.normal.x, hit.normal.y, hit.normal.z], (brush.size * hit.distance) / perspective);
-            return;
+        } finally {
+            if (gpu.generation === current.generation) gpu.release(current.depth);
+            else current.depth.target.dispose();
         }
-        if (brush.mode === 'clone' && (event.ctrlKey || event.metaKey) && (tool === 'paint' || tool === 'erase')) {
-            const hit = hitAt(x, y);
-            if (hit) {
-                cloneSource.current = { triangle: hit.triangle, uv: hit.uv.clone() };
-                onMessage('Copying from there: paint where the copy goes. The copy keeps its distance on the picture.');
-            }
-            return;
-        }
-        if (tool === 'decal') {
-            placeDecal(x, y);
-            gesture.current = { kind: 'decal' };
-            return;
-        }
-        // Showing bake rays: a click shows the rays at that spot and its triangle's corners.
-        if (bakeRays && tool !== 'seam' && tool !== 'path') {
-            const hit = hitAt(x, y);
-            if (!hit) return;
-            const part = session.part;
-            const box = new THREE.Box3().setFromBufferAttribute(new THREE.BufferAttribute(session.occluder.positions, 3));
-            const diagonal = Math.max(1e-6, box.getSize(new THREE.Vector3()).length());
-            const front = bakeRays.frontDistance * diagonal;
-            const rear = bakeRays.rearDistance * diagonal;
-            const normals = (bakeRays.averagedNormals ?? true) ? session.averagedNormals : part.normals;
-            const corners = [0, 1, 2].map((k) => part.indices[hit.triangle * 3 + k]);
-            const direction = (v: number) => new THREE.Vector3(normals[v * 3], normals[v * 3 + 1], normals[v * 3 + 2]).normalize();
-            const middle = corners.reduce((sum, v) => sum.add(direction(v)), new THREE.Vector3()).normalize();
-            const spots: Array<[THREE.Vector3, THREE.Vector3]> = [[hit.point.clone(), middle], ...corners.map((v): [THREE.Vector3, THREE.Vector3] => [new THREE.Vector3(part.positions[v * 3], part.positions[v * 3 + 1], part.positions[v * 3 + 2]), direction(v)])];
-            rays.current = spots.map(([at, dir]) => ({ start: at.clone().addScaledVector(dir, front), surface: at, end: at.clone().addScaledVector(dir, -rear) }));
-            onMessage(`Bake rays here start ${front.toPrecision(2)} out (blue dot) and look ${rear.toPrecision(2)} in to the amber dot; seen head on they show as rings, so turn the view to see them side on${bakeRays.cage === 'auto' ? '; an automatic cage finds its own distances when baking, so these use the set ones' : bakeRays.cage === 'mesh' ? '; a cage model sets its own, so these use the set distances' : ''}.`);
-            draw();
-            return;
-        }
-        // A part or ID colour mask selected takes the click, with any tool but the seam and path tools.
-        if (picking && tool !== 'seam' && tool !== 'path') {
-            const hit = hitAt(x, y);
-            if (hit && onSurfacePick?.(hit, event.shiftKey)) return;
-            if (!hit) return;
-        }
-        if (tool === 'pick') { pickColour(x, y); return; }
-        if (tool === 'seam') {
-            const hit = hitAt(x, y);
-            if (hit && uv) uv.toggleSeam(hit.triangle, hit.point, event.shiftKey);
-            else if (!uv) onMessage('Open the UVs panel to edit seams.');
-            return;
-        }
-        startStroke(x, y, event.pointerType === 'pen' ? event.pressure : 1, event.pointerType === 'pen' ? { x: event.tiltX, y: event.tiltY } : undefined);
     };
 
-    const onPointerMove = (event: React.PointerEvent) => {
+    useLayoutEffect(() => {
+        const element = host.current;
+        return () => { if (element) session.pointerGesture.cancel(element); };
+    }, [session, stack, targetKey, tool]);
+
+    const onPointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
+        session.pointerGesture.begin(event.currentTarget, event.pointerId, finishGesture, () => {
+            const { x, y } = toPixels(event);
+            if (event.button === 2 || event.button === 1 || event.altKey) {
+                gesture.current = { kind: event.button === 1 || event.shiftKey ? 'pan' : 'orbit', x: event.clientX, y: event.clientY };
+                return;
+            }
+            if (event.button !== 0) return;
+            // Comparing: the wipe's line is dragged, wherever the tool.
+            if (session.comparison && comparesIn(view) && Math.abs(x - session.comparison.wipe * size.width) < 10 * size.ratio) {
+                gesture.current = { kind: 'wipe' };
+                return;
+            }
+            if (tool === 'path' && pathEdit) {
+                // A point near the pointer is picked (and can be dragged); elsewhere a new point goes on the surface.
+                placeCamera();
+                const matrix = new THREE.Matrix4().multiplyMatrices(world.camera.projectionMatrix, world.camera.matrixWorldInverse);
+                const near = (pathEdit.path?.points ?? []).findIndex((point) => {
+                    const v = new THREE.Vector3(...point.position).applyMatrix4(matrix);
+                    return Math.hypot((v.x * 0.5 + 0.5) * size.width - x, (0.5 - v.y * 0.5) * size.height - y) < 9 * size.ratio;
+                });
+                if (near >= 0) {
+                    pathEdit.onSelect(near);
+                    gesture.current = { kind: 'pathPoint', index: near };
+                    return;
+                }
+                const hit = hitAt(x, y);
+                if (!hit) return;
+                const perspective = (size.height / 2) / Math.tan(THREE.MathUtils.degToRad(world.camera.fov / 2));
+                pathEdit.onAdd([hit.point.x, hit.point.y, hit.point.z], [hit.normal.x, hit.normal.y, hit.normal.z], (brush.size * hit.distance) / perspective);
+                return;
+            }
+            if (brush.mode === 'clone' && (event.ctrlKey || event.metaKey) && (tool === 'paint' || tool === 'erase')) {
+                const hit = hitAt(x, y);
+                if (hit) {
+                    cloneSource.current = { triangle: hit.triangle, uv: hit.uv.clone() };
+                    onMessage('Copying from there: paint where the copy goes. The copy keeps its distance on the picture.');
+                }
+                return;
+            }
+            if (tool === 'decal') {
+                placeDecal(x, y);
+                gesture.current = { kind: 'decal' };
+                return;
+            }
+            // Showing bake rays: a click shows the rays at that spot and its triangle's corners.
+            if (bakeRays && tool !== 'seam' && tool !== 'path') {
+                const hit = hitAt(x, y);
+                if (!hit) return;
+                const part = session.part;
+                const box = new THREE.Box3().setFromBufferAttribute(new THREE.BufferAttribute(session.occluder.positions, 3));
+                const diagonal = Math.max(1e-6, box.getSize(new THREE.Vector3()).length());
+                const front = bakeRays.frontDistance * diagonal;
+                const rear = bakeRays.rearDistance * diagonal;
+                const normals = (bakeRays.averagedNormals ?? true) ? session.averagedNormals : part.normals;
+                const corners = [0, 1, 2].map((k) => part.indices[hit.triangle * 3 + k]);
+                const direction = (v: number) => new THREE.Vector3(normals[v * 3], normals[v * 3 + 1], normals[v * 3 + 2]).normalize();
+                const middle = corners.reduce((sum, v) => sum.add(direction(v)), new THREE.Vector3()).normalize();
+                const spots: Array<[THREE.Vector3, THREE.Vector3]> = [[hit.point.clone(), middle], ...corners.map((v): [THREE.Vector3, THREE.Vector3] => [new THREE.Vector3(part.positions[v * 3], part.positions[v * 3 + 1], part.positions[v * 3 + 2]), direction(v)])];
+                rays.current = spots.map(([at, dir]) => ({ start: at.clone().addScaledVector(dir, front), surface: at, end: at.clone().addScaledVector(dir, -rear) }));
+                onMessage(`Bake rays here start ${front.toPrecision(2)} out (blue dot) and look ${rear.toPrecision(2)} in to the amber dot; seen head on they show as rings, so turn the view to see them side on${bakeRays.cage === 'auto' ? '; an automatic cage finds its own distances when baking, so these use the set ones' : bakeRays.cage === 'mesh' ? '; a cage model sets its own, so these use the set distances' : ''}.`);
+                draw();
+                return;
+            }
+            // A part or ID colour mask selected takes the click, with any tool but the seam and path tools.
+            if (picking && tool !== 'seam' && tool !== 'path') {
+                const hit = hitAt(x, y);
+                if (hit && onSurfacePick?.(hit, event.shiftKey)) return;
+                if (!hit) return;
+            }
+            if (tool === 'pick') { pickColour(x, y); return; }
+            if (tool === 'seam') {
+                const hit = hitAt(x, y);
+                if (hit && uv) uv.toggleSeam(hit.triangle, hit.point, event.shiftKey);
+                else if (!uv) onMessage('Open the UVs panel to edit seams.');
+                return;
+            }
+            startStroke(x, y, event.pointerType === 'pen' ? event.pressure : 1, event.pointerType === 'pen' ? { x: event.tiltX, y: event.tiltY } : undefined);
+        });
+    };
+
+    const onPointerMove = (event: React.PointerEvent<HTMLDivElement>) => {
+        const current = gesture.current;
+        if (current && !session.pointerGesture.owns(event.currentTarget, event.pointerId)) return;
         const { x, y } = toPixels(event);
         setCursor({ x: x / size.ratio, y: y / size.ratio });
-        const current = gesture.current;
         if (!current) return;
+        if (current.kind === 'stroke' && !session.usable) { session.pointerGesture.cancel(event.currentTarget); return; }
         if (current.kind === 'wipe') {
             session.setCompareWipe(x / Math.max(1, size.width));
             return;
@@ -879,14 +900,19 @@ export const PaintViewport: React.FC<{
             return;
         }
         if (current.kind === 'stroke') {
-            const coalesced = (event.nativeEvent as PointerEvent).getCoalescedEvents?.() ?? [];
-            const events = coalesced.length ? coalesced : [event.nativeEvent];
-            for (const each of events) {
-                // Lazy mouse: the stroke trails the pointer on a string.
-                const point = lazyFollow(current.anchor, toPixels(each), brush.lazy * size.ratio);
-                if (point.x === current.anchor.x && point.y === current.anchor.y) continue;
-                current.anchor = point;
-                current.stroke.moveTo(point.x, point.y, each.pointerType === 'pen' ? each.pressure : 1, (px, py) => hitAt(px, py), each.pointerType === 'pen' ? { x: each.tiltX, y: each.tiltY } : undefined);
+            try {
+                const coalesced = (event.nativeEvent as PointerEvent).getCoalescedEvents?.() ?? [];
+                const events = coalesced.length ? coalesced : [event.nativeEvent];
+                for (const each of events) {
+                    // Lazy mouse: the stroke trails the pointer on a string.
+                    const point = lazyFollow(current.anchor, toPixels(each), brush.lazy * size.ratio);
+                    if (point.x === current.anchor.x && point.y === current.anchor.y) continue;
+                    current.anchor = point;
+                    current.stroke.moveTo(point.x, point.y, each.pointerType === 'pen' ? each.pressure : 1, (px, py) => hitAt(px, py), each.pointerType === 'pen' ? { x: each.tiltX, y: each.tiltY } : undefined);
+                }
+            } catch (error) {
+                session.pointerGesture.cancel(event.currentTarget);
+                throw error;
             }
             return;
         }
@@ -907,16 +933,6 @@ export const PaintViewport: React.FC<{
         draw();
     };
 
-    const onPointerUp = () => {
-        const current = gesture.current;
-        gesture.current = null;
-        if (particleFrame.current !== null) { cancelAnimationFrame(particleFrame.current); particleFrame.current = null; }
-        if (current?.kind === 'stroke') {
-            const entry = current.stroke.finish(strokeLabel(tool === 'erase' ? 'erase' : 'paint', brush));
-            gpu.release(current.depth);
-            session.record(entry);
-        }
-    };
 
     /** The step each path was last laid on with (by path and how), to take it back when the path is laid on again. */
     const laidPaths = useRef(new Map<string, HistoryEntry>());
@@ -924,6 +940,7 @@ export const PaintViewport: React.FC<{
     // Laying a path on: dabs along it (the brush, a ribbon, stitches from a texture graph, letters), or
     // the brush through its outline as seen from here. Laid on again straight after, it replaces its copy.
     const paintPath = async (path: SurfacePath, how: 'along' | 'fill') => {
+        session.pointerGesture.cancelStroke();
         const laidKey = `${path.id}:${how}`;
         const replaces = laidPaths.current.get(laidKey);
         if (replaces && session.latest === replaces) session.undo();
@@ -1036,7 +1053,9 @@ export const PaintViewport: React.FC<{
             style={{ cursor: tool === 'decal' && decalWaiting ? 'progress' : picking || tool === 'pick' || tool === 'polygon' || tool === 'decal' ? 'crosshair' : showCursor ? 'none' : 'default' }}
             onPointerDown={onPointerDown}
             onPointerMove={onPointerMove}
-            onPointerUp={onPointerUp}
+            onPointerUp={(event) => session.pointerGesture.end(event.currentTarget, event.pointerId, true)}
+            onPointerCancel={(event) => session.pointerGesture.end(event.currentTarget, event.pointerId, false)}
+            onLostPointerCapture={(event) => session.pointerGesture.end(event.currentTarget, event.pointerId, false)}
             onPointerLeave={() => setCursor(null)}
             onContextMenu={(event) => event.preventDefault()}
         >
