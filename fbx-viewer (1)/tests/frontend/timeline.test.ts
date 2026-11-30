@@ -15,6 +15,7 @@ import {
   interpolationWeight,
   isTimelinePlayValue,
   MIN_TIMELINE_DURATION,
+  MAX_TIMELINE_CATCH_UP_WRAPS,
   normalizeTimeline,
   sampleNumberKeys,
   sampleStepKeys,
@@ -185,21 +186,21 @@ describe('crossedTimelineEvents', () => {
   ]);
 
   it('reports keys in (previous, time] in time order, skipping muted tracks and blank names', () => {
-    expect(crossedTimelineEvents(data, 0, 1, false)).toEqual(['One', 'Also One']);
-    expect(crossedTimelineEvents(data, 1, 2, false)).toEqual([]);
-    expect(crossedTimelineEvents(data, 2, 3.5, false)).toEqual(['Trimmed']);
-    expect(crossedTimelineEvents(data, 3.5, 4, false)).toEqual(['End']);
+    expect(crossedTimelineEvents(data, 0, 1, 0)).toEqual(['One', 'Also One']);
+    expect(crossedTimelineEvents(data, 1, 2, 0)).toEqual([]);
+    expect(crossedTimelineEvents(data, 2, 3.5, 0)).toEqual(['Trimmed']);
+    expect(crossedTimelineEvents(data, 3.5, 4, 0)).toEqual(['End']);
   });
 
   it('includes keys at 0 when the previous time is negative (the first step)', () => {
-    expect(crossedTimelineEvents(data, -1, 0.5, false)).toEqual(['Start']);
-    expect(crossedTimelineEvents(data, 0, 0.5, false)).toEqual([]);
+    expect(crossedTimelineEvents(data, -1, 0.5, 0)).toEqual(['Start']);
+    expect(crossedTimelineEvents(data, 0, 0.5, 0)).toEqual([]);
   });
 
   it('runs to the end and on from the start across a loop wrap', () => {
-    expect(crossedTimelineEvents(data, 3, 1, true)).toEqual(['End', 'Start', 'One', 'Also One']);
-    expect(crossedTimelineEvents(data, 3.9, 0, true)).toEqual(['End', 'Start']);
-    expect(crossedTimelineEvents(data, 4, 0.5, true)).toEqual(['Start']);
+    expect(crossedTimelineEvents(data, 3, 1, 1)).toEqual(['End', 'Start', 'One', 'Also One']);
+    expect(crossedTimelineEvents(data, 3.9, 0, 1)).toEqual(['End', 'Start']);
+    expect(crossedTimelineEvents(data, 4, 0.5, 1)).toEqual(['Start']);
   });
 });
 
@@ -208,16 +209,16 @@ describe('stepTimelinePlayback', () => {
 
   it('starts at 0 with its keys, advances, and stops finished at the end without a loop', () => {
     let step = stepTimelinePlayback(data, INITIAL_TIMELINE_PLAYBACK, 0.5, false);
-    expect(step).toEqual({ playback: { time: 0.5, started: true, finished: false }, events: ['Start'], moved: true });
+    expect(step).toEqual({ playback: { time: 0.5, started: true, finished: false }, events: ['Start'], wraps: 0, moved: true });
     step = stepTimelinePlayback(data, step.playback, 1, false);
     expect(step.events).toEqual(['One']);
     step = stepTimelinePlayback(data, step.playback, 5, false);
-    expect(step).toEqual({ playback: { time: 2, started: true, finished: true }, events: ['End'], moved: true });
+    expect(step).toEqual({ playback: { time: 2, started: true, finished: true }, events: ['End'], wraps: 0, moved: true });
     const after = stepTimelinePlayback(data, step.playback, 1, false);
-    expect(after).toEqual({ playback: step.playback, events: [], moved: false });
+    expect(after).toEqual({ playback: step.playback, events: [], wraps: 0, moved: false });
   });
 
-  it('wraps a looping timeline once per step and raises each crossed event once', () => {
+  it('wraps a looping timeline as many times as crossed and preserves lap order', () => {
     let step = stepTimelinePlayback(data, INITIAL_TIMELINE_PLAYBACK, 1.5, true);
     expect(step.events).toEqual(['Start', 'One']);
     step = stepTimelinePlayback(data, step.playback, 1, true);
@@ -226,12 +227,44 @@ describe('stepTimelinePlayback', () => {
     expect(step.events).toEqual(['End', 'Start']);
     step = stepTimelinePlayback(data, step.playback, 9, true);
     expect(step.playback.time).toBeCloseTo(1.5, 6);
-    expect(step.events).toEqual(['One', 'End', 'Start', 'One']);
+    expect(step.wraps).toBe(4);
+    expect(step.events).toEqual(['One', 'End', ...Array(3).fill(['Start', 'One', 'End']).flat(), 'Start', 'One']);
+  });
+
+  it('includes both endpoint keys at exact boundaries, including on the first frame', () => {
+    const exact = stepTimelinePlayback(data, INITIAL_TIMELINE_PLAYBACK, 4, true);
+    expect(exact.wraps).toBe(2);
+    expect(exact.playback.time).toBe(0);
+    expect(exact.events).toEqual(['Start', 'One', 'End', 'Start', 'One', 'End', 'Start']);
+    expect(stepTimelinePlayback(data, exact.playback, 0, true).events).toEqual([]);
+    const next = stepTimelinePlayback(data, exact.playback, 1, true);
+    expect(next.events).toEqual(['One']);
+    expect(next.wraps).toBe(0);
+  });
+
+  it('uses a zero playhead at a floating-point boundary and excludes out-of-range keys', () => {
+    const short = timeline([eventTrack('e', [[0, 'Start'], [0.05, 'End'], [0.06, 'Outside']])], 0.05);
+    const exact = stepTimelinePlayback(short, INITIAL_TIMELINE_PLAYBACK, 1, true);
+    expect(exact.wraps).toBe(20);
+    expect(exact.playback.time).toBe(0);
+    expect(exact.events).toEqual([...Array(20).fill(['Start', 'End']).flat(), 'Start']);
+    const partial = stepTimelinePlayback(short, exact.playback, 0.049, true);
+    expect(partial.wraps).toBe(0);
+    expect(partial.events).toEqual([]);
+  });
+
+  it('bounds catch-up to recent complete laps plus the final partial lap without changing the clock', () => {
+    const result = stepTimelinePlayback(data, INITIAL_TIMELINE_PLAYBACK, 2001, true);
+    expect(result.playback.time).toBe(1);
+    expect(result.wraps).toBe(1000);
+    expect(result.events).toEqual([
+      ...Array(MAX_TIMELINE_CATCH_UP_WRAPS).fill(['Start', 'One', 'End']).flat(), 'Start', 'One',
+    ]);
   });
 
   it('applies the start once at speed 0 and then stays put', () => {
     const first = stepTimelinePlayback(data, INITIAL_TIMELINE_PLAYBACK, 0, false);
-    expect(first).toEqual({ playback: { time: 0, started: true, finished: false }, events: ['Start'], moved: true });
+    expect(first).toEqual({ playback: { time: 0, started: true, finished: false }, events: ['Start'], wraps: 0, moved: true });
     expect(stepTimelinePlayback(data, first.playback, 0, false).moved).toBe(false);
     expect(stepTimelinePlayback(data, first.playback, -3, false).moved).toBe(false);
     expect(stepTimelinePlayback(data, first.playback, Number.NaN, false).moved).toBe(false);
@@ -479,6 +512,46 @@ describe('timeline component', () => {
       runFrames(2, 0.1);
       expect(calls).toEqual([]);
     } finally { remove(); }
+  });
+
+  it('dispatches every event, audio occurrence and particle cue on an exact multi-wrap runtime frame', () => {
+    sessionScene('torch');
+    const { seen, unsubscribe } = collectEvents();
+    const warning = vi.spyOn(frontendDiagnostics, 'warning').mockImplementation(() => undefined);
+    warning.mockClear();
+    const bursts: number[] = [];
+    const remove = particleEmitters.register('runtime', {
+      objectId: 'torch', componentId: 'stream', alive: () => 0, isPlaying: () => true, emitAt() {},
+      play() {}, stop() {}, emit: count => bursts.push(count),
+    });
+    const data: TimelineData = {
+      duration: 0.125,
+      tracks: [
+        eventTrack('e', [[0, 'Start'], [0.0625, 'Half'], [0.125, 'End']]),
+        { id: 'a', kind: 'audio', objectId: '', bus: 'sfx', keys: [
+          { time: 0.0625, value: { sound: 'missing-sound', length: 1, volume: 1 } },
+        ] },
+        { id: 'p', kind: 'particle', objectId: 'torch', componentId: 'stream', keys: [
+          { time: 0.0625, value: { action: 'burst', count: 3 } },
+        ] },
+      ],
+    };
+    try {
+      mount(timelineComponent({ timeline: data, loop: true, speed: 5 }));
+      runFrames(1, 0.1); // Initial frame, exactly four wraps ending at zero.
+      expect(seen.map(event => event.name)).toEqual([...Array(4).fill(['Start', 'Half', 'End']).flat(), 'Start']);
+      expect(bursts).toEqual([3, 3, 3, 3]);
+      // Missing assets report once per attempted start without requiring Web Audio in this test.
+      expect(warning.mock.calls.filter(([name]) => name === 'runtime_timeline_sound_missing')).toHaveLength(4);
+      runFrames(1, 0.1); // Same playhead again: no duplicated zero at the outgoing start.
+      expect(seen.map(event => event.name)).toEqual(['Start', ...Array(8).fill(['Half', 'End', 'Start']).flat()]);
+      expect(bursts).toHaveLength(8);
+      expect(warning.mock.calls.filter(([name]) => name === 'runtime_timeline_sound_missing')).toHaveLength(8);
+    } finally {
+      remove();
+      unsubscribe();
+      warning.mockRestore();
+    }
   });
 
   it('defines the timeline component with its schema props; the editor attaches its inspector', () => {
