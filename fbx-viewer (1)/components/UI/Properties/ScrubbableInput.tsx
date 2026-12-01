@@ -19,24 +19,17 @@ export const ScrubbableInput: React.FC<ScrubbableInputProps> = ({
     labelWidth = "w-6"
 }) => {
     const [isEditing, setIsEditing] = useState(false);
-    const [localStr, setLocalStr] = useState(value.toString());
+    const [localStr, setLocalStr] = useState('');
+    // Outside text entry, the controlled prop is the source of truth. The shortest
+    // round-tripping representation shows fine adjustments and typed precision
+    // without padding zeros or inventing a value the consumer may have rejected.
+    const displayValue = value.toString();
     const inputRef = useRef<HTMLInputElement>(null);
     
     // Dragging state
     const isDragging = useRef(false);
     const startX = useRef(0);
     const startVal = useRef(0);
-    const dragValue = useRef(value);
-
-    // Determines decimal places for consistency
-    const getDecimals = () => step < 0.1 ? 2 : (step < 1 ? 1 : 0);
-
-    // Sync prop to local string when not editing and not dragging
-    useEffect(() => {
-        if (!isEditing && !isDragging.current) {
-             setLocalStr(Number(value).toFixed(getDecimals()));
-        }
-    }, [value, isEditing, step]);
 
     // Focus input when entering edit mode
     useEffect(() => {
@@ -64,7 +57,6 @@ export const ScrubbableInput: React.FC<ScrubbableInputProps> = ({
         isDragging.current = true;
         startX.current = e.clientX;
         startVal.current = value;
-        dragValue.current = value;
         
         document.body.style.cursor = 'ew-resize';
     };
@@ -82,17 +74,7 @@ export const ScrubbableInput: React.FC<ScrubbableInputProps> = ({
 
         const rawValue = startVal.current + (deltaX * sensitivity);
         
-        // Rounding
-        const decimals = step < 0.1 ? 3 : (step < 1 ? 2 : 1);
-        const factor = Math.pow(10, decimals);
-        const rounded = Math.round(rawValue * factor) / factor;
-
-        // CRITICAL FIX: Update local string during drag so input updates visually
-        // Otherwise the useEffect is blocked by !isDragging.current
-        setLocalStr(rounded.toFixed(getDecimals()));
-        dragValue.current = rounded;
-
-        onChange(rounded);
+        onChange(roundValue(rawValue));
     };
 
     const finishDragging = (e?: React.PointerEvent) => {
@@ -103,9 +85,7 @@ export const ScrubbableInput: React.FC<ScrubbableInputProps> = ({
                 const target = e.currentTarget as Element;
                 if (target.hasPointerCapture?.(e.pointerId)) target.releasePointerCapture(e.pointerId);
             }
-            
-            // Final sync after drag releases to ensure precision
-            setLocalStr(Number(dragValue.current).toFixed(getDecimals()));
+
         }
     };
 
@@ -126,7 +106,6 @@ export const ScrubbableInput: React.FC<ScrubbableInputProps> = ({
         e.preventDefault();
         const multiplier = e.shiftKey ? 0.1 : 1;
         const next = roundValue(value + direction * step * multiplier);
-        setLocalStr(next.toFixed(getDecimals()));
         onChange(next);
     };
 
@@ -135,12 +114,7 @@ export const ScrubbableInput: React.FC<ScrubbableInputProps> = ({
     const handleInputBlur = () => {
         setIsEditing(false);
         const num = parseFloat(localStr);
-        if (!isNaN(num)) {
-            onChange(num);
-            // useEffect will handle formatting
-        } else {
-            setLocalStr(value.toString());
-        }
+        if (Number.isFinite(num)) onChange(num);
     };
 
     const handleKeyDown = (e: React.KeyboardEvent) => {
@@ -148,8 +122,7 @@ export const ScrubbableInput: React.FC<ScrubbableInputProps> = ({
             handleInputBlur();
         }
         if (e.key === 'Escape') {
-             setIsEditing(false);
-             setLocalStr(value.toString());
+            setIsEditing(false);
         }
     };
 
@@ -173,6 +146,7 @@ export const ScrubbableInput: React.FC<ScrubbableInputProps> = ({
                 onPointerMove={handlePointerMove}
                 onPointerUp={handlePointerUp}
                 onPointerCancel={handlePointerCancel}
+                onLostPointerCapture={() => finishDragging()}
                 onKeyDown={handleScrubKeyDown}
                 title="Drag to scrub value"
             >
@@ -180,7 +154,7 @@ export const ScrubbableInput: React.FC<ScrubbableInputProps> = ({
             </button>
 
             {/* Editable Value */}
-            <div className="flex-1 h-full relative">
+            <div className="flex-1 min-w-0 h-full relative">
                 {isEditing ? (
                     <input
                         ref={inputRef}
@@ -195,12 +169,12 @@ export const ScrubbableInput: React.FC<ScrubbableInputProps> = ({
                 ) : (
                     <button
                         type="button"
-                        onClick={() => setIsEditing(true)}
+                        onClick={() => { setLocalStr(displayValue); setIsEditing(true); }}
                         aria-label={`Edit ${label || 'value'}`}
                         className="w-full h-full flex items-center px-2 text-2xs text-gray-300 font-mono cursor-text hover:text-white truncate bg-transparent border-0 text-left"
-                        title="Click to edit"
+                        title={`Click to edit: ${displayValue}`}
                     >
-                        {localStr}
+                        <span className="truncate">{displayValue}</span>
                     </button>
                 )}
             </div>

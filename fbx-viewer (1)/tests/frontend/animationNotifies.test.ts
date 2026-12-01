@@ -200,12 +200,22 @@ describe('SingleStateConfig playback settings', () => {
 
   it('shows a default play rate of 1 and commits only finite rates', () => {
     const updateState = renderConfig(state());
-    expect(screen.getByRole('button', { name: 'Edit Rate' })).toHaveTextContent('1.00');
+    // The shared scrub control displays the exact value without padded zeros.
+    expect(screen.getByRole('button', { name: 'Edit Rate' })).toHaveTextContent(/^1$/);
     commit('Edit Rate', '');
     commit('Edit Rate', '1e999');
     expect(updateState).not.toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: 'Edit Rate' })).toHaveTextContent(/^1$/);
     commit('Edit Rate', '-0.5');
     expect(updateState).toHaveBeenCalledWith({ playRate: -0.5 });
+  });
+
+  it('displays an authored play rate without hiding its precision', () => {
+    const updateState = renderConfig(state({ playRate: 1.23456 }));
+    expect(screen.getByRole('button', { name: 'Edit Rate' })).toHaveTextContent(/^1\.23456$/);
+    fireEvent.click(screen.getByRole('button', { name: 'Edit Rate' }));
+    expect(screen.getByRole('spinbutton')).toHaveValue(1.23456);
+    expect(updateState).not.toHaveBeenCalled();
   });
 
   it('picks a Float variable for the play rate and clears it with None', () => {
