@@ -37,6 +37,7 @@ import { TERRAIN_BRUSH_UNIFORMS } from '../../components/Environment/Terrain/ter
 import { FoliageTool } from '../../components/Environment/Foliage/FoliageTool';
 import { DEFAULT_FOLIAGE_TOOL_SETTINGS, foliageToolStore } from '../../components/Environment/Foliage/foliageSettings';
 import { DEFAULT_FOLIAGE_TYPE, type FoliageType } from '../../runtime/foliage';
+import { editorSession } from '../../utils/editorSession';
 
 let surface: HTMLDivElement;
 let mesh: THREE.Mesh;
@@ -226,6 +227,30 @@ describe('foliage brush termination', () => {
         expect(edit).toHaveBeenCalledTimes(count);
         mounted.unmount();
         expect(props.onTypesChange).toHaveBeenCalledTimes(1);
+    });
+
+    it('does not delete selected instances while a partial erase stroke owns the pointer', () => {
+        editorSession.complete(editorSession.beginTransition(), 'project', 'level', 0);
+        try {
+            const { props, view } = foliageProps('erase');
+            const mounted = renderHook(() => FoliageTool(props));
+            act(() => foliageToolStore.set({ selection: new Map([['trees', new Set([1])]]) }));
+            pointer('pointerdown');
+            frame();
+            expect(view.hide).toHaveBeenCalled();
+            act(() => foliageToolStore.command({ kind: 'remove-selected' }));
+            expect(props.onSnapshot).not.toHaveBeenCalled();
+            expect(props.onTypesChange).not.toHaveBeenCalled();
+            pointer('pointercancel', 7, window);
+            expect(props.onSnapshot).toHaveBeenCalledTimes(1);
+            expect(props.onTypesChange).toHaveBeenCalledTimes(1);
+            expect(props.onTypesChange).toHaveBeenCalledWith([
+                expect.objectContaining({ instances: new Float32Array(instance(10)) }),
+            ]);
+            mounted.unmount();
+        } finally {
+            editorSession.close(editorSession.beginTransition());
+        }
     });
 
     it('stops a canceled lasso without changing the authored instances', () => {

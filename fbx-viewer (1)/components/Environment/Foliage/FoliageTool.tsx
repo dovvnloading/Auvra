@@ -4,6 +4,7 @@ import { useFrame, useThree } from '@react-three/fiber';
 import { TransformControls } from '@react-three/drei';
 import { MeshSurfaceSampler } from 'three/examples/jsm/math/MeshSurfaceSampler.js';
 import type { LevelObject } from '../../../types';
+import { editorSession } from '../../../utils/editorSession';
 import {
     editFoliageInstances, FOLIAGE_INSTANCE_FLOATS, foliageInstanceCount, foliageInstanceMatrix, isFoliageTypePending, MAX_FOLIAGE_INSTANCES,
     writeFoliageMatrix, type FoliageType,
@@ -87,6 +88,40 @@ export const FoliageTool: React.FC<FoliageToolProps> = ({
     const lasso = useRef<{ remove: boolean } | null>(null);
     const sampleRaycaster = useMemo(() => new THREE.Raycaster(), []);
     const singleCycle = useRef(0);
+    const dragStart = useRef<{ inverse: THREE.Matrix4 } | null>(null);
+    const dragViews = useRef<FoliageViews | null>(null);
+    const selectionSource = useRef({ setId: set?.id, levelId: set?.levelId, types });
+
+    // Selection indices refer to immutable instance buffers, not persistent instance IDs.
+    // Undo/redo, asset removal, and level replacement can make even in-range indices stale.
+    useLayoutEffect(() => {
+        const previous = selectionSource.current;
+        selectionSource.current = { setId: set?.id, levelId: set?.levelId, types };
+        const selection = foliageToolStore.get().selection;
+        const changed = !enabled || previous.setId !== set?.id || previous.levelId !== set?.levelId
+            || [...selection].some(([id, ids]) => ids.size > 0
+                && previous.types?.find(type => type.id === id)?.instances !== types?.find(type => type.id === id)?.instances);
+        if (changed) foliageToolStore.clearSelection();
+        if (changed || settings.tool !== 'select' || ![...selection.values()].some(ids => ids.size > 0)) {
+            dragStart.current = null;
+            dragViews.current = null;
+        }
+    }, [enabled, set?.id, set?.levelId, types, settings.tool, toolState.selection]);
+
+    useLayoutEffect(() => {
+        let previous = editorSession.getSnapshot();
+        return editorSession.subscribe(() => {
+            const current = editorSession.getSnapshot();
+            // A save revision does not change selection ownership.
+            if (current.generation !== previous.generation || current.levelId !== previous.levelId
+                || current.projectId !== previous.projectId || current.phase !== previous.phase) {
+                foliageToolStore.clearSelection();
+                dragStart.current = null;
+                dragViews.current = null;
+            }
+            previous = current;
+        });
+    }, []);
 
     const viewsOf = (): FoliageViews | null => {
         let views: FoliageViews | null = null;
@@ -457,14 +492,33 @@ export const FoliageTool: React.FC<FoliageToolProps> = ({
                 }
                 foliageToolStore.set({ selection });
             } else if (command.kind === 'remove-selected') {
+                // Both the keyboard and the panel use this destructive command.
+                const current = latest.current;
+                const lease = editorSession.captureReady();
+                if (!current.enabled || !current.set || !lease || lease.levelId !== current.set.levelId
+                    || stroking.current || dragStart.current) return;
                 const { selection } = foliageToolStore.get();
-                if (selection.size === 0) return;
-                latest.current.onSnapshot();
+                const removals = new Map<string, ReadonlySet<number>>();
+                for (const [id, ids] of selection) {
+                    if (ids.size === 0) continue;
+                    const type = currentTypes.find(entry => entry.id === id);
+                    const instances = type?.instances;
+                    const count = instances ? Math.floor(instances.length / FOLIAGE_INSTANCE_FLOATS) : 0;
+                    if (!instances || [...ids].some(index => !Number.isInteger(index) || index < 0 || index >= count)) {
+                        // Fail closed rather than delete part of a stale selection.
+                        foliageToolStore.clearSelection();
+                        return;
+                    }
+                    removals.set(id, ids);
+                }
+                if (removals.size === 0) return;
+                const nextTypes = currentTypes.map(type => {
+                    const ids = removals.get(type.id);
+                    return ids ? { ...type, instances: editFoliageInstances(type.instances, ids, []) } : type;
+                });
+                current.onSnapshot();
                 foliageToolStore.clearSelection();
-                latest.current.onTypesChange(currentTypes.map((type) => {
-                    const ids = selection.get(type.id);
-                    return ids?.size ? { ...type, instances: editFoliageInstances(type.instances, ids, []) } : type;
-                }));
+                current.onTypesChange(nextTypes);
             }
         };
         foliageToolStore.handleCommands(handle);
@@ -581,6 +635,7 @@ export const FoliageTool: React.FC<FoliageToolProps> = ({
             shiftHeld.current = event.shiftKey;
         };
 
+        // Delete/Backspace are routed by useEnvironmentHotkeys, the sole owner of destructive shortcuts.
         const handleKey = (event: KeyboardEvent) => {
             shiftHeld.current = event.shiftKey;
             if (event.type !== 'keydown' || isTyping(event.target) || !latest.current.enabled) return;
@@ -588,9 +643,6 @@ export const FoliageTool: React.FC<FoliageToolProps> = ({
             if (event.code === 'BracketLeft' || event.code === 'BracketRight') {
                 event.preventDefault();
                 latest.current.onSettingsChange({ ...current, radius: Math.max(0.25, Math.min(2000, current.radius * (event.code === 'BracketRight' ? 1.1 : 1 / 1.1))) });
-            } else if ((event.key === 'Delete' || event.key === 'Backspace') && foliageToolStore.get().selection.size > 0) {
-                event.preventDefault();
-                foliageToolStore.command({ kind: 'remove-selected' });
             } else if (event.key === 'Escape') {
                 foliageToolStore.clearSelection();
             }
@@ -652,9 +704,6 @@ export const FoliageTool: React.FC<FoliageToolProps> = ({
         }
     }, [selection, types, proxy, hasSelection]);
 
-    const dragStart = useRef<{ inverse: THREE.Matrix4 } | null>(null);
-    const dragViews = useRef<FoliageViews | null>(null);
-
     const onGizmoDown = () => {
         gizmoPointer.take();
         proxy.updateMatrixWorld(true);
@@ -698,8 +747,12 @@ export const FoliageTool: React.FC<FoliageToolProps> = ({
         });
         dragStart.current = null;
         if (next.size === 0) return;
+        const nextTypes = types.map(type => (next.has(type.id) ? { ...type, instances: next.get(type.id)! } : type));
         latest.current.onSnapshot();
-        latest.current.onTypesChange(types.map(type => (next.has(type.id) ? { ...type, instances: next.get(type.id)! } : type)));
+        latest.current.onTypesChange(nextTypes);
+        // A transform only replaces coordinates, preserving all instance indices.
+        // Keep that selection on our own known replacement, but not on external edits.
+        selectionSource.current = { ...selectionSource.current, types: nextTypes };
     };
 
     return (

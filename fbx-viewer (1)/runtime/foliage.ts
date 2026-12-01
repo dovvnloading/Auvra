@@ -286,7 +286,12 @@ export const writeFoliageMatrix = (instances: Float32Array, index: number, matri
 /** A new array of these instances without the ones in `removed`, followed by `added` (flat floats). */
 export const editFoliageInstances = (instances: Float32Array | undefined, removed: ReadonlySet<number>, added: ArrayLike<number>): Float32Array => {
     const count = instances ? Math.floor(instances.length / FOLIAGE_INSTANCE_FLOATS) : 0;
-    const next = new Float32Array((count - removed.size) * FOLIAGE_INSTANCE_FLOATS + added.length);
+    // Stale or malformed indices must not shrink the allocation for instances we keep.
+    let removedCount = 0;
+    for (const index of removed) {
+        if (Number.isInteger(index) && index >= 0 && index < count) removedCount++;
+    }
+    const next = new Float32Array((count - removedCount) * FOLIAGE_INSTANCE_FLOATS + added.length);
     let cursor = 0;
     for (let index = 0; index < count; index++) {
         if (removed.has(index)) continue;
