@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import * as THREE from 'three';
 import type { GpuImage } from '../../../texturing/gpu/textureGpu';
 import type { PaintChannel } from '../../../texturing/paint/paintTypes';
@@ -108,10 +108,8 @@ export const PaintView2D: React.FC<{
     const [view, setView] = useState({ x: 40, y: 40, scale: 0 });
     const [tile, setTile] = useState(() => session.part.tiles[0] ?? 1001);
     const [cursor, setCursor] = useState<{ x: number; y: number } | null>(null);
-    const gesture = useRef<{ kind: 'pan'; x: number; y: number } | { kind: 'stroke'; stroke: Stroke } | { kind: 'pathPoint'; index: number } | null>(null);
+    const gesture = useRef<{ kind: 'pan'; x: number; y: number } | { kind: 'stroke'; stroke: Stroke; label: string } | { kind: 'pathPoint'; index: number } | null>(null);
     const cloneFrom = useRef<{ tile: number; u: number; v: number } | null>(null);
-    /** The frame particles next move on in, while a stroke throwing them is held. */
-    const particleFrame = useRef<number | null>(null);
     const [wireframe, setWireframe] = useState(false);
     const edges = useMemo(() => layoutEdges(session.part, false), [session.part]);
     const wires = useMemo(() => (wireframe ? layoutEdges(session.part, true) : null), [session.part, wireframe]);
@@ -280,6 +278,7 @@ export const PaintView2D: React.FC<{
     const startStroke = (x: number, y: number, pressure: number) => {
         if (!session.usable) { onMessage('The graphics card was reset: painting waits until the set has opened again from its saved pictures.'); return; }
         if (session.locked) { onMessage(session.locked); return; }
+        if (!session.canStartStroke) { onMessage('Wait for the current Paint operation to finish before starting a stroke.'); return; }
         if (!target) { onMessage('Pick a paint layer, or a painted mask effect, to paint on.'); return; }
         if (brush.mode === 'clone' && !cloneFrom.current && tool !== 'island') { onMessage('Ctrl-click where to copy from first, then paint where the copy goes.'); return; }
         onMessage(null);
@@ -313,23 +312,20 @@ export const PaintView2D: React.FC<{
             return;
         }
         if (brush.mode === 'clone' && cloneFrom.current) stroke.cloneSourceAt(cloneFrom.current.tile, cloneFrom.current.u, cloneFrom.current.v);
-        gesture.current = { kind: 'stroke', stroke };
-        // Particles run on while the stroke is held, between pointer moves too.
-        if (brush.particles?.enabled) {
-            const tick = () => {
-                const current = gesture.current;
-                if (current?.kind !== 'stroke' || current.stroke !== stroke) { particleFrame.current = null; return; }
-                stroke.advanceParticles();
-                particleFrame.current = requestAnimationFrame(tick);
-            };
-            particleFrame.current = requestAnimationFrame(tick);
-        }
+        gesture.current = { kind: 'stroke', stroke, label: strokeLabel(tool === 'erase' ? 'erase' : 'paint', brush) };
+        const element = host.current!;
+        session.pointerGesture.markStroke(element);
+        if (brush.particles?.enabled) session.pointerGesture.animate(element, () => {
+            if (!session.usable) { session.pointerGesture.cancel(element); return; }
+            stroke.advanceParticles();
+        });
         stroke.moveTo(x, y, pressure, () => null);
     };
 
     /** The step each path was last laid on with, to take it back when laid on again straight after. */
     const laidPaths = useRef(new Map<string, HistoryEntry>());
     const paintPath = async (path: SurfacePath, how: 'along' | 'fill') => {
+        session.pointerGesture.cancelStroke();
         const laidKey = `${path.id}:${how}`;
         const replaces = laidPaths.current.get(laidKey);
         if (replaces && session.latest === replaces) session.undo();
@@ -395,41 +391,63 @@ export const PaintView2D: React.FC<{
 
     const stencilTexture = brush.stencil.enabled && brush.stencil.textureId && (tool === 'paint' || tool === 'erase') ? session.host.texture(brush.stencil.textureId) : null;
 
+    const finishGesture = (commit: boolean) => {
+        const current = gesture.current;
+        gesture.current = null;
+        if (current?.kind !== 'stroke') return;
+        if (!commit || !session.usable) current.stroke.cancel();
+        else {
+            let entry: HistoryEntry;
+            try { entry = current.stroke.finish(current.label); }
+            catch (error) { current.stroke.cancel(); throw error; }
+            session.record(entry);
+        }
+    };
+
+    const targetKey = target ? (target.kind === 'layer' ? `layer:${target.layerId}:${target.channels.join(',')}` : `mask:${target.effectId}`) : '';
+    useLayoutEffect(() => {
+        const element = host.current;
+        return () => { if (element) session.pointerGesture.cancel(element); };
+    }, [session, targetKey, tile, tool]);
+
     return (
         <div ref={host} className="relative min-h-0 min-w-0 flex-1 overflow-hidden"
             style={{ cursor: tool === 'paint' || tool === 'erase' ? 'none' : 'crosshair' }}
             onPointerDown={(event) => {
-                try { host.current?.setPointerCapture(event.pointerId); } catch { /* a pointer the page did not see start */ }
-                const { x, y } = local(event);
-                if (event.button === 1 || event.button === 2) { gesture.current = { kind: 'pan', x: event.clientX, y: event.clientY }; return; }
-                if (event.button !== 0) return;
-                if (brush.mode === 'clone' && (event.ctrlKey || event.metaKey)) {
-                    const [u, v] = toUv(x, y);
-                    cloneFrom.current = { tile, u, v };
-                    onMessage('Copying from there: paint where the copy goes.');
-                    return;
-                }
-                if (tool === 'path' && pathEdit) {
-                    // A point near the pointer is picked (and can be dragged); elsewhere a new point goes where the layout lies on the model.
-                    const near = (pathOnLayout?.points ?? []).findIndex((place) => place && place.tile === tile && Math.hypot(view.x + place.u * scale - x, view.y + (1 - place.v) * scale - y) < 9);
-                    if (near >= 0) {
-                        pathEdit.onSelect(near);
-                        gesture.current = { kind: 'pathPoint', index: near };
+                session.pointerGesture.begin(event.currentTarget, event.pointerId, finishGesture, () => {
+                    const { x, y } = local(event);
+                    if (event.button === 1 || event.button === 2) { gesture.current = { kind: 'pan', x: event.clientX, y: event.clientY }; return; }
+                    if (event.button !== 0) return;
+                    if (brush.mode === 'clone' && (event.ctrlKey || event.metaKey)) {
+                        const [u, v] = toUv(x, y);
+                        cloneFrom.current = { tile, u, v };
+                        onMessage('Copying from there: paint where the copy goes.');
                         return;
                     }
-                    const hit = surface.at(...toUv(x, y));
-                    if (!hit) { onMessage('Click on an island to put a path point there.'); return; }
-                    pathEdit.onAdd([hit.point.x, hit.point.y, hit.point.z], [hit.normal.x, hit.normal.y, hit.normal.z], (brush.size / scale) * hit.scale);
-                    return;
-                }
-                if (tool === 'paint' || tool === 'erase' || tool === 'island' || tool === 'polygon') startStroke(x, y, event.pointerType === 'pen' ? event.pressure : 1);
-                else onMessage('Paint, erase, fill islands or polygons, or draw paths here; the other tools work in the 3D view.');
+                    if (tool === 'path' && pathEdit) {
+                        // A point near the pointer is picked (and can be dragged); elsewhere a new point goes where the layout lies on the model.
+                        const near = (pathOnLayout?.points ?? []).findIndex((place) => place && place.tile === tile && Math.hypot(view.x + place.u * scale - x, view.y + (1 - place.v) * scale - y) < 9);
+                        if (near >= 0) {
+                            pathEdit.onSelect(near);
+                            gesture.current = { kind: 'pathPoint', index: near };
+                            return;
+                        }
+                        const hit = surface.at(...toUv(x, y));
+                        if (!hit) { onMessage('Click on an island to put a path point there.'); return; }
+                        pathEdit.onAdd([hit.point.x, hit.point.y, hit.point.z], [hit.normal.x, hit.normal.y, hit.normal.z], (brush.size / scale) * hit.scale);
+                        return;
+                    }
+                    if (tool === 'paint' || tool === 'erase' || tool === 'island' || tool === 'polygon') startStroke(x, y, event.pointerType === 'pen' ? event.pressure : 1);
+                    else onMessage('Paint, erase, fill islands or polygons, or draw paths here; the other tools work in the 3D view.');
+                });
             }}
             onPointerMove={(event) => {
+                const current = gesture.current;
+                if (current && !session.pointerGesture.owns(event.currentTarget, event.pointerId)) return;
                 const point = local(event);
                 setCursor(point);
-                const current = gesture.current;
                 if (!current) return;
+                if (current.kind === 'stroke' && !session.usable) { session.pointerGesture.cancel(event.currentTarget); return; }
                 if (current.kind === 'pathPoint') {
                     const hit = surface.at(...toUv(point.x, point.y));
                     if (hit && pathEdit) pathEdit.onMove(current.index, [hit.point.x, hit.point.y, hit.point.z], [hit.normal.x, hit.normal.y, hit.normal.z]);
@@ -442,18 +460,20 @@ export const PaintView2D: React.FC<{
                     setView((value) => ({ scale: value.scale || scale, x: value.x + dx, y: value.y + dy }));
                     return;
                 }
-                const coalesced = (event.nativeEvent as PointerEvent).getCoalescedEvents?.() ?? [];
-                for (const each of coalesced.length ? coalesced : [event.nativeEvent]) {
-                    const at = local(each);
-                    current.stroke.moveTo(at.x, at.y, each.pointerType === 'pen' ? each.pressure : 1, () => null);
+                try {
+                    const coalesced = (event.nativeEvent as PointerEvent).getCoalescedEvents?.() ?? [];
+                    for (const each of coalesced.length ? coalesced : [event.nativeEvent]) {
+                        const at = local(each);
+                        current.stroke.moveTo(at.x, at.y, each.pointerType === 'pen' ? each.pressure : 1, () => null);
+                    }
+                } catch (error) {
+                    session.pointerGesture.cancel(event.currentTarget);
+                    throw error;
                 }
             }}
-            onPointerUp={() => {
-                const current = gesture.current;
-                gesture.current = null;
-                if (particleFrame.current !== null) { cancelAnimationFrame(particleFrame.current); particleFrame.current = null; }
-                if (current?.kind === 'stroke') session.record(current.stroke.finish(strokeLabel(tool === 'erase' ? 'erase' : 'paint', brush)));
-            }}
+            onPointerUp={(event) => session.pointerGesture.end(event.currentTarget, event.pointerId, true)}
+            onPointerCancel={(event) => session.pointerGesture.end(event.currentTarget, event.pointerId, false)}
+            onLostPointerCapture={(event) => session.pointerGesture.end(event.currentTarget, event.pointerId, false)}
             onPointerLeave={() => setCursor(null)}
             onContextMenu={(event) => event.preventDefault()}
         >

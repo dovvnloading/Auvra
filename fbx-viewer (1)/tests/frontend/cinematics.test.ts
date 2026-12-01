@@ -95,17 +95,48 @@ describe('cinematic tracks', () => {
         { time: 2, value: { sound: '  ', length: 1, volume: 1 } },
       ] }],
     });
-    expect(crossedTimelineSounds(data, -1, 0, false)).toEqual([]);
-    expect(crossedTimelineSounds(data, 0.9, 1.2, false)).toEqual([
+    expect(crossedTimelineSounds(data, -1, 0, 0)).toEqual([]);
+    expect(crossedTimelineSounds(data, 0.9, 1.2, 0)).toEqual([
       { trackId: 's', objectId: 'radio', bus: 'music', sound: 'theme', volume: 0.5, from: expect.closeTo(0.2, 6), until: 5 },
     ]);
     // Wrapping round a loop: the sting started before the loop point, so it comes first.
-    const wrapped = crossedTimelineSounds(data, 9.4, 1.1, true);
+    const wrapped = crossedTimelineSounds(data, 9.4, 1.1, 1);
     expect(wrapped.map(start => start.sound)).toEqual(['sting', 'theme']);
     expect(wrapped[0].from).toBeCloseTo(1.6, 6);
     expect(wrapped[0].until).toBeCloseTo(1.5, 6);
     // A start passed so long ago that the sound is over is left out.
-    expect(crossedTimelineSounds(data, 0, 6, false)).toEqual([]);
+    expect(crossedTimelineSounds(data, 0, 6, 0)).toEqual([]);
+  });
+
+  it('returns each still-audible occurrence across multiple laps in chronological order', () => {
+    const data = normalizeTimeline({
+      duration: 1,
+      tracks: [
+        { id: 'a', kind: 'audio', objectId: '', bus: 'sfx', keys: [
+          { time: 0, value: { sound: 'zero', length: 3, volume: 1 } },
+          { time: 0.5, value: { sound: 'long', length: 3, volume: 1 } },
+          { time: 0.75, value: { sound: 'short', length: 0.1, volume: 1 } },
+          { time: 1, value: { sound: 'end', length: 3, volume: 1 } },
+          { time: 1.1, value: { sound: 'outside', length: 3, volume: 1 } },
+        ] },
+        { id: 'b', kind: 'audio', objectId: '', bus: 'sfx', keys: [
+          { time: 0.5, value: { sound: 'tie', length: 3, volume: 1 } },
+        ] },
+        { id: 'muted', kind: 'audio', muted: true, keys: [
+          { time: 0.5, value: { sound: 'never', length: 3, volume: 1 } },
+        ] },
+      ],
+    });
+    const starts = crossedTimelineSounds(data, -1, 0, 2);
+    expect(starts.map(start => start.sound)).toEqual(['zero', 'long', 'tie', 'end', 'zero', 'long', 'tie', 'end', 'zero']);
+    expect(starts.map(start => start.from)).toEqual([2, 1.5, 1.5, 1, 1, 0.5, 0.5, 0, 0]);
+    expect(starts.map(start => start.until)).toEqual([1, 1.5, 1.5, 2, 2, 2.5, 2.5, 3, 3]);
+
+    // A later playhead alone is insufficient to determine whether we wrapped.
+    const later = crossedTimelineSounds(data, 0.25, 0.75, 2);
+    expect(later.filter(start => start.sound === 'long').map(start => start.from)).toEqual([2.25, 1.25, 0.25]);
+    expect(later.filter(start => start.sound === 'short').map(start => start.from)).toEqual([0]);
+    expect(crossedTimelineSounds(data, 0.75, 0.75, 0)).toEqual([]);
   });
 
   it('name the objects they drive, not the player', () => {

@@ -110,7 +110,7 @@ describe('retrying a selected failed Retexture result', () => {
     await screen.findByRole('button', { name: 'Result 2, failed' });
     expect(submit).toHaveBeenCalledExactlyOnceWith({
       capability: 'media.generate', input: surfaceInstruction(failed.prompt), consent: 'explicit',
-    }, { providerId: 'mock-provider', modelId: 'mock/media.generate' });
+    }, undefined, { providerId: 'mock-provider', modelId: 'mock/media.generate' });
     expect(active.takes).toHaveLength(2);
     expect(active.takes[1]).toMatchObject({ prompt: failed.prompt, modelName: 'Reviewed model', state: 'failed' });
     expect(description).toHaveValue('unrelated draft');

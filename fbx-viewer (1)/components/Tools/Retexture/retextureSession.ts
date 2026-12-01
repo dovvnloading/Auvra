@@ -531,7 +531,7 @@ class RetextureSessions {
 
   private async run(session: ModelSession, part: SessionPart, take: Take, source: Promise<string | null>, expectedRoute?: ExpectedProviderRoute) {
     try {
-      const job = await textureService.submit(await source, instructionOf(take), take.sheet ? 'media.edit' : capabilityOfMode(take.mode), expectedRoute);
+      const job = await textureService.submit(await source, instructionOf(take), take.sheet ? 'media.edit' : capabilityOfMode(take.mode), undefined, expectedRoute);
       take.jobId = job.jobId;
       const preview = await textureService.follow(job, (current) => {
         const state = stateOfJob(current.status);

@@ -14,6 +14,7 @@ import logging
 import os
 from pathlib import Path
 import re
+import threading
 from typing import Iterable
 
 from Auvra.diagnostics import trace_public_class
@@ -27,93 +28,142 @@ PREPARED_MODEL_MIME = "model/gltf-binary"
 # Past this, what was used longest ago goes after a build.
 DEFAULT_CAPACITY_BYTES = 16 * 1024**3
 _KEY = re.compile(r"^[0-9a-f]{64}$")
+_DIGEST_BYTES = hashlib.sha256().digest_size
 
 
 @trace_public_class("prepared_models", concise=("available", "read"))
 class PreparedModelStore:
-    """Own the ``<key>.glb`` files in one folder and the hash saved beside each."""
+    """Own atomic ``<key>.prepared`` records: model bytes followed by their binary SHA-256.
+
+    Older ``<key>.glb`` / ``<key>.sha256`` pairs are still readable and trimmable.
+    Only the raw model bytes leave the store, never the digest trailer.
+    """
 
     def __init__(self, root: Path, *, capacity_bytes: int = DEFAULT_CAPACITY_BYTES) -> None:
         self._root = Path(root)
         self._capacity = capacity_bytes
+        # Upload callbacks and builds may run on different threads. In particular,
+        # do not evict a corrupt entry while another callback replaces it.
+        self._lock = threading.Lock()
 
     def _model_path(self, key: str) -> Path:
         if not isinstance(key, str) or not _KEY.fullmatch(key):
             raise ValueError("prepared model key is invalid")
         return self._root / f"{key}.glb"
 
+    def _find(self, key: str) -> Path | None:
+        legacy = self._model_path(key)
+        record = legacy.with_suffix(".prepared")
+        if record.is_file():
+            return record
+        if legacy.is_file() and legacy.with_suffix(".sha256").is_file():
+            return legacy
+        return None
+
     def available(self, keys: Iterable[str]) -> list[str]:
         """The ``keys`` held here; each counts as just used, so it is not the next to go."""
 
         found: list[str] = []
-        for key in keys:
-            model = self._model_path(key)
-            if model.is_file() and model.with_suffix(".sha256").is_file():
-                try:
-                    os.utime(model)
-                except FileNotFoundError:
-                    continue
-                except OSError:
-                    _LOG.debug("Could not update the prepared model cache timestamp")
-                found.append(key)
+        with self._lock:
+            for key in keys:
+                model = self._find(key)
+                if model is not None:
+                    try:
+                        os.utime(model)
+                    except FileNotFoundError:
+                        continue
+                    except OSError:
+                        _LOG.debug("Could not update the prepared model cache timestamp")
+                    found.append(key)
         return found
 
     def ingest(self, key: str, upload: AssetUpload) -> None:
-        """Take over a finished upload, whole or not at all, and save its hash."""
+        """Publish a finished upload and its digest together with one atomic replacement."""
 
-        model = self._model_path(key)
-        self._root.mkdir(parents=True, exist_ok=True)
-        saved = model.with_suffix(".sha256")
-        staged = model.with_suffix(".sha256.tmp")
-        staged.write_text(upload.sha256, encoding="ascii")
-        os.replace(staged, saved)
-        os.replace(upload.path, model)
+        legacy = self._model_path(key)
+        record = legacy.with_suffix(".prepared")
+        if not _KEY.fullmatch(upload.sha256):
+            raise ValueError("prepared model digest is invalid")
+        with self._lock:
+            self._root.mkdir(parents=True, exist_ok=True)
+            # The transfer registry owns this private staged upload and cleans it
+            # on failure. Append the digest in place: no second model-sized copy.
+            with upload.path.open("r+b") as stream:
+                if stream.seek(0, os.SEEK_END) != upload.size:
+                    raise ValueError("prepared model upload size changed")
+                stream.write(bytes.fromhex(upload.sha256))
+                stream.flush()
+                os.fsync(stream.fileno())
+            # Until this succeeds, neither the previous record nor its legacy
+            # pair has been touched. A process interruption exposes old or new,
+            # never bytes paired with the other generation's digest.
+            os.replace(upload.path, record)
+            self._delete(legacy)
 
     def read(self, key: str) -> bytes | None:
-        """A model's bytes; None when it is gone or no longer matches its saved hash, then deleted."""
+        """A model's bytes; None when missing or corrupt, then delete the corrupt entry."""
 
-        model = self._model_path(key)
-        saved = model.with_suffix(".sha256")
-        try:
-            expected = saved.read_text(encoding="ascii").strip()
-            data = model.read_bytes()
-        except (OSError, ValueError):
-            self._delete(key)
-            return None
-        if hashlib.sha256(data).hexdigest() != expected:
-            self._delete(key)
-            return None
-        return data
+        with self._lock:
+            model = self._find(key)
+            if model is None:
+                return None
+            try:
+                if model.suffix == ".prepared":
+                    with model.open("rb") as stream:
+                        size = stream.seek(-_DIGEST_BYTES, os.SEEK_END)
+                        expected = stream.read(_DIGEST_BYTES).hex()
+                        stream.seek(0)
+                        data = stream.read(size)
+                    if len(data) != size:
+                        raise ValueError("prepared model record was truncated")
+                else:
+                    expected = model.with_suffix(".sha256").read_text(encoding="ascii").strip()
+                    data = model.read_bytes()
+            except (OSError, ValueError):
+                self._delete(model)
+                return None
+            if hashlib.sha256(data).hexdigest() != expected:
+                self._delete(model)
+                return None
+            return data
 
     def trim(self, keep: Iterable[str] = ()) -> None:
         """Deletes what was used longest ago until the folder fits, never the models in ``keep``."""
 
         kept = set(keep)
-        entries: list[tuple[float, int, str]] = []
+        entries: list[tuple[float, int, Path]] = []
         total = 0
-        try:
-            for path in self._root.glob("*.glb"):
-                stat = path.stat()
-                total += stat.st_size
-                if path.stem not in kept:
-                    entries.append((stat.st_mtime, stat.st_size, path.stem))
-        except OSError:
-            return
-        for _used, size, key in sorted(entries):
-            if total <= self._capacity:
-                return
-            if self._delete(key):
-                total -= size
-
-    def _delete(self, key: str) -> bool:
-        """Return whether the model bytes were removed or already absent."""
-        model = self._model_path(key)
-        model_removed = True
-        for path in (model, model.with_suffix(".sha256")):
+        with self._lock:
             try:
-                path.unlink(missing_ok=True)
+                for pattern in ("*.prepared", "*.glb"):
+                    for path in self._root.glob(pattern):
+                        if not _KEY.fullmatch(path.stem):
+                            continue
+                        try:
+                            stat = path.stat()
+                        except FileNotFoundError:
+                            continue
+                        total += stat.st_size
+                        if path.stem not in kept:
+                            entries.append((stat.st_mtime, stat.st_size, path))
+            except OSError:
+                return
+            for _used, size, path in sorted(entries):
+                if total <= self._capacity:
+                    return
+                if self._delete(path):
+                    total -= size
+
+    def _delete(self, model: Path) -> bool:
+        """Return whether the model bytes were removed or already absent."""
+        try:
+            model.unlink(missing_ok=True)
+        except OSError:
+            _LOG.warning("Could not remove a prepared model cache file")
+            return False
+        if model.suffix == ".glb":
+            try:
+                model.with_suffix(".sha256").unlink(missing_ok=True)
             except OSError:
                 _LOG.warning("Could not remove a prepared model cache file")
-                if path == model:
-                    model_removed = False
-        return model_removed
+        return True
