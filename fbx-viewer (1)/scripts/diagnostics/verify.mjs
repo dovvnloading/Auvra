@@ -230,6 +230,8 @@ const EXEMPT = new Map(Object.entries({
   'texturing/mesh/cornerTable.ts': 'pure-utility',
   'components/Texturing/Paint/openMaterial.ts': 'pure-utility',
   'components/Texturing/Paint/graphPictures.ts': 'pure-utility',
+  // Pointer capture and particle RAF ownership are observed through the Paint view/session boundaries.
+  'components/Texturing/Paint/paintPointerGesture.ts': 'input-adapter',
   'components/Texturing/Paint/pathLaying.ts': 'pure-utility',
   'components/Texturing/Paint/brushAlpha.ts': 'pure-utility',
   'components/Texturing/Paint/retextureLayers.ts': 'pure-utility',
@@ -492,6 +494,7 @@ const EXEMPT = new Map(Object.entries({
   'runtime/splineRegistry.ts': 'pure-derived-state',
   'components/Environment/splineEditing.ts': 'pure-derived-state',
   'components/Environment/splineTerrain.ts': 'pure-utility',
+  'components/Environment/brushPointer.ts': 'input-adapter',
   'components/Environment/gizmoPointer.ts': 'input-adapter',
   'runtime/patrolPath.ts': 'hot-loop',
   'runtime/scripting/scriptSplines.ts': 'pure-utility',

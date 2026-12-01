@@ -837,6 +837,7 @@ export class Stroke {
     /** An alpha for the dabs being stamped (a letter, a stitch), instead of the brush's. */
     private stampAlpha: THREE.Texture | null | undefined = undefined;
     private readonly seed = Math.floor(Math.random() * 1e9);
+    private readonly generation: number;
 
     constructor(
         private readonly stack: PaintStack,
@@ -850,6 +851,7 @@ export class Stroke {
         // Painting on pictures a lost GPU context left blank would save blank-based pictures over kept work.
         if (!stack.usable) throw new GpuResetError();
         const gpu = stack.host.gpu;
+        this.generation = gpu.generation;
         this.batch = gpu.image(stack.size, stack.size, 'gray', 16);
         for (const tile of stack.tiles) {
             const mask = gpu.image(stack.size, stack.size, 'gray', 16);
@@ -1446,30 +1448,40 @@ void main() { ivec2 base = (ivec2(gl_FragCoord.xy) + ivec2(uFirst)) * ${BLOCK}; 
     cancel(): void {
         this.particleRun = null;
         const areas = new Map<number, Rect[]>();
-        for (const [entry, kept] of this.before) {
-            const [key, tileName] = entry.split('|');
-            const tile = Number(tileName);
-            const picture = this.pictureOf(key, tile);
-            for (const [index, before] of kept) {
-                const px = index % picture.columns;
-                const py = Math.floor(index / picture.columns);
-                if (before) this.stack.host.gpu.copy(before, picture.pageAt(px, py, true)!);
-                else picture.drop(px, py);
+        try {
+            // The reset already destroyed these pixels. Do not attempt to copy them back
+            // or mark them for saving; the session reopens from its last saved pictures.
+            if (!this.stack.usable) return;
+            for (const [entry, kept] of this.before) {
+                const [key, tileName] = entry.split('|');
+                const tile = Number(tileName);
+                const picture = this.pictureOf(key, tile);
+                for (const [index, before] of kept) {
+                    const px = index % picture.columns;
+                    const py = Math.floor(index / picture.columns);
+                    if (before) this.stack.host.gpu.copy(before, picture.pageAt(px, py, true)!);
+                    else picture.drop(px, py);
+                }
+                this.stack.touch(key, tile);
             }
-            this.stack.touch(key, tile);
+            for (const [tile, changed] of this.changed) areas.set(tile, [changed]);
+        } finally {
+            this.release();
         }
-        for (const [tile, changed] of this.changed) areas.set(tile, [changed]);
-        this.release();
         if (areas.size) this.stack.invalidate(this.channels(), areas);
     }
 
     private release(): void {
         const gpu = this.stack.host.gpu;
-        for (const image of this.masks.values()) gpu.release(image);
-        for (const image of this.valueImages.values()) gpu.release(image);
+        const release = (image: GpuImage | null) => {
+            if (gpu.generation === this.generation) gpu.release(image);
+            else image?.target.dispose(); // Never return pre-reset targets to the new pool.
+        };
+        for (const image of this.masks.values()) release(image);
+        for (const image of this.valueImages.values()) release(image);
         this.valueImages.clear();
-        for (const kept of this.before.values()) for (const image of kept.values()) gpu.release(image);
-        gpu.release(this.batch);
+        for (const kept of this.before.values()) for (const image of kept.values()) release(image);
+        release(this.batch);
         this.masks.clear();
         this.before.clear();
         this.changed.clear();
