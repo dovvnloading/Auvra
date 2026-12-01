@@ -56,7 +56,9 @@ beforeEach(() => {
         constructor(public data: Uint8ClampedArray, public width: number, public height: number) {}
     });
     painted.clear();
-    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(function (this: HTMLCanvasElement) {
+    // Narrow the overloaded API to the 2D context this dialog actually requests.
+    const canvas2d: { getContext(contextId: '2d'): CanvasRenderingContext2D | null } = HTMLCanvasElement.prototype;
+    vi.spyOn(canvas2d, 'getContext').mockImplementation(function (this: HTMLCanvasElement) {
         return { putImageData: (image: ImageData) => { painted.set(this, image.data.slice()); } } as unknown as CanvasRenderingContext2D;
     });
 });
