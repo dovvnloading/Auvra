@@ -29,7 +29,7 @@ const choose = (label: string, option: string) => {
   fireEvent.click(screen.getByRole('option', { name: option }));
 };
 const radio = (group: string, name: string) => within(screen.getByRole('radiogroup', { name: group })).getByRole('radio', { name });
-const save = () => screen.getByRole('button', { name: 'Save', exact: true });
+const save = () => screen.getByRole('button', { name: 'Save' });
 
 beforeEach(() => {
   clearTextureSettings();
@@ -136,7 +136,7 @@ describe('Texture settings save transaction', () => {
     const close = vi.fn();
     render(<TextureSettingsDialog texture={texture} onClose={close} />);
     choose('Compression', 'None (largest)');
-    fireEvent.click(screen.getByRole('button', { name: label, exact: true }));
+    fireEvent.click(screen.getByRole('button', { name: label }));
     expect(close).toHaveBeenCalledTimes(1);
     expect(host.update).not.toHaveBeenCalled();
     expect(host.reload).not.toHaveBeenCalled();
