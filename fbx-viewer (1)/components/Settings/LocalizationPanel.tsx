@@ -72,6 +72,7 @@ export const LocalizationPanel: React.FC<LocalizationPanelProps> = ({ onClose })
   const [newKey, setNewKey] = useState('');
   const [newLocale, setNewLocale] = useState('');
   const [filter, setFilter] = useState('');
+  const [focusedRowKey, setFocusedRowKey] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
 
@@ -92,10 +93,11 @@ export const LocalizationPanel: React.FC<LocalizationPanelProps> = ({ onClose })
     setDraft(stored);
   }, [stored, hydrated]);
 
-  // A project switch always discards the draft.
+  // A project switch always discards the draft and any retained filter row.
   useEffect(() => {
     baselineRef.current = JSON.stringify(stored);
     setDraft(stored);
+    setFocusedRowKey(null);
   }, [projectStatus.projectId]);
 
   const locales = useMemo(() => {
@@ -103,12 +105,14 @@ export const LocalizationPanel: React.FC<LocalizationPanelProps> = ({ onClose })
     return [draft.defaultLocale, ...others];
   }, [draft]);
   const keys = useMemo(() => collectStringKeys(draft), [draft]);
-  const visibleKeys = useMemo(() => {
+  const matchingKeys = useMemo(() => {
     const query = filter.trim().toLowerCase();
-    if (!query) return keys;
-    return keys.filter((key) => key.toLowerCase().includes(query)
-      || locales.some((locale) => cellText(draft, locale, key).toLowerCase().includes(query)));
+    return new Set(!query ? keys : keys.filter((key) => key.toLowerCase().includes(query)
+      || locales.some((locale) => cellText(draft, locale, key).toLowerCase().includes(query))));
   }, [draft, filter, keys, locales]);
+  // A live translation may stop matching after the first keystroke. Keep its row
+  // in the same position until focus leaves it, without changing the filter or draft.
+  const visibleKeys = useMemo(() => keys.filter((key) => key === focusedRowKey || matchingKeys.has(key)), [keys, focusedRowKey, matchingKeys]);
   const missing = useMemo(() => keys.reduce((count, key) => count + locales.filter((locale) => !cellText(draft, locale, key)).length, 0), [draft, keys, locales]);
 
   const dirty = JSON.stringify(normalizeLocalizationSettings(draft)) !== JSON.stringify(stored);
@@ -145,7 +149,7 @@ export const LocalizationPanel: React.FC<LocalizationPanelProps> = ({ onClose })
 
   const save = async () => {
     if (disabled || !dirty || !writable) return;
-    setSaving(true); setMessage(null);
+    setSaving(true); setMessage(null); setFocusedRowKey(null);
     try {
       const settings = normalizeLocalizationSettings(draft);
       await replace({ ...document, id: LOCALIZATION_DOCUMENT_ID, settings });
@@ -200,7 +204,7 @@ export const LocalizationPanel: React.FC<LocalizationPanelProps> = ({ onClose })
               <div className={sectionTitleClass}>Strings · {keys.length} key{keys.length === 1 ? '' : 's'}{missing > 0 ? ` · ${missing} untranslated` : ''}</div>
               <label className="relative block w-full sm:w-56">
                 <SearchIcon size={12} className="pointer-events-none absolute left-2 top-1/2 -translate-y-1/2 text-gray-500" />
-                <input type="search" aria-label="Filter strings" value={filter} placeholder="Filter keys or text" onChange={(event) => setFilter(event.target.value)} className={`${inputClass} pl-7`} />
+                <input type="search" aria-label="Filter strings" value={filter} placeholder="Filter keys or text" onChange={(event) => { setFilter(event.target.value); setFocusedRowKey(null); }} className={`${inputClass} pl-7`} />
               </label>
             </div>
             <form className="flex gap-2" onSubmit={(event) => { event.preventDefault(); submitKey(); }}>
@@ -234,8 +238,21 @@ export const LocalizationPanel: React.FC<LocalizationPanelProps> = ({ onClose })
                   </thead>
                   <tbody>
                     {visibleKeys.map((key) => (
-                      <tr key={key} className="border-t border-gray-800">
-                        <th scope="row" className="sticky left-0 z-10 bg-gray-900 px-2 py-1.5 text-left align-top font-mono text-2xs font-normal text-gray-300 break-all">{key}</th>
+                      <tr
+                        key={key}
+                        className="border-t border-gray-800"
+                        onFocus={() => setFocusedRowKey(key)}
+                        onBlur={(event) => {
+                          // Moving between locale cells or the row action is still the same edit.
+                          if (!event.currentTarget.contains(event.relatedTarget)) {
+                            setFocusedRowKey((current) => current === key ? null : current);
+                          }
+                        }}
+                      >
+                        <th scope="row" className="sticky left-0 z-10 bg-gray-900 px-2 py-1.5 text-left align-top font-mono text-2xs font-normal text-gray-300 break-all">
+                          {key}
+                          {!matchingKeys.has(key) && <span className="mt-1 block font-sans text-amber-300">No longer matches filter</span>}
+                        </th>
                         {locales.map((locale) => {
                           const text = cellText(draft, locale, key);
                           const fallback = text ? '' : translate(draft, locale, key);
@@ -247,7 +264,12 @@ export const LocalizationPanel: React.FC<LocalizationPanelProps> = ({ onClose })
                                 value={text}
                                 placeholder={fallback === key ? 'Untranslated' : fallback}
                                 disabled={disabled}
-                                onChange={(event) => { const next = event.target.value; update((current) => setText(current, locale, key, next)); }}
+                                onChange={(event) => {
+                                  const next = event.target.value;
+                                  // Focus can survive a project/filter reset when the same cell still matches.
+                                  if (event.currentTarget.ownerDocument.activeElement === event.currentTarget) setFocusedRowKey(key);
+                                  update((current) => setText(current, locale, key, next));
+                                }}
                                 className={`${inputClass} ${text ? '' : 'border-amber-900/70'}`}
                               />
                             </td>
@@ -270,7 +292,7 @@ export const LocalizationPanel: React.FC<LocalizationPanelProps> = ({ onClose })
           {hydrated && (message || error) && <div className="rounded border border-gray-700 bg-gray-950 p-3 text-xs text-gray-300">{message || error?.message}</div>}
         </div>
         <div className="flex items-center justify-between gap-2 border-t border-gray-800 bg-gray-950 px-5 py-3">
-          <button type="button" disabled={disabled || !dirty} onClick={() => { setMessage(null); baselineRef.current = JSON.stringify(stored); setDraft(stored); }} className="flex items-center gap-2 rounded border border-gray-700 px-3 py-1.5 text-xs text-gray-300 hover:bg-gray-800 disabled:opacity-50"><ResetIcon size={13} /> Revert</button>
+          <button type="button" disabled={disabled || !dirty} onClick={() => { setMessage(null); setFocusedRowKey(null); baselineRef.current = JSON.stringify(stored); setDraft(stored); }} className="flex items-center gap-2 rounded border border-gray-700 px-3 py-1.5 text-xs text-gray-300 hover:bg-gray-800 disabled:opacity-50"><ResetIcon size={13} /> Revert</button>
           <div className="flex items-center gap-2">
             <button type="button" onClick={onClose} className="rounded px-3 py-1.5 text-xs text-gray-400 hover:bg-gray-800 hover:text-white">Close</button>
             <button type="button" disabled={disabled || !dirty || !writable} onClick={() => void save()} className="flex items-center gap-2 rounded bg-blue-600 px-3 py-1.5 text-xs font-bold text-accent-ink hover:bg-blue-500 disabled:opacity-50" title={writable ? 'Save localization' : 'Open a writable project to save'}><SaveIcon size={13} /> {saving ? 'Saving…' : 'Save'}</button>
