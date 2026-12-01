@@ -163,12 +163,22 @@ export const TextureSettingsDialog: React.FC<{ texture: TextureData; onClose: ()
         const compare = async () => {
             try {
                 const shown = limitPictureSize(request.picture, request.limit);
-                const rgba = pictureToRgba8(shown, shown.depth === 32 && request.role === 'colour');
+                const linearColour = shown.depth === 32 && request.role === 'colour';
+                const rgba = pictureToRgba8(shown, linearColour);
                 paint(before.current, rgba, shown.width, shown.height);
                 beforeReady = true;
-                const prepared = rgba.slice();
-                if (request.flipGreen) for (let i = 1; i < prepared.length; i += 4) prepared[i] = 255 - prepared[i];
                 const previewFormat = request.format;
+                let prepared = rgba.slice();
+                if (request.flipGreen) {
+                    if (previewFormat === 'half') {
+                        // Half-float storage reverses the source channel before display conversion.
+                        const flipped = shown.rgba.slice();
+                        for (let i = 1; i < flipped.length; i += 4) flipped[i] = 1 - flipped[i];
+                        prepared = pictureToRgba8({ ...shown, rgba: flipped }, linearColour);
+                    } else {
+                        for (let i = 1; i < prepared.length; i += 4) prepared[i] = 255 - prepared[i];
+                    }
+                }
                 if (previewFormat === 'rgba8' || previewFormat === 'half') {
                     paint(after.current, prepared, shown.width, shown.height);
                 } else {

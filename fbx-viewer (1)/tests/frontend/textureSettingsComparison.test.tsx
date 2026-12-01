@@ -197,16 +197,35 @@ describe('Texture settings comparison provenance', () => {
     });
 
     it('uses the synchronous half-float display path and updates the green-channel preview without compression', async () => {
-        pipeline.decode.mockResolvedValueOnce({ ...picture(8, 8, 0.25), depth: 32, hdr: true });
+        const hdr = { ...picture(8, 8, 0.25), depth: 32 as const, hdr: true };
+        for (let i = 1; i < hdr.rgba.length; i += 4) hdr.rgba[i] = 0.25;
+        pipeline.decode.mockResolvedValueOnce(hdr);
         render(<TextureSettingsDialog texture={{ ...texture, settings: { normalMap: true } }} onClose={vi.fn()} />);
         await waitFor(ready);
         expect(pipeline.encode).not.toHaveBeenCalled();
         expect(painted.get(afterCanvas())).toEqual(painted.get(beforeCanvas()));
         fireEvent.click(screen.getByRole('radio', { name: 'Down (DirectX)' }));
         ready();
-        expect(painted.get(afterCanvas())?.[1]).toBe(255 - (painted.get(beforeCanvas())?.[1] ?? 0));
+        // The channel is reversed before tone mapping, matching half-float preparation.
+        expect(painted.get(afterCanvas())?.[1]).toBe(Math.round(Math.pow(0.75 / 1.75, 1 / 2.2) * 255));
         expect(screen.getByText('As kept (preview) · Uncompressed, 16-bit floating point')).toBeInTheDocument();
         expect(screen.queryByText('Compressing…')).not.toBeInTheDocument();
+    });
+
+    it('ignores a source decode that finishes after a newer source is already visible', async () => {
+        const old = deferred<DecodedPicture>();
+        pipeline.decode.mockReturnValueOnce(old.promise).mockResolvedValueOnce(picture(4, 4, 0.875));
+        pipeline.encode.mockResolvedValueOnce(level('bc7', 128, 4, 4));
+        const close = vi.fn();
+        const view = render(<TextureSettingsDialog texture={texture} onClose={close} />);
+        await waitFor(() => expect(pipeline.decode).toHaveBeenCalledTimes(1));
+        view.rerender(<TextureSettingsDialog texture={{ ...texture, url: 'blob:replacement' }} onClose={close} />);
+        await waitFor(ready);
+        const current = painted.get(afterCanvas());
+        await act(async () => { old.resolve(picture(8, 8, 0.125)); });
+        expect(afterCanvas().width).toBe(4);
+        expect(painted.get(afterCanvas())).toBe(current);
+        expect(pipeline.encode).toHaveBeenCalledTimes(1);
     });
 
     it('reports a source decode failure and allows the picture to be read again', async () => {
