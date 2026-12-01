@@ -59,6 +59,7 @@ describe('OperationCenter', () => {
     expect(within(list()).getAllByRole('progressbar')).toHaveLength(16);
     expect(within(list()).getAllByRole('button', { name: /^Cancel / })).toHaveLength(15);
     expect(within(region()).getByRole('status')).toHaveTextContent('16 background operations');
+    expect(within(region()).getByRole('status')).toHaveAttribute('aria-live', 'polite');
     expect(toggle()).toHaveAttribute('aria-expanded', 'true');
     expect(toggle()).toHaveAttribute('aria-controls', list().id);
     act(() => list().focus());

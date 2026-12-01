@@ -18,7 +18,7 @@ const OperationStack: React.FC<{
       className="fixed right-2 top-14 z-[120] flex w-[min(360px,calc(100vw-1rem))] max-h-[calc(100vh-4rem)] flex-col items-end gap-2 pointer-events-none sm:right-5"
     >
       {/* Announce count/cancellation transitions, not every progress tick from every task. */}
-      <span role="status" className="sr-only">{status}</span>
+      <span role="status" aria-live="polite" className="sr-only">{status}</span>
       <button
         type="button"
         aria-expanded={expanded}
