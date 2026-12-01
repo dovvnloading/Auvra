@@ -1088,7 +1088,7 @@ const Workspace: React.FC<{
                     </div>
                 );
             })()}
-            <RefineWithAi session={session} graph={graph} name={asset.name} onGraph={(next) => update(next, true)} />
+            {!outer && !hidden && <RefineWithAi key={`${generation}:${asset.id}`} session={session} graph={graph} materialId={asset.id} name={asset.name} onGraph={(next) => update(next, true)} />}
             <div className="space-y-2 border-t border-line pt-2">
                 <div className="flex items-center gap-1.5">
                     <span className="flex-1 text-2xs font-semibold text-ink-2">Parameters</span>

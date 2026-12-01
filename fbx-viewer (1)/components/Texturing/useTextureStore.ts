@@ -17,14 +17,19 @@ export const useTextureStore = () => {
     const { setTextures } = useAssets();
     const addToList = setTextures as unknown as (update: (previous: TextureData[]) => TextureData[]) => void;
 
-    const store = useCallback(async (blob: Blob, name: string, size: { width: number; height: number }, folder: string): Promise<string> => {
+    const store = useCallback(async (blob: Blob, name: string, size: { width: number; height: number }, folder: string, signal?: AbortSignal): Promise<string> => {
+        signal?.throwIfAborted();
         projectService.assertWritable();
         const id = crypto.randomUUID();
         // Named and typed as what the picture is: a photo may be a JPEG or WebP, which the host checks.
         const type = STORED_TYPES[blob.type] ? blob.type : 'image/png';
         const file = new File([blob], `${name.replace(/[^\w .-]+/g, '_').slice(0, 120)}.${STORED_TYPES[type]}`, { type });
-        const assetId = await projectService.uploadAsset(file);
+        const assetId = await (signal ? projectService.uploadAsset(file, { signal }) : projectService.uploadAsset(file));
+        signal?.throwIfAborted();
         await projectService.applyChanges([{ domain: 'textures', operation: 'upsert', id, value: { id, name: name.slice(0, 256), assetId, dimensions: size, folder } }]);
+        // A native record that committed just before close remains in its project. Do
+        // not publish that record or its URL into the newly opened project's memory.
+        signal?.throwIfAborted();
         const url = URL.createObjectURL(blob);
         materialLibrary.addTextureUrl(id, url);
         addToList((previous) => [...previous, { id, name: name.slice(0, 256), url, dimensions: size, folder }]);

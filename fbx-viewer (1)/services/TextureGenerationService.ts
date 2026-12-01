@@ -1,4 +1,4 @@
-import { hostProviderService, HostProviderError, InferenceJob, MediaPreview, type ProviderCapability } from './HostProviderService';
+import { hostProviderService, HostProviderError, InferenceJob, MediaPreview, type ProviderCapability, type InferenceScope } from './HostProviderService';
 import { projectService } from '../utils/projectService';
 import { nativeDomainRecords } from '../utils/projectRecords';
 import { frontendDiagnostics } from '../diagnostics/runtime';
@@ -20,30 +20,47 @@ const MAX_LOCAL_MEDIA_BYTES = 8 * 1024 * 1024;
  */
 export class TextureGenerationService {
   /** Asks for the source asset restyled as the prompt says, or with none, a new image from the prompt alone. */
-  async submit(sourceAssetId: string | null, userPrompt: string, capability?: ProviderCapability): Promise<InferenceJob> {
+  async submit(sourceAssetId: string | null, userPrompt: string, capability?: ProviderCapability, scope?: InferenceScope): Promise<InferenceJob> {
     if (!userPrompt.trim()) throw new Error('Describe the desired material before generating.');
-    return hostProviderService.submitInference({
+    const payload = {
       capability: capability ?? (sourceAssetId ? 'media.edit' : 'media.generate'),
       input: userPrompt.trim(), ...(sourceAssetId ? { assetIds: [sourceAssetId] } : {}), consent: 'explicit',
-    });
+    };
+    return scope ? hostProviderService.submitInference(payload, scope) : hostProviderService.submitInference(payload);
   }
 
   /** Follows a job to its end, and loads the picture of one that succeeded. */
-  async follow(initial: InferenceJob, onUpdate?: (job: InferenceJob) => void, waitMs?: number): Promise<TexturePreview> {
-    const job = await hostProviderService.waitForJob(initial, onUpdate, waitMs);
+  async follow(initial: InferenceJob, onUpdate?: (job: InferenceJob) => void, waitMs?: number, scope?: InferenceScope): Promise<TexturePreview> {
+    const job = await (scope ? hostProviderService.waitForJob(initial, onUpdate, waitMs, scope) : hostProviderService.waitForJob(initial, onUpdate, waitMs));
+    this.assertScope(scope);
     if (job.status !== 'succeeded') throw new HostProviderError(job.error?.message || 'Texture generation failed.', job.error?.code, job.error?.retryable);
     const result = job.result && typeof job.result === 'object' ? job.result as MediaPreview : {};
     const previewAssetId = result.previewAssetId || (Array.isArray((result as { previewAssetIds?: unknown[] }).previewAssetIds) ? String((result as { previewAssetIds: unknown[] }).previewAssetIds[0] || '') : '');
     if (!/^[0-9a-f]{64}$/.test(previewAssetId)) throw new HostProviderError('The host returned an invalid preview content hash.', 'invalid_preview');
-    let previewUrl = '';
-    try { previewUrl = await this.loadAsset(previewAssetId); } catch { throw new HostProviderError('The host preview asset could not be resolved.', 'invalid_preview'); }
-    const listed = Array.isArray((job as { previewMaps?: unknown }).previewMaps) ? (job as unknown as { previewMaps: { role: string; previewAssetId: string }[] }).previewMaps : [];
-    const maps = await Promise.all(listed.map(async (item) => ({
-      role: item.role,
-      previewAssetId: item.previewAssetId,
-      previewUrl: item.previewAssetId === previewAssetId ? previewUrl : await this.loadAsset(item.previewAssetId),
-    })));
-    return { ...result, assetId: previewAssetId, previewAssetId, previewUrl, jobId: job.jobId, maps };
+    const urls = new Map<string, string>();
+    const load = async (id: string) => {
+      this.assertScope(scope);
+      const existing = urls.get(id);
+      if (existing) return existing;
+      const url = await this.loadAsset(id, scope);
+      urls.set(id, url);
+      this.assertScope(scope);
+      return url;
+    };
+    try {
+      const previewUrl = await load(previewAssetId);
+      const listed = Array.isArray((job as { previewMaps?: unknown }).previewMaps) ? (job as unknown as { previewMaps: { role: string; previewAssetId: string }[] }).previewMaps : [];
+      const maps: NonNullable<TexturePreview['maps']> = [];
+      // Sequential so every URL already acquired is revoked on failure, including a
+      // project switch between map reads. Never resolve a later map in a different project.
+      for (const item of listed) maps.push({ role: item.role, previewAssetId: item.previewAssetId, previewUrl: await load(item.previewAssetId) });
+      this.assertScope(scope);
+      return { ...result, assetId: previewAssetId, previewAssetId, previewUrl, jobId: job.jobId, maps };
+    } catch {
+      for (const url of urls.values()) URL.revokeObjectURL(url);
+      this.assertScope(scope);
+      throw new HostProviderError('The host preview asset could not be resolved.', 'invalid_preview');
+    }
   }
 
   async cancel(jobId: string): Promise<void> { await hostProviderService.cancelInference(jobId); }
@@ -65,10 +82,21 @@ export class TextureGenerationService {
    * An asset as a local URL. A host ticket can be read only once and images may not be loaded from it directly, while
    * a preview is both shown in the panel and put on the model.
    */
-  private async loadAsset(assetId: string): Promise<string> {
-    const response = await fetch(await projectService.resolveAsset(assetId));
+  private assertScope(scope?: InferenceScope): void {
+    if (scope && (!scope.isCurrent() || projectService.getStatus().projectId !== scope.projectId)) {
+      throw new HostProviderError('The inference request no longer belongs to the active editor.', 'cancelled');
+    }
+  }
+
+  private async loadAsset(assetId: string, scope?: InferenceScope): Promise<string> {
+    this.assertScope(scope);
+    const ticket = await projectService.resolveAsset(assetId);
+    this.assertScope(scope);
+    const response = await fetch(ticket);
     if (!response.ok) throw new Error('The asset could not be read.');
-    return URL.createObjectURL(await response.blob());
+    const blob = await response.blob();
+    this.assertScope(scope);
+    return URL.createObjectURL(blob);
   }
 
   /** The asset holding a model's own file, which the project already has. */
@@ -80,8 +108,9 @@ export class TextureGenerationService {
   }
 
   /** Gives the host a finished picture. It joins the project once a texture names it. */
-  async ingestPicture(picture: Blob): Promise<string> {
-    return projectService.uploadAsset(new File([picture], 'retextured-map.png', { type: picture.type || 'image/png' }));
+  async ingestPicture(picture: Blob, signal?: AbortSignal): Promise<string> {
+    const file = new File([picture], 'retextured-map.png', { type: picture.type || 'image/png' });
+    return signal ? projectService.uploadAsset(file, { signal }) : projectService.uploadAsset(file);
   }
 
   /** Gives the host a picture to work from, once however many jobs start from it. */

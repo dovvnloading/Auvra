@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { useFrame, useThree } from '@react-three/fiber';
 import { castTerrainMeshes } from '../../../utils/surfacePlacement';
@@ -6,6 +6,7 @@ import { useGameContent } from '../../../runtime/GameContentContext';
 import { frontendDiagnostics } from '../../../diagnostics/runtime';
 import { brushMask, pictureFromImage, unionRect, type TerrainBrushPicture, type TerrainBrushStamp, type TerrainGridRect } from './terrainBrush';
 import { getNoRegion, hideTerrainBrush, hideTerrainRect, hideTerrainWorkingViews, showTerrainBrush, showTerrainRect, TERRAIN_BRUSH_UNIFORMS } from './terrainBrushOverlay';
+import { trackBrushPointer, type BrushStrokeEnd } from '../brushPointer';
 import type { TerrainLiveEdit } from './terrainLiveEdit';
 import { applyFlattenLayer, applyNoiseLayer, applyPaintLayer, applySmoothLayer, layerWeightNear, type TerrainWeightGrid, type WeightToolContext } from './terrainWeightTools';
 import {
@@ -147,6 +148,8 @@ export const TerrainBrushTool: React.FC<TerrainBrushToolProps> = ({
     /** A stroke works on every terrain the brush reaches: the one pressed on comes first. */
     const stroke = useRef<Stroke[] | null>(null);
     const strokeWorld = useRef(new THREE.Vector3());
+    // R3F's shared pointer can move for another finger while a stroke is held.
+    const strokePointer = useRef(new THREE.Vector2());
     const snapshotTaken = useRef(false);
     const shiftHeld = useRef(false);
     const pressedAt = useRef<{ pressure: number }>({ pressure: 1 });
@@ -228,17 +231,17 @@ export const TerrainBrushTool: React.FC<TerrainBrushToolProps> = ({
         latest.current.onStrokeStart();
     };
 
-    const commitStroke = (active: Stroke) => {
+    const commitStroke = (active: Stroke, mode: Pick<TerrainToolSettings, 'tab' | 'tool'>) => {
         if (!active.changed) return;
         const objectId = active.mesh.userData.levelObjectId as string;
-        if (latest.current.settings.tab === 'paint') {
+        if (mode.tab === 'paint') {
             const target = getTerrainPaintTarget(active.mesh);
             if (target && !target.pending) {
                 latest.current.onPaintCommit(objectId, Array.from(target.weights), target.weights2 ? Array.from(target.weights2) : undefined);
             }
             return;
         }
-        if (latest.current.settings.tool === 'holes') {
+        if (mode.tool === 'holes') {
             const holes = active.live.holesForLevel();
             active.live.committedHoles = holes ?? null;
             active.live.writeHoleIndices();
@@ -351,7 +354,7 @@ export const TerrainBrushTool: React.FC<TerrainBrushToolProps> = ({
             collectMeshes();
         }
 
-        raycaster.setFromCamera(pointer, camera);
+        raycaster.setFromCamera(stroke.current ? strokePointer.current : pointer, camera);
         const hit = castTerrainMeshes(meshes.current, raycaster);
         const current = latest.current.settings;
         const strokes = stroke.current;
@@ -439,22 +442,26 @@ export const TerrainBrushTool: React.FC<TerrainBrushToolProps> = ({
         if (regionTool) noteRegions();
     });
 
-    // Input
-    useEffect(() => {
+    // Input. End the previous gesture before frames can run with a new tool or layer.
+    useLayoutEffect(() => {
         // The editor's canvas takes no pointer events (pointer-events: none); input arrives on the
         // element R3F's events are connected to, the viewport's event source.
         const domElement: HTMLElement = events.connected ?? gl.domElement;
 
-        const endStroke = () => {
+        const endStroke = (reason: BrushStrokeEnd) => {
             const strokes = stroke.current;
             if (!strokes) return;
             stroke.current = null;
             snapshotTaken.current = false;
+            if (reason === 'interrupted') {
+                shiftHeld.current = false;
+                hideTerrainBrush();
+            }
             const active = strokes[0];
             if (active.regionStart) {
                 const point = hoverPoint.current;
                 const a = active.regionStart;
-                if (point && Math.abs(point.x - a.x) > 0.01 && Math.abs(point.z - a.z) > 0.01) {
+                if (reason === 'released' && point && Math.abs(point.x - a.x) > 0.01 && Math.abs(point.z - a.z) > 0.01) {
                     terrainToolStore.set({
                         region: {
                             terrainId: active.mesh.userData.levelObjectId as string,
@@ -470,16 +477,19 @@ export const TerrainBrushTool: React.FC<TerrainBrushToolProps> = ({
                 }
                 return;
             }
-            const { tab, tool } = latest.current.settings;
+            // This effect owns the mode in which the stroke began, even during cleanup.
+            const { tab, tool } = settings;
             if (tab === 'sculpt' && tool === 'region') {
                 for (const { live } of strokes) live.settleRegion();
                 noteRegions();
                 return;
             }
-            strokes.forEach(commitStroke);
+            strokes.forEach(active => commitStroke(active, settings));
         };
+        const gesture = trackBrushPointer(endStroke);
 
         const handleDown = (event: PointerEvent) => {
+            if (gesture.active) return;
             shiftHeld.current = event.shiftKey;
             const { enabled: isEnabled, settings: current, toolState: tool } = latest.current;
             if (!isEnabled || event.button !== 0 || event.altKey) return;
@@ -536,6 +546,8 @@ export const TerrainBrushTool: React.FC<TerrainBrushToolProps> = ({
                     weightTarget: 0,
                     before: null,
                 }];
+                strokePointer.current.copy(pointer);
+                gesture.begin(event.pointerId);
                 return;
             }
 
@@ -570,9 +582,14 @@ export const TerrainBrushTool: React.FC<TerrainBrushToolProps> = ({
                     before: painting || regionTool ? null : edit.heights.slice(),
                 }];
             });
+            strokePointer.current.copy(pointer);
+            gesture.begin(event.pointerId);
         };
 
         const handleMove = (event: PointerEvent) => {
+            if (!(event.target instanceof Node) || !domElement.contains(event.target)) return;
+            if (gesture.active && !gesture.owns(event.pointerId)) return;
+            if (gesture.active) strokePointer.current.copy(pointer);
             shiftHeld.current = event.shiftKey;
             if (stroke.current && event.pointerType === 'pen' && event.pressure > 0) pressedAt.current.pressure = event.pressure;
         };
@@ -598,28 +615,24 @@ export const TerrainBrushTool: React.FC<TerrainBrushToolProps> = ({
             }
         };
 
-        const handleBlur = () => {
-            shiftHeld.current = false;
-            endStroke();
-        };
+        const handleBlur = () => { shiftHeld.current = false; };
 
         domElement.addEventListener('pointerdown', handleDown);
-        domElement.addEventListener('pointermove', handleMove);
-        window.addEventListener('pointerup', endStroke);
+        // Read the view-relative R3F pointer after its canvas listeners have run.
+        window.addEventListener('pointermove', handleMove);
         window.addEventListener('keydown', handleKey);
         window.addEventListener('keyup', handleKey);
         window.addEventListener('blur', handleBlur);
 
         return () => {
             domElement.removeEventListener('pointerdown', handleDown);
-            domElement.removeEventListener('pointermove', handleMove);
-            window.removeEventListener('pointerup', endStroke);
+            window.removeEventListener('pointermove', handleMove);
             window.removeEventListener('keydown', handleKey);
             window.removeEventListener('keyup', handleKey);
             window.removeEventListener('blur', handleBlur);
-            endStroke();
+            gesture.dispose();
         };
-    }, [gl, events.connected, camera, raycaster, pointer]);
+    }, [gl, events.connected, camera, raycaster, pointer, enabled, settings.tab, settings.tool, settings.paintTool, settings.paintLayer]);
 
     // The brush leaves with the tool.
     useEffect(() => () => {
