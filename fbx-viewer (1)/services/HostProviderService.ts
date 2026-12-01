@@ -66,6 +66,12 @@ export interface ProviderHealth {
   [key: string]: unknown;
 }
 
+/** A caller's explicitly reviewed route; never an override of host-backed Settings. */
+export interface ExpectedProviderRoute {
+  providerId: string;
+  modelId: string;
+}
+
 export interface InferenceJob {
   jobId: string;
   status: 'queued' | 'submitting' | 'running' | 'succeeded' | 'failed' | 'cancel_requested' | 'cancelled' | 'recovering' | 'unknown';
@@ -336,18 +342,29 @@ export class HostProviderService {
     return normalizeHealth(result);
   }
 
-  async submitInference(payload: Record<string, unknown>, scope?: InferenceScope): Promise<InferenceJob> {
+  async submitInference(payload: Record<string, unknown>, scope?: InferenceScope, expectedRoute?: ExpectedProviderRoute): Promise<InferenceJob> {
     const capability = payload.capability as ProviderCapability;
     this.assertInferenceScope(scope);
     await this.ensureConfiguredRoutes();
     this.assertInferenceScope(scope);
+    const assertReviewedRoute = () => {
+      const current = this.configuredModels[capability];
+      if (expectedRoute && (current?.providerId !== expectedRoute.providerId || current.modelId !== expectedRoute.modelId)) {
+        throw new HostProviderError('The provider or model changed. Review the selected route before trying again.', 'provider_route_changed');
+      }
+    };
+    assertReviewedRoute();
     const configured = this.configuredModels[capability];
     if (!configured) throw new HostProviderError('Configure a provider and model for this capability in Settings first.', 'provider_not_configured');
     if (configured.route === 'cloud' && payload.consent !== 'explicit') throw new HostProviderError('Explicit cost consent is required before submitting cloud work.');
     // Route and model are always sourced from host-backed Settings state. A
     // component cannot silently select a browser-only provider or fallback.
     const effective = { ...payload, providerId: configured.providerId, modelId: configured.modelId, route: configured.route };
-    return normalizeJob(await this.call('inference.submit', this.withProjectRevision(effective), scope && (() => this.assertInferenceScope(scope))));
+    return normalizeJob(await this.call('inference.submit', this.withProjectRevision(effective), (scope || expectedRoute) ? () => {
+      this.assertInferenceScope(scope);
+      // The provider call may have waited behind other queued host operations.
+      assertReviewedRoute();
+    } : undefined));
   }
 
   async getInference(jobId: string, scope?: InferenceScope): Promise<InferenceJob> {

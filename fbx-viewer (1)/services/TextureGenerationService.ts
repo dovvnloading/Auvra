@@ -1,4 +1,4 @@
-import { hostProviderService, HostProviderError, InferenceJob, MediaPreview, type ProviderCapability, type InferenceScope } from './HostProviderService';
+import { hostProviderService, HostProviderError, InferenceJob, MediaPreview, type ProviderCapability, type InferenceScope, type ExpectedProviderRoute } from './HostProviderService';
 import { projectService } from '../utils/projectService';
 import { nativeDomainRecords } from '../utils/projectRecords';
 import { frontendDiagnostics } from '../diagnostics/runtime';
@@ -20,12 +20,13 @@ const MAX_LOCAL_MEDIA_BYTES = 8 * 1024 * 1024;
  */
 export class TextureGenerationService {
   /** Asks for the source asset restyled as the prompt says, or with none, a new image from the prompt alone. */
-  async submit(sourceAssetId: string | null, userPrompt: string, capability?: ProviderCapability, scope?: InferenceScope): Promise<InferenceJob> {
+  async submit(sourceAssetId: string | null, userPrompt: string, capability?: ProviderCapability, scope?: InferenceScope, expectedRoute?: ExpectedProviderRoute): Promise<InferenceJob> {
     if (!userPrompt.trim()) throw new Error('Describe the desired material before generating.');
     const payload = {
       capability: capability ?? (sourceAssetId ? 'media.edit' : 'media.generate'),
       input: userPrompt.trim(), ...(sourceAssetId ? { assetIds: [sourceAssetId] } : {}), consent: 'explicit',
     };
+    if (expectedRoute) return hostProviderService.submitInference(payload, scope, expectedRoute);
     return scope ? hostProviderService.submitInference(payload, scope) : hostProviderService.submitInference(payload);
   }
 
