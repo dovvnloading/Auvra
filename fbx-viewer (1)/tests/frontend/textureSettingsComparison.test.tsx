@@ -154,10 +154,10 @@ describe('Texture settings comparison provenance', () => {
         await act(async () => { old.resolve(level('bc7', 240)); });
         expect(screen.queryByLabelText('As kept')).not.toBeInTheDocument();
 
-        await act(async () => { replacement.resolve(picture(4, 4, 0.9)); });
+        await act(async () => { replacement.resolve(picture(4, 4, 0.875)); });
         await waitFor(ready);
         expect(afterCanvas().width).toBe(4);
-        expect(painted.get(beforeCanvas())?.[0]).toBe(230);
+        expect(painted.get(beforeCanvas())?.[0]).toBe(223);
         expect(pipeline.encode).toHaveBeenCalledTimes(2);
     });
 
@@ -181,6 +181,32 @@ describe('Texture settings comparison provenance', () => {
         await act(async () => { old.reject(new Error('Superseded')); });
         ready();
         expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    });
+
+    it('shows an actual compressed preview even when its reduced size has partial edge blocks', async () => {
+        pipeline.decode.mockResolvedValueOnce(picture(1024, 12));
+        const encoded = level('bc7', 192, 512, 6);
+        pipeline.encode.mockResolvedValueOnce(encoded);
+        render(<TextureSettingsDialog texture={{ ...texture, dimensions: { width: 1024, height: 12 } }} onClose={vi.fn()} />);
+        await waitFor(ready);
+        expect(pipeline.encode.mock.calls[0].slice(1)).toEqual([512, 6, 'bc7', 'colour', false]);
+        expect(afterCanvas().width).toBe(512);
+        expect(afterCanvas().height).toBe(6);
+        expect(painted.get(afterCanvas())).not.toEqual(painted.get(beforeCanvas()));
+        expect(screen.getByText('As kept (preview) · Compressed (BC7)')).toBeInTheDocument();
+    });
+
+    it('uses the synchronous half-float display path and updates the green-channel preview without compression', async () => {
+        pipeline.decode.mockResolvedValueOnce({ ...picture(8, 8, 0.25), depth: 32, hdr: true });
+        render(<TextureSettingsDialog texture={{ ...texture, settings: { normalMap: true } }} onClose={vi.fn()} />);
+        await waitFor(ready);
+        expect(pipeline.encode).not.toHaveBeenCalled();
+        expect(painted.get(afterCanvas())).toEqual(painted.get(beforeCanvas()));
+        fireEvent.click(screen.getByRole('radio', { name: 'Down (DirectX)' }));
+        ready();
+        expect(painted.get(afterCanvas())?.[1]).toBe(255 - (painted.get(beforeCanvas())?.[1] ?? 0));
+        expect(screen.getByText('As kept (preview) · Uncompressed, 16-bit floating point')).toBeInTheDocument();
+        expect(screen.queryByText('Compressing…')).not.toBeInTheDocument();
     });
 
     it('reports a source decode failure and allows the picture to be read again', async () => {
