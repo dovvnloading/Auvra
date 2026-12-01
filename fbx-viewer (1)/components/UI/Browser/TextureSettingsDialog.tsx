@@ -19,6 +19,7 @@ import {
     type KeptFormat,
     type TextureCompressionChoice,
     type TextureSettings,
+    type TextureRole,
 } from '../../../texturing/textureSettings';
 import { compressionSupport } from '../../../texturing/materialTextureLoader';
 import { decodeLevel, textureMemoryBytes } from '../../../utils/textureCompression/materialTextureEncoder';
@@ -38,13 +39,35 @@ const PREVIEW_SIDE = 512;
 
 const SOURCE_WORDS: Record<string, string> = { png: 'PNG', jpeg: 'JPEG', webp: 'WebP', tiff: 'TIFF', exr: 'OpenEXR', hdr: 'Radiance HDR', tga: 'TGA', psd: 'Photoshop (flattened)' };
 
+interface PictureRequest { id: string; url: string; name: string; attempt: number }
+interface PictureRead {
+    request: PictureRequest;
+    picture: DecodedPicture | null;
+    error: string | null;
+}
+
+interface ComparisonRequest {
+    picture: DecodedPicture;
+    format: KeptFormat;
+    role: TextureRole;
+    limit: number;
+    flipGreen: boolean;
+    attempt: number;
+}
+interface ComparisonResult {
+    request: ComparisonRequest;
+    beforeReady: boolean;
+    phase: 'pending' | 'ready' | 'error';
+    error?: string;
+}
+
 /** Draws RGBA bytes onto a canvas. */
 const paint = (canvas: HTMLCanvasElement | null, rgba: Uint8Array, width: number, height: number) => {
-    if (!canvas) return;
+    if (!canvas) throw new Error('The preview canvas is unavailable.');
     canvas.width = width;
     canvas.height = height;
     const context = canvas.getContext('2d');
-    if (!context) return;
+    if (!context) throw new Error('The preview canvas could not be drawn.');
     context.putImageData(new ImageData(new Uint8ClampedArray(rgba), width, height), 0, 0);
 };
 
@@ -58,9 +81,16 @@ const Row: React.FC<{ label: string; children: React.ReactNode }> = ({ label, ch
 export const TextureSettingsDialog: React.FC<{ texture: TextureData; onClose: () => void }> = ({ texture, onClose }) => {
     const stored = textureSettingsOf(texture.id) ?? texture.settings ?? {};
     const [settings, setSettings] = useState<TextureSettings>(stored);
-    const [picture, setPicture] = useState<DecodedPicture | null>(null);
-    const [readError, setReadError] = useState<string | null>(null);
-    const [comparing, setComparing] = useState(false);
+    const [readAttempt, setReadAttempt] = useState(0);
+    const [read, setRead] = useState<PictureRead | null>(null);
+    const pictureRequest = useMemo<PictureRequest>(() => ({
+        id: texture.id, url: texture.sourceUrl ?? texture.url, name: texture.name, attempt: readAttempt,
+    }), [texture.id, texture.sourceUrl, texture.url, texture.name, readAttempt]);
+    // Ignore previous-source pixels immediately, including before the next read effect runs.
+    const picture = read?.request === pictureRequest ? read.picture : null;
+    const readError = read?.request === pictureRequest ? read.error : null;
+    const [comparisonAttempt, setComparisonAttempt] = useState(0);
+    const [comparison, setComparison] = useState<ComparisonResult | null>(null);
     const [saving, setSaving] = useState(false);
     // Acquire the lock synchronously, before React renders disabled controls.
     const savingRef = useRef(false);
@@ -79,21 +109,29 @@ export const TextureSettingsDialog: React.FC<{ texture: TextureData; onClose: ()
         if (!savingRef.current) onClose();
     };
 
-    // The file itself, read whole once.
+    // Decode each source once (or retry), and never publish a superseded read.
     useEffect(() => {
         let current = true;
-        fetch(texture.sourceUrl ?? texture.url)
-            .then(response => response.arrayBuffer())
-            .then(buffer => decodePictureOffPage(new Uint8Array(buffer), texture.name))
-            .then(decoded => { if (current) setPicture(decoded); }, (error: unknown) => {
-                if (current) setReadError(error instanceof Error ? error.message : 'The picture could not be read.');
+        const controller = new AbortController();
+        fetch(pictureRequest.url, { signal: controller.signal })
+            .then(response => {
+                if (!response.ok) throw new Error(`The picture could not be read (${response.status}).`);
+                return response.arrayBuffer();
+            })
+            .then(buffer => decodePictureOffPage(new Uint8Array(buffer), pictureRequest.name))
+            .then(decoded => {
+                if (current) setRead({ request: pictureRequest, picture: decoded, error: null });
+            }, (error: unknown) => {
+                if (current) setRead({ request: pictureRequest, picture: null, error: error instanceof Error ? error.message : 'The picture could not be read.' });
             });
-        return () => { current = false; };
-    }, [texture.sourceUrl, texture.url, texture.name]);
+        return () => { current = false; controller.abort(); };
+    }, [pictureRequest]);
 
     const role = textureRole(settings.normalMap ? 'normal' : 'map', settings);
     const support = useMemo(() => compressionSupport(), []);
-    const drawn = limitedSize(texture.dimensions.width || 1, texture.dimensions.height || 1, settings.maxSize);
+    const sourceWidth = picture?.width || texture.dimensions.width || 1;
+    const sourceHeight = picture?.height || texture.dimensions.height || 1;
+    const drawn = limitedSize(sourceWidth, sourceHeight, settings.maxSize);
     const source = settings.source;
     // Once read, the picture says whether it holds light beyond white (older imports marked every EXR so).
     const hdr = picture ? picture.hdr : source?.hdr === true;
@@ -105,30 +143,65 @@ export const TextureSettingsDialog: React.FC<{ texture: TextureData; onClose: ()
     // What most phones and tablets take it as (kept with the project, so built games carry it).
     const onPhones = keptFormat(role, settings, PHONE_SUPPORTS[0], { channels: picture?.channels ?? source?.channels ?? 4, depth, hdr, ...drawn });
     const mips = settings.mips !== false;
-    const wholeBytes = textureMemoryBytes(texture.dimensions.width || 1, texture.dimensions.height || 1, wholeFormat({ depth, hdr }), mips);
+    const wholeBytes = textureMemoryBytes(sourceWidth, sourceHeight, wholeFormat({ depth, hdr }), mips);
     const keptBytes = textureMemoryBytes(drawn.width, drawn.height, format, mips);
 
-    // Before and after compression, side by side, at a size the preview compresses quickly.
+    // The displayed comparison is tied to its exact source and pixel-affecting settings.
+    // Even before the effect runs, an old result cannot be displayed under the new caption.
+    const comparisonRequest = useMemo<ComparisonRequest | null>(() => picture ? ({
+        picture, format, role, limit: Math.min(settings.maxSize || PREVIEW_SIDE, PREVIEW_SIDE),
+        flipGreen: settings.flipGreen === true, attempt: comparisonAttempt,
+    }) : null, [picture, format, role, settings.maxSize, settings.flipGreen, comparisonAttempt]);
+    const activeComparison = comparison?.request === comparisonRequest ? comparison : null;
+    const previewSize = comparisonRequest ? limitedSize(sourceWidth, sourceHeight, comparisonRequest.limit) : null;
+
     useEffect(() => {
-        if (!picture) return;
+        if (!comparisonRequest) return;
         let current = true;
-        const shown = limitPictureSize(picture, Math.min(settings.maxSize ?? PREVIEW_SIDE, PREVIEW_SIDE));
-        const rgba = pictureToRgba8(shown, shown.depth === 32 && role === 'colour');
-        paint(before.current, rgba, shown.width, shown.height);
-        if (format === 'rgba8' || format === 'half' || shown.width % 4 || shown.height % 4) {
-            paint(after.current, rgba, shown.width, shown.height);
-            return;
-        }
-        setComparing(true);
-        const kind = role === 'colour' ? 'colour' : role;
-        encodeTextureOffPage(rgba.slice(), shown.width, shown.height, format, kind, false)
-            .then(([level]) => {
-                if (current) paint(after.current, decodeLevel(level.data, level.width, level.height, format), level.width, level.height);
-            })
-            .catch(() => undefined)
-            .finally(() => { if (current) setComparing(false); });
+        let beforeReady = false;
+        const request = comparisonRequest;
+        const compare = async () => {
+            try {
+                const shown = limitPictureSize(request.picture, request.limit);
+                const linearColour = shown.depth === 32 && request.role === 'colour';
+                const rgba = pictureToRgba8(shown, linearColour);
+                paint(before.current, rgba, shown.width, shown.height);
+                beforeReady = true;
+                const previewFormat = request.format;
+                let prepared = rgba.slice();
+                if (request.flipGreen) {
+                    if (previewFormat === 'half') {
+                        // Half-float storage reverses the source channel before display conversion.
+                        const flipped = shown.rgba.slice();
+                        for (let i = 1; i < flipped.length; i += 4) flipped[i] = 1 - flipped[i];
+                        prepared = pictureToRgba8({ ...shown, rgba: flipped }, linearColour);
+                    } else {
+                        for (let i = 1; i < prepared.length; i += 4) prepared[i] = 255 - prepared[i];
+                    }
+                }
+                if (previewFormat === 'rgba8' || previewFormat === 'half') {
+                    paint(after.current, prepared, shown.width, shown.height);
+                } else {
+                    setComparison({ request, beforeReady, phase: 'pending' });
+                    // The CPU block codec pads partial edge blocks and crops them on decode.
+                    // A reduced preview need not be block-aligned even if the kept image is.
+                    const [level] = await encodeTextureOffPage(prepared, shown.width, shown.height, previewFormat, request.role, false);
+                    if (!current) return;
+                    if (!level || level.width !== shown.width || level.height !== shown.height
+                        || level.data.byteLength !== textureMemoryBytes(shown.width, shown.height, previewFormat, false)) {
+                        throw new Error('The compression worker returned an invalid preview.');
+                    }
+                    const decoded = decodeLevel(level.data, shown.width, shown.height, previewFormat);
+                    paint(after.current, decoded, shown.width, shown.height);
+                }
+                if (current) setComparison({ request, beforeReady, phase: 'ready' });
+            } catch (error) {
+                if (current) setComparison({ request, beforeReady, phase: 'error', error: error instanceof Error ? error.message : 'The comparison could not be drawn.' });
+            }
+        };
+        void compare();
         return () => { current = false; };
-    }, [picture, format, role, settings.maxSize]);
+    }, [comparisonRequest]);
 
     const save = async () => {
         if (savingRef.current) return;
@@ -225,21 +298,50 @@ export const TextureSettingsDialog: React.FC<{ texture: TextureData; onClose: ()
                         </Row>
                     </Section>
                     <Section title="Before and after">
-                        {readError ? <p className="text-2xs text-amber-400">{readError}</p> : !picture ? (
+                        <p className="text-2xs text-ink-3">
+                            Full-size memory estimate: {sourceWidth} × {sourceHeight} imported, {memoryWords(wholeBytes)} uncompressed.
+                            {' '}Kept at {drawn.width} × {drawn.height}: {memoryWords(keptBytes)} · {FORMAT_WORDS[format]}.
+                        </p>
+                        {readError ? (
+                            <div className="space-y-1">
+                                <p role="alert" className="text-2xs text-amber-400">Picture unavailable: {readError}</p>
+                                <Button size="sm" disabled={saving} onClick={() => setReadAttempt(attempt => attempt + 1)}>Retry reading picture</Button>
+                            </div>
+                        ) : !previewSize ? (
                             <div className="flex h-6 items-center gap-2 text-2xs text-ink-3"><Spinner /> Reading the picture…</div>
                         ) : (
-                            <div className="grid grid-cols-2 gap-2">
-                                <figure className="space-y-1">
-                                    <canvas ref={before} aria-label="As imported" className="aspect-square w-full rounded border border-line bg-black object-contain [image-rendering:pixelated]" />
-                                    <figcaption className="text-2xs text-ink-3">As imported: {memoryWords(wholeBytes)} uncompressed</figcaption>
-                                </figure>
-                                <figure className="space-y-1">
-                                    <canvas ref={after} aria-label="As kept" className="aspect-square w-full rounded border border-line bg-black object-contain [image-rendering:pixelated]" />
-                                    <figcaption className="text-2xs text-ink-3">
-                                        {comparing ? 'Compressing…' : `As kept: ${memoryWords(keptBytes)}`} · {FORMAT_WORDS[format]}
-                                    </figcaption>
-                                </figure>
-                            </div>
+                            <>
+                                <p className="text-2xs text-ink-3">
+                                    Approximate {previewSize.width} × {previewSize.height} pixel preview (maximum {PREVIEW_SIDE}px per side, 8-bit display).
+                                    {' '}Memory estimates above use the full selected size, not the preview.
+                                </p>
+                                <div className="grid grid-cols-2 gap-2">
+                                    <figure className="space-y-1">
+                                        <canvas ref={before} aria-label="As imported" hidden={!activeComparison?.beforeReady} className="aspect-square w-full rounded border border-line bg-black object-contain [image-rendering:pixelated]" />
+                                        {!activeComparison?.beforeReady && <div className="aspect-square w-full rounded border border-line bg-well" />}
+                                        <figcaption className="text-2xs text-ink-3">As imported (preview)</figcaption>
+                                    </figure>
+                                    <figure className="space-y-1">
+                                        <canvas ref={after} aria-label="As kept" hidden={activeComparison?.phase !== 'ready'} className="aspect-square w-full rounded border border-line bg-black object-contain [image-rendering:pixelated]" />
+                                        {activeComparison?.phase !== 'ready' && (
+                                            <div className="flex aspect-square w-full items-center justify-center rounded border border-line bg-well px-2 text-center text-2xs text-ink-3">
+                                                {activeComparison?.phase === 'error' ? 'Comparison unavailable' : (
+                                                    <span role="status" className="flex items-center gap-2"><Spinner /> {activeComparison?.phase === 'pending' ? 'Compressing…' : 'Preparing preview…'}</span>
+                                                )}
+                                            </div>
+                                        )}
+                                        <figcaption className="text-2xs text-ink-3">
+                                            {activeComparison?.phase === 'ready' ? `As kept (preview) · ${FORMAT_WORDS[format]}` : 'As kept (preview not available yet)'}
+                                        </figcaption>
+                                    </figure>
+                                </div>
+                                {activeComparison?.phase === 'error' && (
+                                    <div className="space-y-1">
+                                        <p role="alert" className="text-2xs text-amber-400">Comparison unavailable: {activeComparison.error}</p>
+                                        <Button size="sm" disabled={saving} onClick={() => setComparisonAttempt(attempt => attempt + 1)}>Retry comparison</Button>
+                                    </div>
+                                )}
+                            </>
                         )}
                         {onThisDevice !== format && (
                             <p className="mt-1 text-2xs leading-snug text-ink-3">
