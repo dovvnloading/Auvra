@@ -156,6 +156,50 @@ describe('Environment Delete/Backspace ownership', () => {
     expect(onTypesChange).toHaveBeenCalledTimes(1);
   });
 
+  it.each(['Delete', 'Backspace'])('routes a pointer-picked instance to %s without touching the retained scene selection', (key) => {
+    const config = configFor('paint');
+    renderHook(() => useEnvironmentHotkeys(config));
+    // Keep the real Three ray and instance picking logic; supply the rendered
+    // foliage bounds without creating a WebGL context.
+    const group = new THREE.Group();
+    group.userData.foliageViews = new Map([['trees', {
+      modelBounds: new THREE.Box3(new THREE.Vector3(-0.5, -0.5, -0.5), new THREE.Vector3(0.5, 0.5, 0.5)),
+      modelRadius: 1,
+      showSelection: vi.fn(),
+    }]]);
+    viewport.scene.add(group);
+    const originalPosition = viewport.camera.position.clone();
+    try {
+      viewport.camera.position.set(4, 5, 16);
+      viewport.camera.updateMatrixWorld(true);
+      viewport.pointer.set(0, 0);
+      const onTypesChange = mountFoliage();
+      act(() => foliageToolStore.clearSelection());
+
+      // Pick the second instance through the actual viewport pointer listener,
+      // rather than injecting its selection into the shared store.
+      fireEvent(canvas, new PointerEvent('pointerdown', {
+        pointerId: 1, pointerType: 'mouse', button: 0, bubbles: true, cancelable: true,
+      }));
+      expect(foliageToolStore.get().selection.get('trees')).toEqual(new Set([1]));
+      expect(scene.snapshotHistory).not.toHaveBeenCalled();
+
+      expect(press(key, {}, canvas).defaultPrevented).toBe(true);
+      expect(onTypesChange).toHaveBeenCalledTimes(1);
+      expect(onTypesChange.mock.calls[0][0][0].instances).toEqual(new Float32Array(first));
+      expect(scene.snapshotHistory).toHaveBeenCalledTimes(1);
+      expect(scene.snapshotHistory.mock.invocationCallOrder[0]).toBeLessThan(onTypesChange.mock.invocationCallOrder[0]);
+      expect(scene.removeLevelObjects).not.toHaveBeenCalled();
+      expect(config.actions.setSelection).not.toHaveBeenCalled();
+      expect(foliageType.instances).toEqual(new Float32Array([...first, ...second]));
+      expect(foliageToolStore.get().selection.size).toBe(0);
+    } finally {
+      viewport.scene.remove(group);
+      viewport.camera.position.copy(originalPosition);
+      viewport.camera.updateMatrixWorld(true);
+    }
+  });
+
   it.each(['Delete', 'Backspace'])('does not fall back to scene deletion with an empty foliage selection (%s)', (key) => {
     const config = configFor('paint');
     renderHook(() => useEnvironmentHotkeys(config));
