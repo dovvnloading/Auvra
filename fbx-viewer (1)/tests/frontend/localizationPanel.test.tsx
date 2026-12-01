@@ -158,6 +158,102 @@ describe('Localization panel draft', () => {
     });
 });
 
+describe('Localization panel filtered edits', () => {
+    const greeting = () => documentWith({
+        defaultLocale: 'en',
+        locales: { en: { 'hud.greeting': 'Welcome player', 'menu.play': 'Play' }, fr: { 'hud.greeting': 'Salut' } },
+    });
+
+    const filterBy = (value: string) => fireEvent.change(screen.getByLabelText('Filter strings'), { target: { value } });
+    const focus = (element: HTMLElement) => act(() => element.focus());
+
+    it('keeps the same input focused through a value-only filtered replacement and saves every character', async () => {
+        project.document = greeting();
+        render(<LocalizationPanel onClose={() => undefined} />);
+        filterBy('WELCOME');
+        const input = cell('hud.greeting', 'en');
+        focus(input);
+        expect(screen.queryByLabelText('menu.play in en')).not.toBeInTheDocument();
+
+        let replacement = '';
+        for (const character of 'Hello adventurer') {
+            replacement += character;
+            fireEvent.change(input, { target: { value: replacement } });
+            expect(cell('hud.greeting', 'en')).toBe(input);
+            expect(input).toHaveFocus();
+            expect(input).toHaveValue(replacement);
+            expect(screen.getByText('No longer matches filter')).toBeInTheDocument();
+        }
+
+        focus(screen.getByRole('button', { name: /Save/ }));
+        expect(screen.queryByLabelText('hud.greeting in en')).not.toBeInTheDocument();
+        expect(screen.getByText(/No strings match/)).toBeInTheDocument();
+        expect(screen.queryByText('No longer matches filter')).not.toBeInTheDocument();
+
+        await save();
+        expect((project.writes[0] as LocalizationDocument).settings.locales.en['hud.greeting']).toBe('Hello adventurer');
+        filterBy('');
+        expect(cell('hud.greeting', 'en')).toHaveValue('Hello adventurer');
+        expect(cell('menu.play', 'en')).toHaveValue('Play');
+    });
+
+    it('retains the row across composition and focus movement within it, then reapplies the filter on exit', () => {
+        project.document = greeting();
+        render(<LocalizationPanel onClose={() => undefined} />);
+        filterBy('Welcome');
+        const english = cell('hud.greeting', 'en');
+        focus(english);
+        fireEvent.compositionStart(english);
+        fireEvent.change(english, { target: { value: 'こ' } });
+        fireEvent.change(english, { target: { value: 'こんにちは' } });
+        fireEvent.compositionEnd(english, { data: 'こんにちは' });
+        expect(english).toHaveFocus();
+        expect(english).toHaveValue('こんにちは');
+        expect(screen.getByText('No longer matches filter')).toBeInTheDocument();
+
+        const french = cell('hud.greeting', 'fr');
+        focus(french);
+        expect(french).toHaveFocus();
+        type('hud.greeting', 'fr', 'Bonjour');
+        focus(screen.getByRole('button', { name: 'Remove key hud.greeting' }));
+        expect(screen.getByText('No longer matches filter')).toBeInTheDocument();
+
+        focus(screen.getByLabelText('Filter strings'));
+        expect(screen.queryByLabelText('hud.greeting in en')).not.toBeInTheDocument();
+        filterBy('Bonjour');
+        expect(cell('hud.greeting', 'en')).toHaveValue('こんにちは');
+        expect(cell('hud.greeting', 'fr')).toHaveValue('Bonjour');
+        expect(screen.queryByText('No longer matches filter')).not.toBeInTheDocument();
+        filterBy('hud.greet');
+        expect(cell('hud.greeting', 'en')).toHaveValue('こんにちは');
+    });
+
+    it('clears retention when the filter explicitly changes or a different project is opened', () => {
+        project.document = greeting();
+        const view = render(<LocalizationPanel onClose={() => undefined} />);
+        filterBy('Welcome');
+        focus(cell('hud.greeting', 'en'));
+        type('hud.greeting', 'en', 'Hello');
+        expect(screen.getByText('No longer matches filter')).toBeInTheDocument();
+
+        filterBy('Play');
+        expect(screen.queryByLabelText('hud.greeting in en')).not.toBeInTheDocument();
+        expect(cell('menu.play', 'en')).toBeInTheDocument();
+
+        filterBy('Hello');
+        focus(cell('hud.greeting', 'en'));
+        type('hud.greeting', 'en', 'Hi');
+        expect(screen.getByText('No longer matches filter')).toBeInTheDocument();
+        scene.projectStatus = { projectId: 'project-2', readOnly: false };
+        project.document = documentWith({ defaultLocale: 'en', locales: { en: { 'hud.greeting': 'Different project' } } });
+        view.rerender(<LocalizationPanel onClose={() => undefined} />);
+        expect(screen.queryByLabelText('hud.greeting in en')).not.toBeInTheDocument();
+        expect(screen.getByText(/No strings match/)).toBeInTheDocument();
+        filterBy('');
+        expect(cell('hud.greeting', 'en')).toHaveValue('Different project');
+    });
+});
+
 describe('Localization panel string keys', () => {
     it('treats keys named like Object.prototype members as plain keys', () => {
         project.document = documentWith({
