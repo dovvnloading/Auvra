@@ -384,8 +384,8 @@ class BuildGameHostTests(unittest.TestCase):
 
     def test_a_prepared_model_that_changed_on_disk_is_deleted_and_the_source_is_used(self) -> None:
         self._upload_prepared(KEY)
-        stored = self.root / "state" / "prepared-models" / f"{KEY}.glb"
-        self.assertEqual(stored.read_bytes(), PREPARED_BYTES)
+        stored = self.root / "state" / "prepared-models" / f"{KEY}.prepared"
+        self.assertEqual(self.host.prepared_models.read(KEY), PREPARED_BYTES)
         stored.write_bytes(b"something else")
 
         result = self._build(prepared=self._prepared_payload(KEY))
@@ -414,15 +414,15 @@ class BuildGameHostTests(unittest.TestCase):
 
     def test_trimming_counts_only_removed_model_bytes(self) -> None:
         cache = self.root / "trimmed"
-        store = PreparedModelStore(cache, capacity_bytes=8)
+        store = PreparedModelStore(cache, capacity_bytes=8 + hashlib.sha256().digest_size)
         keys = ["1" * 64, "2" * 64]
         for age, key in enumerate(keys):
             source = self.root / "upload"
             data = bytes(8)
             source.write_bytes(data)
             store.ingest(key, AssetUpload(source, len(data), hashlib.sha256(data).hexdigest(), "model/gltf-binary"))
-            os.utime(cache / f"{key}.glb", (1000 + age, 1000 + age))
-        locked = cache / f"{keys[0]}.glb"
+            os.utime(cache / f"{key}.prepared", (1000 + age, 1000 + age))
+        locked = cache / f"{keys[0]}.prepared"
         unlink = Path.unlink
 
         def remove(path: Path, *, missing_ok: bool = False) -> None:
@@ -433,23 +433,22 @@ class BuildGameHostTests(unittest.TestCase):
         with mock.patch.object(Path, "unlink", remove), self.assertLogs("Auvra.desktop.prepared_models", level="WARNING"):
             store.trim()
         self.assertTrue(locked.is_file())
-        self.assertFalse((cache / f"{keys[1]}.glb").exists())
+        self.assertFalse((cache / f"{keys[1]}.prepared").exists())
 
     def test_the_store_trims_what_was_used_longest_ago_and_keeps_this_builds_models(self) -> None:
-        store = PreparedModelStore(self.root / "trimmed", capacity_bytes=20)
+        store = PreparedModelStore(self.root / "trimmed", capacity_bytes=2 * (8 + hashlib.sha256().digest_size))
         keys = ["1" * 64, "2" * 64, "3" * 64]
         for age, key in enumerate(keys):
             data = bytes(8)
             source = self.root / f"upload-{age}"
             source.write_bytes(data)
             store.ingest(key, AssetUpload(source, len(data), hashlib.sha256(data).hexdigest(), "model/gltf-binary"))
-            os.utime(self.root / "trimmed" / f"{key}.glb", (1000 + age, 1000 + age))
+            os.utime(self.root / "trimmed" / f"{key}.prepared", (1000 + age, 1000 + age))
         self.assertEqual(store.available(keys[:1]), keys[:1])
         # That read made the first the most recently used; the second is the oldest now.
         store.trim(keep=keys[2:])
         self.assertEqual(store.available(keys), [keys[0], keys[2]])
-        self.assertFalse((self.root / "trimmed" / f"{keys[1]}.glb").exists())
-        self.assertFalse((self.root / "trimmed" / f"{keys[1]}.sha256").exists())
+        self.assertFalse((self.root / "trimmed" / f"{keys[1]}.prepared").exists())
         # A build's own models stay, even past the size.
         PreparedModelStore(self.root / "trimmed", capacity_bytes=0).trim(keep=keys)
         self.assertEqual(store.available(keys), [keys[0], keys[2]])

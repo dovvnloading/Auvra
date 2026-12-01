@@ -27,6 +27,7 @@ import { appliedAtlasLayout, atlasMesh, markPaintedMaterials, surfaceOfGraph, wi
 import { GLTFExporter } from 'three/examples/jsm/exporters/GLTFExporter.js';
 import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { graphPictureLookup } from './graphPictures';
+import { PaintPointerGesture } from './paintPointerGesture';
 import { paintStackEntry, registerOpenStack } from '../../../texturing/paint/stackNode';
 
 /** A template's picture packed from up to four maps: each channel a component of one (grey maps hold theirs in red), or a value. */
@@ -132,6 +133,14 @@ export const findPaintAsset = (target: Pick<PaintTarget, 'modelId' | 'materialNa
     });
 
 export class PaintSession {
+    readonly pointerGesture = new PaintPointerGesture();
+    private disposed = false;
+
+    /** Do not start a mutable stroke while a save may be reading its pictures or an operation is running. */
+    get canStartStroke(): boolean {
+        return !this.disposed && !this.retired && !this.saving && !this.busy && !this.lockReason && this.usable && this.ownsCurrentProject();
+    }
+
     readonly gpu: TextureGpu;
     readonly part: PartMesh;
     readonly picker: SurfacePicker;
@@ -249,6 +258,7 @@ export class PaintSession {
     /** Stops painting, undo and saving (with the reason to show) until unlocked. */
     lock(reason: string): void {
         this.lockReason = reason;
+        this.pointerGesture.cancelStroke();
         if (this.saveTimer) { clearTimeout(this.saveTimer); this.saveTimer = null; this.saveWaiting = true; }
         this.emit();
     }
@@ -266,6 +276,7 @@ export class PaintSession {
     /** The set has been replaced (its document now names another layout's pictures): it never saves again. */
     retire(): void {
         this.retired = true;
+        this.pointerGesture.cancel();
         if (this.saveTimer) { clearTimeout(this.saveTimer); this.saveTimer = null; }
     }
 
@@ -294,6 +305,7 @@ export class PaintSession {
     }
 
     private contextLost(): void {
+        this.pointerGesture.cancel();
         if (this.saveTimer) { clearTimeout(this.saveTimer); this.saveTimer = null; }
         frontendDiagnostics.failure('paint_context_lost', new Error('The texturing GPU context was lost while a set was open'));
         this.status = 'The graphics card stopped responding, so painting is paused. Nothing is saved until it is back; the set then opens again from its saved pictures.';
@@ -305,6 +317,7 @@ export class PaintSession {
      * its layers (never its pictures), and asks to be opened again from the pictures it kept.
      */
     private async contextRestored(): Promise<void> {
+        this.pointerGesture.cancel();
         if (this.saveTimer) { clearTimeout(this.saveTimer); this.saveTimer = null; }
         if (this.saving) await this.saving.catch(() => undefined);
         this.stack.abandon();
@@ -422,6 +435,7 @@ export class PaintSession {
      * with the same `coalesce` key (a slider or a colour being dragged, a name being typed) make one step.
      */
     change(next: PaintDocument, label: string, coalesce?: string): void {
+        this.pointerGesture.cancelStroke();
         const before = this.stack.document;
         if (next === before) return;
         const now = performance.now();
@@ -521,6 +535,7 @@ export class PaintSession {
      * or redoing the steps between; the later steps stay until a new change.
      */
     goTo(target: HistoryEntry | null): void {
+        this.pointerGesture.cancelStroke();
         if (!this.usable || this.lockReason) return;
         const held = (entry: HistoryEntry | null) => entry === null || this.past.includes(entry) || this.future.includes(entry) || this.branches.some((branch) => branch.steps.includes(entry));
         travelTo(this.lines, target, (direction) => {
@@ -598,6 +613,7 @@ export class PaintSession {
     get redoLabel(): string | null { return this.future[this.future.length - 1]?.label ?? null; }
 
     undo(): void {
+        this.pointerGesture.cancelStroke();
         if (!this.usable || this.lockReason) return;
         const entry = this.past.pop();
         if (!entry) return;
@@ -616,6 +632,7 @@ export class PaintSession {
     }
 
     redo(): void {
+        this.pointerGesture.cancelStroke();
         if (!this.usable || this.lockReason) return;
         const entry = this.future.pop();
         if (!entry) return;
@@ -638,7 +655,12 @@ export class PaintSession {
         if (this.saveTimer) clearTimeout(this.saveTimer);
         // Never saved from a lost GPU context (what it reads back is blank), while locked, or once replaced.
         if (!this.usable || this.lockReason || this.retired) { this.saveTimer = null; return; }
-        this.saveTimer = setTimeout(() => { void this.save(); }, SAVE_DELAY_MS);
+        const saveWhenIdle = () => {
+            // An unfinished stroke is a preview, not yet an undo step. Never save its pixels.
+            if (this.pointerGesture.hasStroke) this.saveTimer = setTimeout(saveWhenIdle, SAVE_DELAY_MS);
+            else void this.save();
+        };
+        this.saveTimer = setTimeout(saveWhenIdle, SAVE_DELAY_MS);
     }
 
     /** Keeps the document (its layers and the pictures it names) in the project, without keeping any picture. */
@@ -652,6 +674,7 @@ export class PaintSession {
 
     /** Flush autosave and its pictures before a multi-document project mutation. */
     async flushForProjectRename(): Promise<boolean> {
+        this.pointerGesture.cancelStroke();
         if (!this.ownsCurrentProject()) { this.retire(); return false; }
         if (this.retired) return false;
         if (!this.usable || this.locked || this.busy) {
@@ -667,6 +690,7 @@ export class PaintSession {
 
     /** Keeps changed pictures and the document in the project (never from a lost GPU context). */
     async save(): Promise<void> {
+        this.pointerGesture.cancelStroke();
         if (this.saveTimer) { clearTimeout(this.saveTimer); this.saveTimer = null; }
         if (this.saving) { await this.saving; }
         if (!this.usable || this.lockReason || this.retired || !this.ownsCurrentProject()) return;
@@ -698,6 +722,7 @@ export class PaintSession {
      * opened again, which scales painted pictures and baked maps to the new size.
      */
     async resize(size: number): Promise<boolean> {
+        this.pointerGesture.cancelStroke();
         if (this.busy || size === this.stack.document.size || !this.usable) return false;
         this.busy = 'Changing the picture size';
         this.emit();
@@ -742,6 +767,7 @@ export class PaintSession {
      * the high-poly model); occlusion, curvature and the rest stay as they were.
      */
     async rebakeRegion(settings: BakeSettings, highPoly: THREE.Object3D | null, signal?: AbortSignal): Promise<void> {
+        this.pointerGesture.cancelStroke();
         if (this.busy || !this.usable) return;
         const current = this.stack.bake;
         if (!current || !this.stack.bakeFixChanged.size) return;
@@ -782,6 +808,7 @@ export class PaintSession {
     }
 
     async bake(settings: BakeSettings, highPoly: THREE.Object3D | null, signal?: AbortSignal, cageModel: THREE.Object3D | null = null): Promise<void> {
+        this.pointerGesture.cancelStroke();
         if (this.busy || !this.usable) return;
         this.busy = 'Baking mesh maps';
         this.progress = 0;
@@ -850,6 +877,7 @@ export class PaintSession {
 
     /** Makes the finished pictures, keeps them, and points the surface's materials at a material drawing with them. */
     async apply(): Promise<void> {
+        this.pointerGesture.cancelStroke();
         if (this.busy || !this.usable) return;
         this.assertCurrentProject();
         this.busy = 'Making the pictures';
@@ -1072,6 +1100,7 @@ export class PaintSession {
      * the material document uses. A set over several UDIM tiles goes on one atlas, its UVs moved to match.
      */
     async exportGltf(): Promise<void> {
+        this.pointerGesture.cancelStroke();
         if (this.busy || !this.usable) return;
         this.busy = 'Making the glTF model';
         this.emit();
@@ -1099,6 +1128,7 @@ export class PaintSession {
      * atlas, with UVs remapped per triangle corner (including tile-edge shared vertices).
      */
     async exportModelGltf(): Promise<void> {
+        this.pointerGesture.cancelStroke();
         if (this.busy || !this.usable) return;
         this.busy = 'Making the glTF model';
         this.emit();
@@ -1166,6 +1196,7 @@ export class PaintSession {
      * kind. Rows run from the top of the UV square unless `flipRows` (bottom-left UV origins).
      */
     async exportWithTemplate(template: ExportTemplate, flipRows: boolean): Promise<void> {
+        this.pointerGesture.cancelStroke();
         if (this.busy || !this.usable) return;
         this.busy = 'Making the pictures';
         this.emit();
@@ -1200,6 +1231,7 @@ export class PaintSession {
 
     /** A ZIP of every channel of every tile, named as texture sets usually are. */
     async exportPictures(layout: PictureLayout, flipRows: boolean): Promise<void> {
+        this.pointerGesture.cancelStroke();
         if (this.busy || !this.usable) return;
         this.busy = 'Making the pictures';
         this.emit();
@@ -1228,6 +1260,10 @@ export class PaintSession {
     private closeStack: () => void = () => undefined;
 
     dispose(): void {
+        if (this.disposed) return;
+        this.disposed = true;
+        // Roll back while the old session still owns its pictures, before final saving or disposal.
+        this.pointerGesture.dispose();
         this.stopComparing();
         this.closeStack();
         this.stopListening();

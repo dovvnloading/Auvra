@@ -230,6 +230,8 @@ const EXEMPT = new Map(Object.entries({
   'texturing/mesh/cornerTable.ts': 'pure-utility',
   'components/Texturing/Paint/openMaterial.ts': 'pure-utility',
   'components/Texturing/Paint/graphPictures.ts': 'pure-utility',
+  // Pointer capture and particle RAF ownership are observed through the Paint view/session boundaries.
+  'components/Texturing/Paint/paintPointerGesture.ts': 'input-adapter',
   'components/Texturing/Paint/pathLaying.ts': 'pure-utility',
   'components/Texturing/Paint/brushAlpha.ts': 'pure-utility',
   'components/Texturing/Paint/retextureLayers.ts': 'pure-utility',

@@ -252,50 +252,76 @@ export interface TimelineSoundStart {
 }
 
 /**
- * The sounds whose start playback crossed moving from `previousTime` to `time` (as crossedTimelineEvents
- * counts crossing, wrapping when `looped`), in time order, each to start the way it would had it started
- * on time. A negative previousTime counts keys at the current time too.
+ * A normal runtime frame advances at most one second (0.1s × speed 10), or 20 wraps at the
+ * minimum duration. For pathological advances, retain the most recent 32 completed laps and
+ * the current partial lap; older cues are deliberately dropped to bound catch-up work.
+ * The playback clock itself is not capped.
  */
-export const crossedTimelineSounds = (data: TimelineData, previousTime: number, time: number, looped: boolean): TimelineSoundStart[] => {
-    const starts: Array<TimelineSoundStart & { time: number; order: number }> = [];
-    const crossed = (keyTime: number) => (looped
-        ? (keyTime > previousTime && keyTime <= data.duration) || keyTime <= time
-        : keyTime > previousTime && keyTime <= time);
-    for (const track of data.tracks) {
-        if (track.kind !== 'audio' || track.muted) continue;
-        for (const key of track.keys) {
-            if (!key.value.sound.trim() || !crossed(key.time)) continue;
-            // Wrapped this step: a key before the loop point started a lap earlier than one after it.
-            const lapped = looped && key.time > previousTime;
-            const elapsed = lapped ? time + data.duration - key.time : time - key.time;
-            if (elapsed >= key.value.length) continue;
-            starts.push({
-                trackId: track.id, objectId: track.objectId, bus: track.bus, sound: key.value.sound.trim(), volume: key.value.volume,
-                from: Math.max(0, elapsed), until: time + key.value.length - Math.max(0, elapsed), time: key.time, order: lapped ? 0 : 1,
-            });
-        }
+export const MAX_TIMELINE_CATCH_UP_WRAPS = 32;
+
+interface TimelineCrossingLap {
+    from: number;
+    to: number;
+    remaining: number;
+}
+
+/** Ordered crossing windows: (from, to], end before zero at a wrap, with the first zero included on start. */
+export const crossedTimelineLaps = (previousTime: number, time: number, wraps: number, duration: number): TimelineCrossingLap[] => {
+    const count = Number.isNaN(wraps) ? 0 : Math.max(0, Math.floor(wraps));
+    const laps: TimelineCrossingLap[] = [];
+    for (let remaining = Math.min(count, MAX_TIMELINE_CATCH_UP_WRAPS); remaining >= 0; remaining--) {
+        laps.push({
+            from: remaining === count ? previousTime : -1,
+            to: remaining === 0 ? time : duration,
+            remaining,
+        });
     }
-    return starts.sort((a, b) => a.order - b.order || a.time - b.time).map(({ time: _time, order: _order, ...start }) => start);
+    return laps;
 };
 
 /**
- * Names (trimmed) of the event keys playback passed moving from `previousTime` to `time`, in time order:
- * keys in (previousTime, time]. With `looped`, playback ran to the end and wrapped to the start, so the
- * keys in (previousTime, duration] come first, then those in [0, time]. Pass a negative previousTime for
- * the first step of a playback so keys at 0 are included. Muted tracks and blank names are skipped.
+ * Sounds whose starts were crossed, in lap and key order. Each occurrence is offset by the
+ * time elapsed since its own start (including complete intervening laps); expired sounds are skipped.
  */
-export const crossedTimelineEvents = (data: TimelineData, previousTime: number, time: number, looped: boolean): string[] => {
+export const crossedTimelineSounds = (data: TimelineData, previousTime: number, time: number, wraps: number): TimelineSoundStart[] => {
+    const keys = data.tracks.flatMap(track => track.kind === 'audio' && !track.muted
+        ? track.keys.filter(key => key.time >= 0 && key.time <= data.duration && key.value.sound.trim())
+            .map(key => ({ track, key }))
+        : []).sort((a, b) => a.key.time - b.key.time);
+    const starts: TimelineSoundStart[] = [];
+    if (!keys.length) return starts;
+    for (const lap of crossedTimelineLaps(previousTime, time, wraps, data.duration)) {
+        for (const { track, key } of keys) {
+            if (key.time > lap.to) break;
+            if (key.time <= lap.from) continue;
+            const elapsed = lap.remaining === 0 ? time - key.time
+                : (lap.remaining - 1) * data.duration + (data.duration - key.time) + time;
+            if (elapsed >= key.value.length) continue;
+            const from = Math.max(0, elapsed);
+            starts.push({
+                trackId: track.id, objectId: track.objectId, bus: track.bus, sound: key.value.sound.trim(), volume: key.value.volume,
+                from, until: time + key.value.length - from,
+            });
+        }
+    }
+    return starts;
+};
+
+/** Event names crossed in chronological lap/key order. Muted tracks and blank names are skipped. */
+export const crossedTimelineEvents = (data: TimelineData, previousTime: number, time: number, wraps: number): string[] => {
     const keys = data.tracks
         .flatMap(track => (track.kind === 'event' && !track.muted ? track.keys : []))
-        .filter(key => key.value.trim() !== '')
+        .filter(key => key.time >= 0 && key.time <= data.duration && key.value.trim() !== '')
         .sort((a, b) => a.time - b.time);
-    const crossed = looped
-        ? [
-            ...keys.filter(key => key.time > previousTime && key.time <= data.duration),
-            ...keys.filter(key => key.time >= 0 && key.time <= time),
-        ]
-        : keys.filter(key => key.time > previousTime && key.time <= time);
-    return crossed.map(key => key.value.trim());
+    const events: string[] = [];
+    if (!keys.length) return events;
+    for (const lap of crossedTimelineLaps(previousTime, time, wraps, data.duration)) {
+        for (const key of keys) {
+            if (key.time > lap.to) break;
+            if (key.time > lap.from) events.push(key.value.trim());
+        }
+    }
+    return events;
 };
 
 // --- PLAYBACK ---
@@ -316,32 +342,47 @@ export interface TimelineStep {
     playback: TimelinePlayback;
     /** Event names crossed during the step, in order. */
     events: string[];
+    /** Number of loop boundaries crossed, including exact-duration advances. */
+    wraps: number;
     /** False when the step changed nothing (finished, or no advance after the first step): nothing needs applying. */
     moved: boolean;
 }
 
 /**
  * Advances playback by `advance` seconds of timeline time (frame delta times speed; negative counts as 0).
- * A looping timeline wraps at most once per step and raises each crossed event once; a non-looping one
- * stops at its end and is finished from then on.
+ * A looping timeline counts every wrap; a non-looping one stops at its end. Cue catch-up is bounded
+ * independently of the playback clock by MAX_TIMELINE_CATCH_UP_WRAPS.
  */
 export const stepTimelinePlayback = (data: TimelineData, playback: Readonly<TimelinePlayback>, advance: number, loop: boolean): TimelineStep => {
     const amount = Number.isFinite(advance) && advance > 0 ? advance : 0;
-    if (playback.finished || (playback.started && amount === 0)) return { playback, events: [], moved: false };
+    if (playback.finished || (playback.started && amount === 0)) return { playback, events: [], wraps: 0, moved: false };
     const previous = playback.started ? playback.time : -1;
     const next = playback.time + amount;
     if (next < data.duration) {
-        return { playback: { time: next, started: true, finished: false }, events: crossedTimelineEvents(data, previous, next, false), moved: true };
+        return { playback: { time: next, started: true, finished: false }, events: crossedTimelineEvents(data, previous, next, 0), wraps: 0, moved: true };
     }
     if (!loop) {
         return {
             playback: { time: data.duration, started: true, finished: true },
-            events: crossedTimelineEvents(data, previous, data.duration, false),
+            events: crossedTimelineEvents(data, previous, data.duration, 0),
+            wraps: 0,
             moved: true,
         };
     }
-    const wrapped = next % data.duration;
-    return { playback: { time: wrapped, started: true, finished: false }, events: crossedTimelineEvents(data, previous, wrapped, true), moved: true };
+    const overflow = !Number.isFinite(next);
+    // A finite but enormous advance can overflow the sum. Subtract one lap first in that case.
+    const elapsed = overflow ? amount - (data.duration - playback.time) : next;
+    const quotient = elapsed / data.duration;
+    const nearest = Math.round(quotient);
+    const remainder = elapsed % data.duration;
+    // Floating-point remainder can be almost a whole lap at an exact boundary (1 % 0.05).
+    // Snap only within rounding error, capped to the scale of ordinary runtime advances.
+    const tolerance = Number.EPSILON * Math.min(elapsed, data.duration * MAX_TIMELINE_CATCH_UP_WRAPS);
+    const boundary = Number.isSafeInteger(nearest)
+        && Math.min(remainder, data.duration - remainder) <= tolerance;
+    const wraps = (boundary ? nearest : Math.floor(quotient)) + (overflow ? 1 : 0);
+    const wrapped = boundary ? 0 : remainder;
+    return { playback: { time: wrapped, started: true, finished: false }, events: crossedTimelineEvents(data, previous, wrapped, wraps), wraps, moved: true };
 };
 
 /**
