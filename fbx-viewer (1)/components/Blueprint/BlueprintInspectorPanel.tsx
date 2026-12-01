@@ -15,6 +15,8 @@ import { TransformInputGroup } from '../UI/Properties/TransformInputGroup';
 import { useScene } from '../../context/SceneContext';
 import { appPrompt } from '../../utils/appDialogs';
 
+type InspectorTab = 'details' | 'stats' | 'tags' | 'materials' | 'audio' | 'behavior';
+
 interface BlueprintInspectorPanelProps {
     blueprint: Blueprint;
     /** `coalesce` groups a continuous edit (typing, scrubbing) of the same field into one undo step. */
@@ -69,7 +71,14 @@ export const BlueprintInspectorPanel: React.FC<BlueprintInspectorPanelProps> = (
         });
         return 'Seated.';
     };
-    const [activeTab, setActiveTab] = useState<'details' | 'stats' | 'tags' | 'materials' | 'audio' | 'behavior'>('details');
+    const [selectedTab, setActiveTab] = useState<InspectorTab>('details');
+    const canEditAudio = blueprint.type === 'Player Character';
+    const canEditBehavior = blueprint.type === 'Enemy Controller';
+    const activeTab = (selectedTab === 'audio' && !canEditAudio) || (selectedTab === 'behavior' && !canEditBehavior)
+        ? 'details' : selectedTab;
+    // Normalize invalid selections before children render; returning to the previous
+    // character type must not resurrect a tab the user has already left.
+    if (selectedTab !== activeTab) setActiveTab(activeTab);
     const ik: CharacterIKSettings = blueprint.ik ?? {};
     const updateIK = (changes: Partial<CharacterIKSettings>, coalesce?: string) =>
         onUpdate(blueprint.id, { ik: { ...ik, ...changes } }, coalesce ? { coalesce } : undefined);
@@ -109,12 +118,14 @@ export const BlueprintInspectorPanel: React.FC<BlueprintInspectorPanelProps> = (
     };
 
     const addWeaponSound = (audioId: string) => {
+        if (!canEditAudio) return;
         const current = blueprint.weaponSounds || [];
         // Allow duplicates for probability weighting
         onUpdate(blueprint.id, { weaponSounds: [...current, audioId] });
     };
 
     const removeWeaponSound = (index: number) => {
+        if (!canEditAudio) return;
         const current = blueprint.weaponSounds || [];
         const newSounds = [...current];
         newSounds.splice(index, 1);
@@ -122,6 +133,7 @@ export const BlueprintInspectorPanel: React.FC<BlueprintInspectorPanelProps> = (
     };
 
     const previewSound = (audioId: string) => {
+        if (!canEditAudio) return;
         const asset = audioAssets.find(a => a.id === audioId);
         if (asset) {
             if (previewAudioRef.current) previewAudioRef.current.pause();
@@ -144,35 +156,45 @@ export const BlueprintInspectorPanel: React.FC<BlueprintInspectorPanelProps> = (
     return (
         <div className="w-80 bg-gray-900 border-l border-gray-800 flex flex-col shrink-0">
             {/* Tabs */}
-            <div className="flex border-b border-gray-800 bg-gray-950 overflow-x-auto custom-scrollbar">
+            <div role="group" aria-label="Blueprint inspector sections" className="flex border-b border-gray-800 bg-gray-950 overflow-x-auto custom-scrollbar">
                 <button 
+                    type="button"
+                    aria-pressed={activeTab === 'details'}
                     onClick={() => setActiveTab('details')} 
                     className={`flex-1 py-3 text-2xs font-bold transition-colors border-b-2 flex items-center justify-center gap-1.5 min-w-[70px] ${activeTab === 'details' ? 'border-blue-500 text-white bg-gray-900' : 'border-transparent text-gray-500 hover:text-gray-300 hover:bg-gray-900'}`}
                 >
                     <DocumentIcon size={12} /> Details
                 </button>
                 <button 
+                    type="button"
+                    aria-pressed={activeTab === 'materials'}
                     onClick={() => setActiveTab('materials')} 
                     className={`flex-1 py-3 text-2xs font-bold transition-colors border-b-2 flex items-center justify-center gap-1.5 min-w-[70px] ${activeTab === 'materials' ? 'border-blue-500 text-white bg-gray-900' : 'border-transparent text-gray-500 hover:text-gray-300 hover:bg-gray-900'}`}
                 >
                     <PaletteIcon size={12} /> Skins
                 </button>
                 <button 
+                    type="button"
+                    aria-pressed={activeTab === 'stats'}
                     onClick={() => setActiveTab('stats')} 
                     className={`flex-1 py-3 text-2xs font-bold transition-colors border-b-2 flex items-center justify-center gap-1.5 min-w-[70px] ${activeTab === 'stats' ? 'border-blue-500 text-white bg-gray-900' : 'border-transparent text-gray-500 hover:text-gray-300 hover:bg-gray-900'}`}
                 >
                     <DatabaseIcon size={12} /> Stats
                 </button>
-                {blueprint.type === 'Player Character' && (
+                {canEditAudio && (
                     <button 
+                        type="button"
+                        aria-pressed={activeTab === 'audio'}
                         onClick={() => setActiveTab('audio')} 
                         className={`flex-1 py-3 text-2xs font-bold transition-colors border-b-2 flex items-center justify-center gap-1.5 min-w-[70px] ${activeTab === 'audio' ? 'border-blue-500 text-white bg-gray-900' : 'border-transparent text-gray-500 hover:text-gray-300 hover:bg-gray-900'}`}
                     >
                         <MusicIcon size={12} /> Audio
                     </button>
                 )}
-                {blueprint.type === 'Enemy Controller' && (
+                {canEditBehavior && (
                     <button
+                        type="button"
+                        aria-pressed={activeTab === 'behavior'}
                         onClick={() => setActiveTab('behavior')}
                         className={`flex-1 py-3 text-2xs font-bold transition-colors border-b-2 flex items-center justify-center gap-1.5 min-w-[70px] ${activeTab === 'behavior' ? 'border-blue-500 text-white bg-gray-900' : 'border-transparent text-gray-500 hover:text-gray-300 hover:bg-gray-900'}`}
                     >
@@ -180,6 +202,8 @@ export const BlueprintInspectorPanel: React.FC<BlueprintInspectorPanelProps> = (
                     </button>
                 )}
                 <button 
+                    type="button"
+                    aria-pressed={activeTab === 'tags'}
                     onClick={() => setActiveTab('tags')} 
                     className={`flex-1 py-3 text-2xs font-bold transition-colors border-b-2 flex items-center justify-center gap-1.5 min-w-[70px] ${activeTab === 'tags' ? 'border-blue-500 text-white bg-gray-900' : 'border-transparent text-gray-500 hover:text-gray-300 hover:bg-gray-900'}`}
                 >
@@ -188,7 +212,7 @@ export const BlueprintInspectorPanel: React.FC<BlueprintInspectorPanelProps> = (
             </div>
             
             {/* Content */}
-            <div className="flex-1 overflow-y-auto custom-scrollbar p-6">
+            <div key={blueprint.id} className="flex-1 overflow-y-auto custom-scrollbar p-6">
                 <div className="space-y-6 animate-in fade-in duration-200">
                     {activeTab === 'details' && (
                         <>
@@ -572,7 +596,7 @@ export const BlueprintInspectorPanel: React.FC<BlueprintInspectorPanelProps> = (
                         </div>
                     )}
 
-                    {activeTab === 'audio' && (
+                    {canEditAudio && activeTab === 'audio' && (
                         <div className="space-y-4">
                             <div className="space-y-2">
                                 <label className="text-2xs font-bold text-gray-500 flex items-center gap-2">
@@ -586,7 +610,9 @@ export const BlueprintInspectorPanel: React.FC<BlueprintInspectorPanelProps> = (
                                             <ScrubbableInput 
                                                 label=""
                                                 value={blueprint.weaponVolume ?? 1.0}
-                                                onChange={(v) => onUpdate(blueprint.id, { weaponVolume: Math.max(0, Math.min(2, v)) }, { coalesce: 'weaponVolume' })}
+                                                onChange={(v) => {
+                                                    if (canEditAudio) onUpdate(blueprint.id, { weaponVolume: Math.max(0, Math.min(2, v)) }, { coalesce: 'weaponVolume' });
+                                                }}
                                                 step={0.1}
                                                 labelWidth="w-0"
                                             />
@@ -625,7 +651,8 @@ export const BlueprintInspectorPanel: React.FC<BlueprintInspectorPanelProps> = (
 
                                     {/* Add Sound Control */}
                                     <div className="pt-2">
-                                        <select 
+                                        <select
+                                            aria-label="Add weapon audio"
                                             className="w-full bg-gray-900 border border-gray-700 rounded text-xs text-white p-2 focus:outline-none focus:border-blue-500 cursor-pointer hover:bg-gray-800 transition-colors"
                                             onChange={(e) => {
                                                 if(e.target.value) {
@@ -649,10 +676,12 @@ export const BlueprintInspectorPanel: React.FC<BlueprintInspectorPanelProps> = (
                         </div>
                     )}
 
-                    {activeTab === 'behavior' && (
+                    {canEditBehavior && activeTab === 'behavior' && (
                         <BehaviorTreeEditor
                             tree={blueprint.behaviorTree}
-                            onChange={(behaviorTree, coalesce) => onUpdate(blueprint.id, { behaviorTree }, coalesce ? { coalesce } : undefined)}
+                            onChange={(behaviorTree, coalesce) => {
+                                if (canEditBehavior) onUpdate(blueprint.id, { behaviorTree }, coalesce ? { coalesce } : undefined);
+                            }}
                         />
                     )}
 
