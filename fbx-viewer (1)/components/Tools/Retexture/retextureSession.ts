@@ -2,7 +2,7 @@ import { useSyncExternalStore } from 'react';
 import * as THREE from 'three';
 import { boundMaterialGraph } from '../../../runtime/materials/graphMaterial';
 import { frontendDiagnostics } from '../../../diagnostics/runtime';
-import { describeProviderFailure, hostProviderService, type ExpectedProviderRoute, type InferenceJob, type ProviderCapability, type ProviderModel } from '../../../services/HostProviderService';
+import { describeProviderFailure, hostProviderService, type ExpectedProviderRoute, type InferenceScope, type InferenceJob, type ProviderCapability, type ProviderModel } from '../../../services/HostProviderService';
 import { estimateJobCost } from '../../../services/providerPricing';
 import { picksFor } from '../../../services/providerPicks';
 import { textureService } from '../../../services/TextureGenerationService';
@@ -129,6 +129,8 @@ export interface GenerateRequest {
   count: number;
   /** Reject rather than submit to a route changed after the user approved the retry. */
   expectedRoute?: ExpectedProviderRoute;
+  /** The editor session which approved a retry; checked before media submission. */
+  scope?: InferenceScope;
 }
 
 /** What a part draws with, whichever result or original that is. */
@@ -482,12 +484,17 @@ class RetextureSessions {
   }
 
   async generate(session: ModelSession, part: SessionPart, request: GenerateRequest): Promise<void> {
+    const assertCurrent = () => {
+      if (request.scope && !request.scope.isCurrent()) throw new Error('The project editor changed. Select the result again before retrying.');
+    };
+    assertCurrent();
     let source: Promise<string | null> = Promise.resolve(null);
     let fromTake: number | undefined;
     let picture: Take['source'];
     let sheet: ViewSheet | undefined;
     if (request.mode === 'restyle') {
       const found = await this.sourceOf(session, part);
+      assertCurrent();
       if (!found.picture) throw new Error('This part has no texture to restyle. Paint a new one from a description.');
       fromTake = found.fromTake;
       picture = found.picture;
@@ -500,6 +507,12 @@ class RetextureSessions {
       sheet = renderViewSheet(session.object, part, { asShape: true }) ?? undefined;
       if (!sheet) throw new Error('This part could not be drawn to paint it.');
       source = textureService.ingestLocalAsset(sheet.picture);
+    }
+    // A reviewed retry stays busy until its actual source preparation finishes.
+    // Ordinary generation retains its existing asynchronous take creation.
+    if (request.expectedRoute) {
+      source = Promise.resolve(await source);
+      assertCurrent();
     }
     const cost = this.estimate(request, Boolean(sheet) || request.mode === 'restyle');
     part.followNext = true;
@@ -524,14 +537,14 @@ class RetextureSessions {
       };
       part.nextNumber += 1;
       part.takes.push(take);
-      void this.run(session, part, take, source, request.expectedRoute);
+      void this.run(session, part, take, source, request.expectedRoute, request.scope);
     }
     this.changed();
   }
 
-  private async run(session: ModelSession, part: SessionPart, take: Take, source: Promise<string | null>, expectedRoute?: ExpectedProviderRoute) {
+  private async run(session: ModelSession, part: SessionPart, take: Take, source: Promise<string | null>, expectedRoute?: ExpectedProviderRoute, scope?: InferenceScope) {
     try {
-      const job = await textureService.submit(await source, instructionOf(take), take.sheet ? 'media.edit' : capabilityOfMode(take.mode), undefined, expectedRoute);
+      const job = await textureService.submit(await source, instructionOf(take), take.sheet ? 'media.edit' : capabilityOfMode(take.mode), scope, expectedRoute);
       take.jobId = job.jobId;
       const preview = await textureService.follow(job, (current) => {
         const state = stateOfJob(current.status);

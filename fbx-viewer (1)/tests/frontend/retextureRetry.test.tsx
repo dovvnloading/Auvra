@@ -5,6 +5,7 @@ import { RetextureEditor } from '../../components/Tools/RetextureEditor';
 import { retextureSessions, surfaceInstruction, type ModelSession, type SessionPart, type Take } from '../../components/Tools/Retexture/retextureSession';
 import { hostProviderService, type ProviderCapability } from '../../services/HostProviderService';
 import { textureService } from '../../services/TextureGenerationService';
+import { editorSession } from '../../utils/editorSession';
 
 const { useScene } = vi.hoisted(() => ({ useScene: vi.fn() }));
 vi.mock('../../context/SceneContext', () => ({ useScene }));
@@ -14,10 +15,12 @@ vi.mock('../../components/Tools/Retexture/RetextureStage', () => ({ RetextureSta
 
 const scrollTo = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollTo');
 beforeEach(() => {
+  editorSession.complete(editorSession.beginTransition(), 'test-project', 'test-level', 1);
   Object.defineProperty(HTMLElement.prototype, 'scrollTo', { configurable: true, writable: true, value: vi.fn() });
 });
 afterEach(() => {
   cleanup();
+  editorSession.close(editorSession.beginTransition());
   vi.restoreAllMocks();
   if (scrollTo) Object.defineProperty(HTMLElement.prototype, 'scrollTo', scrollTo);
   else Reflect.deleteProperty(HTMLElement.prototype, 'scrollTo');
@@ -91,6 +94,7 @@ describe('retrying a selected failed Retexture result', () => {
       mode: 'restyle', prompt: failed.prompt, count: 1,
       model: expect.objectContaining({ id: 'mock/media.edit', providerId: 'mock-provider' }),
       expectedRoute: { providerId: 'mock-provider', modelId: 'mock/media.edit' },
+      scope: { projectId: 'test-project', isCurrent: expect.any(Function) },
     });
     expect(description).toHaveValue(draft);
     expect(submit).not.toHaveBeenCalled();
@@ -110,7 +114,7 @@ describe('retrying a selected failed Retexture result', () => {
     await screen.findByRole('button', { name: 'Result 2, failed' });
     expect(submit).toHaveBeenCalledExactlyOnceWith({
       capability: 'media.generate', input: surfaceInstruction(failed.prompt), consent: 'explicit',
-    }, undefined, { providerId: 'mock-provider', modelId: 'mock/media.generate' });
+    }, { projectId: 'test-project', isCurrent: expect.any(Function) }, { providerId: 'mock-provider', modelId: 'mock/media.generate' });
     expect(active.takes).toHaveLength(2);
     expect(active.takes[1]).toMatchObject({ prompt: failed.prompt, modelName: 'Reviewed model', state: 'failed' });
     expect(description).toHaveValue('unrelated draft');
@@ -128,6 +132,42 @@ describe('retrying a selected failed Retexture result', () => {
     expect(generate).toHaveBeenCalledTimes(1);
     await act(async () => { finish(); });
     expect(retry).toBeEnabled();
+  });
+
+  it('keeps the actual asset preparation busy and rejects a retry after the approving project session changes', async () => {
+    const { active, generate, submit } = openEditor({ ...failed, mode: 'whole' }, false);
+    generate.mockRestore();
+    let release!: (assetId: string) => void;
+    const asset = vi.spyOn(textureService, 'modelFileAsset').mockImplementation(() => new Promise<string>(resolve => { release = resolve; }));
+    fireEvent.click(within(screen.getByRole('radiogroup', { name: 'How to paint it' })).getByRole('radio', { name: 'Whole model' }));
+    const retry = screen.getByRole('button', { name: 'Try again' });
+    await waitFor(() => expect(retry).toBeEnabled());
+    fireEvent.click(retry);
+    expect(asset).toHaveBeenCalledTimes(1);
+    expect(retry).toBeDisabled();
+    fireEvent.click(retry);
+    expect(asset).toHaveBeenCalledTimes(1);
+    expect(active.takes).toHaveLength(1);
+
+    await act(async () => {
+      editorSession.complete(editorSession.beginTransition(), 'another-project', 'another-level', 1);
+      release('a'.repeat(64));
+    });
+    expect(screen.getByText('The project editor changed. Select the result again before retrying.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeDisabled();
+    expect(submit).not.toHaveBeenCalled();
+    expect(active.takes).toHaveLength(1);
+  });
+
+  it('does not submit a retry during an editor transition, even with a ready route', async () => {
+    const { generate } = openEditor();
+    const retry = screen.getByRole('button', { name: 'Try again' });
+    await waitFor(() => expect(retry).toBeEnabled());
+    act(() => { editorSession.beginTransition(); });
+    expect(retry).toBeDisabled();
+    expect(retry).toHaveAccessibleDescription(/Wait until the project editor is ready/);
+    fireEvent.click(retry);
+    expect(generate).not.toHaveBeenCalled();
   });
 
   it('requires the original generation mode and shows the route for that mode before retrying', async () => {

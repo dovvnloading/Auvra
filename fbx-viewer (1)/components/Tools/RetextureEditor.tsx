@@ -1,5 +1,5 @@
 
-import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { CheckIcon, ChevronsLeftRightIcon, CompareIcon, CrossIcon, CubeIcon, FrameIcon, GridIcon, MaterialIcon, PlusIcon, RotateIcon, SaveIcon, TrashIcon, WarningIcon } from '../UI/Icons';
 import { useScene } from '../../context/SceneContext';
 import { useNotification } from '../../context/NotificationContext';
@@ -13,6 +13,7 @@ import { RetextureStage, type StageLighting } from './Retexture/RetextureStage';
 import { capabilityOfMode, startingLookName, useRetextureSessions, type RetextureMode, type SessionPart, type SurfaceRole, type Take } from './Retexture/retextureSession';
 import { STATE_WORDS, TakesStrip } from './Retexture/TakesStrip';
 import { expandPaintedCopies } from '../../utils/paintedCopies';
+import { editorSession } from '../../utils/editorSession';
 
 /** A model's overrides with its painted copies shown as the painted base maps Retexture edits. */
 const editable = (overrides: Parameters<typeof expandPaintedCopies>[0]) => expandPaintedCopies(overrides, (id) => materialLibrary.get(id));
@@ -41,6 +42,7 @@ export const RetextureEditor: React.FC = () => {
   const { models, selectedModelId: sceneModelId, setModelTextureOverrides, updateModelMaterialOverrides, adoptHostTexture, projectStatus, isLoading } = useScene();
   const { addNotification } = useNotification();
   const sessions = useRetextureSessions();
+  const editorLease = useSyncExternalStore(editorSession.subscribe, editorSession.getSnapshot);
 
   const left = usePanelWidth('retexture.assets', 216, 170, 360);
   const right = usePanelWidth('retexture.inspector', 272, 232, 420);
@@ -236,14 +238,17 @@ export const RetextureEditor: React.FC = () => {
   const mapsCost = mapsModel ? estimateJobCost(mapsModel, session && part ? sessions.mapsMegapixels(session, part, focused?.size) : undefined) : null;
 
   const failed = focused?.state === 'failed' ? focused : null;
-  const canRetry = Boolean(session && part && failed && failed.mode === mode && failed.prompt.trim() && routeModel?.providerId && !retrying);
+  const retryProjectReady = !isLoading && editorLease.phase === 'ready' && Boolean(projectStatus.projectId) && editorLease.projectId === projectStatus.projectId;
+  const canRetry = Boolean(retryProjectReady && session && part && failed && failed.mode === mode && failed.prompt.trim() && routeModel?.providerId && !retrying);
   const retry = async () => {
-    if (!session || !part || !failed || failed.mode !== mode || !failed.prompt.trim() || !routeModel?.providerId || retryInFlight.current) return;
+    const lease = editorSession.captureReady();
+    if (isLoading || !lease?.projectId || lease.projectId !== projectStatus.projectId || !session || !part || !failed || failed.mode !== mode || !failed.prompt.trim() || !routeModel?.providerId || retryInFlight.current) return;
     // One selected result, independent of the draft and batch controls. Capture the chosen
     // route before any asynchronous source preparation; never silently switch providers.
     const request = {
       mode: failed.mode, prompt: failed.prompt.trim(), model: routeModel, count: 1,
       expectedRoute: { providerId: routeModel.providerId, modelId: routeModel.id },
+      scope: { projectId: lease.projectId, isCurrent: () => editorSession.isSameSession(lease) },
     };
     retryInFlight.current = true;
     setRetrying(true);
@@ -262,9 +267,11 @@ export const RetextureEditor: React.FC = () => {
     ? `To retry result ${failed.number}, select ${failed.mode === 'whole' ? 'Whole model' : failed.mode === 'new' ? 'New' : 'This part'} again.`
     : !failed.prompt.trim()
       ? 'This result has no description to retry.'
-      : !routeModel?.providerId
-        ? 'Choose a provider and model to retry this result.'
-        : `Retry result ${failed.number}: 1 result · ${failed.mode === 'whole' ? 'whole model' : failed.mode === 'restyle' ? 'this part, from its current map' : 'this part, painted from scratch'} · ${routeModel.providerId} / ${routeModel.id} · ${cost === null ? 'price not known yet' : `about ${formatCost(cost)}`}. Uses the result’s description, not your draft.`);
+      : !retryProjectReady
+        ? 'Wait until the project editor is ready to retry this result.'
+        : !routeModel?.providerId
+          ? 'Choose a provider and model to retry this result.'
+          : `Retry result ${failed.number}: 1 result · ${failed.mode === 'whole' ? 'whole model' : failed.mode === 'restyle' ? 'this part, from its current map' : 'this part, painted from scratch'} · ${routeModel.providerId} / ${routeModel.id} · ${cost === null ? 'price not known yet' : `about ${formatCost(cost)}`}. Uses the result’s description, not your draft.`);
   const shownError = message ?? failed?.error ?? null;
   const shownPicture = focused?.state === 'ready' && focused.url ? focused.url : part && session ? sessions.previewOf(session, part) : null;
   const shownSize = focused?.state === 'ready' ? focused.size ?? part?.size : part?.size;
