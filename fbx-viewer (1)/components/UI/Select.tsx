@@ -25,6 +25,7 @@ export const Select: React.FC<SelectProps> = ({
   disabled = false
 }) => {
   const [isOpen, setIsOpen] = useState(false);
+  const menuOpen = isOpen && !disabled;
   const selectId = useId().replaceAll(':', '');
   const listboxId = `select-${selectId}-listbox`;
   const containerRef = useRef<HTMLDivElement>(null);
@@ -44,11 +45,18 @@ export const Select: React.FC<SelectProps> = ({
     setIsOpen(true);
   };
   const selectOption = (option: SelectOption) => {
+    if (disabled) return;
     onChange(option.value);
     closeMenu();
   };
 
   useEffect(() => {
+    // A portal is outside the disabled trigger; close it when the control is locked.
+    if (disabled) {
+      setIsOpen(false);
+      setActiveIndex(-1);
+      return;
+    }
     if (!isOpen) {
       setActiveIndex(-1);
       return;
@@ -59,7 +67,7 @@ export const Select: React.FC<SelectProps> = ({
         ? current
         : selectedIndex >= 0 ? selectedIndex : (options.length > 0 ? 0 : -1)
     ));
-  }, [isOpen, options, value]);
+  }, [disabled, isOpen, options, value]);
 
   const handleTriggerKeyDown = (event: React.KeyboardEvent<HTMLButtonElement>) => {
     if (disabled) return;
@@ -155,14 +163,14 @@ export const Select: React.FC<SelectProps> = ({
         type="button"
         role="combobox"
         aria-haspopup="listbox"
-        aria-expanded={isOpen}
-        aria-controls={isOpen ? listboxId : undefined}
-        aria-activedescendant={isOpen && activeIndex >= 0 ? optionId(activeIndex) : undefined}
+        aria-expanded={menuOpen}
+        aria-controls={menuOpen ? listboxId : undefined}
+        aria-activedescendant={menuOpen && activeIndex >= 0 ? optionId(activeIndex) : undefined}
         aria-label={placeholder}
         onClick={() => isOpen ? closeMenu() : openMenu()}
         onKeyDown={handleTriggerKeyDown}
         disabled={disabled}
-        className={`flex h-6 w-full items-center justify-between rounded border bg-well px-2 text-left text-xs transition-colors duration-75 ${disabled ? 'cursor-not-allowed border-line opacity-50' : 'border-line hover:border-gray-700'} ${isOpen ? 'border-accent/70' : ''}`}
+        className={`flex h-6 w-full items-center justify-between rounded border bg-well px-2 text-left text-xs transition-colors duration-75 ${disabled ? 'cursor-not-allowed border-line opacity-50' : 'border-line hover:border-gray-700'} ${menuOpen ? 'border-accent/70' : ''}`}
       >
         <span className={`mr-2 truncate ${selectedOption ? 'text-ink' : 'text-ink-3'}`}>
           {displayLabel}
@@ -170,7 +178,7 @@ export const Select: React.FC<SelectProps> = ({
         <ChevronDownIcon size={12} className="shrink-0 text-ink-3" />
       </button>
 
-      {isOpen && createPortal(
+      {menuOpen && createPortal(
         <div
           ref={dropdownRef}
           id={listboxId}

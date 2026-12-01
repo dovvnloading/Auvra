@@ -62,14 +62,22 @@ export const TextureSettingsDialog: React.FC<{ texture: TextureData; onClose: ()
     const [readError, setReadError] = useState<string | null>(null);
     const [comparing, setComparing] = useState(false);
     const [saving, setSaving] = useState(false);
+    // Acquire the lock synchronously, before React renders disabled controls.
+    const savingRef = useRef(false);
     const [saveError, setSaveError] = useState<string | null>(null);
     const before = useRef<HTMLCanvasElement>(null);
     const after = useRef<HTMLCanvasElement>(null);
-    const change = (patch: Partial<TextureSettings>) => setSettings((current) => {
-        const next: TextureSettings = { ...current, ...patch };
-        for (const key of Object.keys(patch) as Array<keyof TextureSettings>) if (patch[key] === undefined) delete next[key];
-        return next;
-    });
+    const change = (patch: Partial<TextureSettings>) => {
+        if (savingRef.current) return;
+        setSettings((current) => {
+            const next: TextureSettings = { ...current, ...patch };
+            for (const key of Object.keys(patch) as Array<keyof TextureSettings>) if (patch[key] === undefined) delete next[key];
+            return next;
+        });
+    };
+    const requestClose = () => {
+        if (!savingRef.current) onClose();
+    };
 
     // The file itself, read whole once.
     useEffect(() => {
@@ -123,15 +131,17 @@ export const TextureSettingsDialog: React.FC<{ texture: TextureData; onClose: ()
     }, [picture, format, role, settings.maxSize]);
 
     const save = async () => {
+        if (savingRef.current) return;
+        savingRef.current = true;
         setSaving(true);
         setSaveError(null);
         try {
-            // The project store is reached only on saving, so showing the browser opens no database.
-            const { dbOperations } = await import('../../../utils/db');
-            // What the picture holds, as read now, so the memory view counts it the same way.
+            // Freeze the draft and decoded metadata before beginning the non-cancellable write.
             const saved: TextureSettings = picture && settings.source
                 ? { ...settings, source: { format: settings.source.format, depth: settings.source.depth, channels: settings.source.channels, ...(picture.hdr ? { hdr: true } : {}) } }
-                : settings;
+                : { ...settings };
+            // The project store is reached only on saving, so showing the browser opens no database.
+            const { dbOperations } = await import('../../../utils/db');
             await dbOperations.updateTextureSettings(texture.id, saved);
             setTextureSettings(texture.id, saved);
             materialLibrary.reloadTexture(texture.id);
@@ -139,6 +149,7 @@ export const TextureSettingsDialog: React.FC<{ texture: TextureData; onClose: ()
         } catch (error) {
             setSaveError(error instanceof Error ? error.message : 'The settings could not be saved: is a project open?');
         } finally {
+            savingRef.current = false;
             setSaving(false);
         }
     };
@@ -163,23 +174,23 @@ export const TextureSettingsDialog: React.FC<{ texture: TextureData; onClose: ()
                             {source ? ` · ${SOURCE_WORDS[source.format] ?? source.format}, ${source.depth} bits a channel` : ''}
                         </p>
                     </div>
-                    <IconButton label="Close" onClick={onClose}><CrossIcon size={14} /></IconButton>
+                    <IconButton label="Close" onClick={requestClose} disabled={saving}><CrossIcon size={14} /></IconButton>
                 </div>
                 <div className="min-h-0 flex-1 overflow-y-auto">
                     <Section title="What it is">
                         <Row label="Read as">
-                            <Segmented label="Read as" value={settings.colorSpace ?? 'auto'}
+                            <Segmented disabled={saving} label="Read as" value={settings.colorSpace ?? 'auto'}
                                 options={[{ value: 'auto', label: 'By use', hint: 'Colour where a material reads colour, data where it reads data' }, { value: 'colour', label: 'Colour' }, { value: 'data', label: 'Data', hint: 'Masks, roughness, metalness, height: values kept as stored' }]}
                                 onChange={(value) => change({ colorSpace: value === 'auto' ? undefined : value })} />
                         </Row>
                         <Row label="Normal map">
-                            <Segmented label="Normal map" value={settings.normalMap ? 'yes' : 'no'}
+                            <Segmented disabled={saving} label="Normal map" value={settings.normalMap ? 'yes' : 'no'}
                                 options={[{ value: 'no', label: 'No' }, { value: 'yes', label: 'Yes' }]}
                                 onChange={(value) => change({ normalMap: value === 'yes' ? true : undefined, ...(value === 'no' ? { flipGreen: undefined } : {}) })} />
                         </Row>
                         {settings.normalMap && (
                             <Row label="Green points">
-                                <Segmented label="Green points" value={settings.flipGreen ? 'down' : 'up'}
+                                <Segmented disabled={saving} label="Green points" value={settings.flipGreen ? 'down' : 'up'}
                                     options={[{ value: 'up', label: 'Up (OpenGL)' }, { value: 'down', label: 'Down (DirectX)', hint: 'Turned over as it loads, so it reads like the others' }]}
                                     onChange={(value) => change({ flipGreen: value === 'down' ? true : undefined })} />
                             </Row>
@@ -187,28 +198,28 @@ export const TextureSettingsDialog: React.FC<{ texture: TextureData; onClose: ()
                     </Section>
                     <Section title="How it is kept">
                         <Row label="Compression">
-                            <div className="w-52"><Select value={settings.compression ?? 'auto'} placeholder="Compression" options={compressionOptions}
+                            <div className="w-52"><Select disabled={saving} value={settings.compression ?? 'auto'} placeholder="Compression" options={compressionOptions}
                                 onChange={(value: TextureCompressionChoice) => change({ compression: value === 'auto' ? undefined : value })} className="w-full" /></div>
                         </Row>
                         <Row label="Size limit">
-                            <div className="w-52"><Select value={settings.maxSize ?? 0} placeholder="Size limit"
+                            <div className="w-52"><Select disabled={saving} value={settings.maxSize ?? 0} placeholder="Size limit"
                                 options={[{ value: 0, label: 'Its own size' }, ...MAX_SIZE_CHOICES.map(size => ({ value: size, label: `${size} pixels` }))]}
                                 onChange={(value: number) => change({ maxSize: value || undefined })} className="w-full" /></div>
                         </Row>
                         <Row label="Mip levels">
-                            <Segmented label="Mip levels" value={mips ? 'on' : 'off'}
+                            <Segmented disabled={saving} label="Mip levels" value={mips ? 'on' : 'off'}
                                 options={[{ value: 'on', label: 'On', hint: 'Smaller copies for far away: smooth at a distance' }, { value: 'off', label: 'Off' }]}
                                 onChange={(value) => change({ mips: value === 'off' ? false : undefined })} />
                         </Row>
                     </Section>
                     <Section title="How it is drawn">
                         <Row label="Edges">
-                            <Segmented label="Edges" value={settings.wrap ?? 'repeat'}
+                            <Segmented disabled={saving} label="Edges" value={settings.wrap ?? 'repeat'}
                                 options={[{ value: 'repeat', label: 'Repeat' }, { value: 'clamp', label: 'Stretch edge' }, { value: 'mirror', label: 'Mirror' }]}
                                 onChange={(value) => change({ wrap: value === 'repeat' ? undefined : value })} />
                         </Row>
                         <Row label="Filter">
-                            <Segmented label="Filter" value={settings.filter ?? 'linear'}
+                            <Segmented disabled={saving} label="Filter" value={settings.filter ?? 'linear'}
                                 options={[{ value: 'linear', label: 'Smooth' }, { value: 'nearest', label: 'Pixelated' }]}
                                 onChange={(value) => change({ filter: value === 'linear' ? undefined : value })} />
                         </Row>
@@ -247,8 +258,9 @@ export const TextureSettingsDialog: React.FC<{ texture: TextureData; onClose: ()
                     </Section>
                 </div>
                 <div className="flex shrink-0 items-center justify-end gap-2 border-t border-line px-3 py-2">
-                    {saveError && <span className="mr-auto text-2xs text-amber-400">{saveError}</span>}
-                    <Button onClick={onClose}>Cancel</Button>
+                    {saving && <span role="status" className="mr-auto flex items-center gap-2 text-2xs text-ink-2"><Spinner /> Saving settings. Editing and closing are unavailable until the save finishes.</span>}
+                    {saveError && <span role="alert" className="mr-auto text-2xs text-amber-400">{saveError} Your changes are still here. Try Save again or Cancel.</span>}
+                    <Button onClick={requestClose} disabled={saving}>Cancel</Button>
                     <Button variant="primary" onClick={() => void save()} disabled={saving}>{saving ? 'Saving…' : 'Save'}</Button>
                 </div>
             </div>
