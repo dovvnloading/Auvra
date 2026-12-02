@@ -1,7 +1,8 @@
-import { fireEvent, render, screen, within } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as THREE from 'three';
-import type { LoadedModelData, TextureData } from '../../types';
+import type { AudioData, LoadedModelData, TextureData } from '../../types';
+import { PreviewAudio, installPreviewAudio, expectReleased } from './fixtures/previewAudio';
 
 const scene: Record<string, unknown> = {};
 vi.mock('../../context/SceneContext', () => ({ useScene: () => scene }));
@@ -104,5 +105,62 @@ describe('ContentBrowser folders', () => {
         fireEvent.change(input, { target: { value: 'Props' } });
         fireEvent.keyDown(input, { key: 'Enter' });
         expect(screen.getByRole('button', { name: 'Open folder Props' })).toBeInTheDocument();
+    });
+});
+
+describe('ContentBrowser audio previews', () => {
+    const audio: AudioData = { id: 'a1', name: 'Sound.wav', url: 'blob:sound', type: 'audio/wav', duration: 10 };
+    const play = () => screen.getByRole('button', { name: 'Play preview of Sound.wav' });
+
+    beforeEach(() => {
+        installPreviewAudio();
+        resetScene({ audioAssets: [audio], projectStatus: { projectId: 'first-project' } });
+    });
+    afterEach(() => vi.unstubAllGlobals());
+
+    it('stops an audition when search or folder navigation removes its control', async () => {
+        render(<ContentBrowser />);
+        fireEvent.click(play());
+        const first = PreviewAudio.instances[0];
+        await act(async () => { first.fulfill(); });
+        fireEvent.change(screen.getByPlaceholderText('Search...'), { target: { value: 'no-match' } });
+        expectReleased(first);
+        expect(screen.queryByRole('button', { name: 'Stop preview of Sound.wav' })).not.toBeInTheDocument();
+
+        fireEvent.change(screen.getByPlaceholderText('Search...'), { target: { value: '' } });
+        fireEvent.click(play());
+        const next = PreviewAudio.instances[1];
+        fireEvent.click(screen.getByRole('button', { name: 'Open folder Characters' }));
+        expectReleased(next);
+        await act(async () => { next.fulfill(); });
+        expect(screen.queryByText('Playing preview')).not.toBeInTheDocument();
+    });
+
+    it('stops when the project identity changes even if the same card stays visible, and on tab change', async () => {
+        const view = render(<ContentBrowser />);
+        fireEvent.click(play());
+        const first = PreviewAudio.instances[0];
+        await act(async () => { first.fulfill(); });
+        scene.projectStatus = { projectId: 'replacement-project' };
+        view.rerender(<ContentBrowser />);
+        expectReleased(first);
+        expect(play()).toBeEnabled();
+        fireEvent.click(play());
+        const next = PreviewAudio.instances[1];
+        fireEvent.click(screen.getByRole('button', { name: 'Blueprints' }));
+        expectReleased(next);
+        await act(async () => { next.reject(); });
+        expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    });
+
+    it('stops after an asset disappears from the library', async () => {
+        const view = render(<ContentBrowser />);
+        fireEvent.click(play());
+        const first = PreviewAudio.instances[0];
+        await act(async () => { first.fulfill(); });
+        scene.audioAssets = [];
+        view.rerender(<ContentBrowser />);
+        expectReleased(first);
+        expect(screen.queryByText('Playing preview')).not.toBeInTheDocument();
     });
 });
