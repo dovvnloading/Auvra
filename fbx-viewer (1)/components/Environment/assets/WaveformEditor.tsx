@@ -47,7 +47,7 @@ const LoopTimeField: React.FC<LoopTimeFieldProps> = ({ marker, value, other, dur
         }
         setDraft(null);
         setError(null);
-        if (typed !== value) onCommit(typed);
+        onCommit(typed);
     };
 
     return (
@@ -84,10 +84,10 @@ const LoopTimeField: React.FC<LoopTimeFieldProps> = ({ marker, value, other, dur
                         const typed = draft === null ? value : Number(draft);
                         if (draft !== null && (!draft.trim() || !Number.isFinite(typed))) return;
                         const step = Math.min(MARKER_STEP, duration / 10);
-                        const next = typed + (event.key === 'ArrowUp' ? step : -step);
-                        const rounded = Math.round(next / step) * step;
-                        if (marker === 'start' ? rounded >= 0 && rounded < other : rounded > other && rounded <= duration) {
-                            setDraft(String(rounded));
+                        // Remove binary floating-point noise without snapping finer typed values to a millisecond grid.
+                        const next = Number((typed + (event.key === 'ArrowUp' ? step : -step)).toPrecision(15));
+                        if (marker === 'start' ? next >= 0 && next < other : next > other && next <= duration) {
+                            setDraft(String(next));
                             setError(null);
                         }
                     }
@@ -215,15 +215,20 @@ const WaveformSource: React.FC<WaveformEditorProps> = ({
     const boundedStart = loopStart !== undefined && Number.isFinite(loopStart)
         ? Math.max(0, Math.min(loopStart, duration)) : 0;
     const effectiveLoopStart = boundedStart < effectiveLoopEnd ? boundedStart : Math.max(0, effectiveLoopEnd - MARKER_STEP);
+    const inheritedMarkersAdjusted = (loopStart ?? 0) !== effectiveLoopStart
+        || (loopEnd !== undefined && loopEnd !== 0 && loopEnd !== effectiveLoopEnd);
 
     const changeMarker = (marker: 'start' | 'end', value: number, mode: 'scrub' | 'commit') => {
         const start = marker === 'start' ? value : effectiveLoopStart;
         const end = marker === 'end' ? value : effectiveLoopEnd;
         if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || start >= end || end > duration) return;
-        if (start === effectiveLoopStart && end === effectiveLoopEnd) return;
-        stopAudition('Loop region changed. Test loop again.');
+        const boundsChanged = start !== effectiveLoopStart || end !== effectiveLoopEnd;
+        if (mode === 'scrub' && !boundsChanged) return;
         // Preserve the dynamic full-end default when only the start is edited.
-        onChangeLoopRegion({ loopStart: start, loopEnd: marker === 'start' && usesFullEnd ? 0 : end }, mode);
+        const savedEnd = marker === 'start' && usesFullEnd ? 0 : end;
+        if ((loopStart ?? 0) === start && (loopEnd ?? 0) === savedEnd) return;
+        if (boundsChanged) stopAudition('Loop region changed. Test loop again.');
+        onChangeLoopRegion({ loopStart: start, loopEnd: savedEnd }, mode);
     };
 
     const useFullDuration = () => {
@@ -320,7 +325,7 @@ const WaveformSource: React.FC<WaveformEditorProps> = ({
         ctx.fillStyle = '#06b6d4';
         const labelPrecision = effectiveLoopEnd - effectiveLoopStart < MARKER_STEP ? 6 : 3;
         const startLabel = `${effectiveLoopStart.toFixed(labelPrecision)}s`;
-        const startTextX = Math.max(2, Math.min(startX + 4, width - 40));
+        const startTextX = Math.max(2, Math.min(startX + 4, width - ctx.measureText(startLabel).width - 2));
         ctx.fillText(startLabel, startTextX, height - 6);
 
         // End Label
@@ -487,6 +492,7 @@ const WaveformSource: React.FC<WaveformEditorProps> = ({
                         Use full duration
                     </button>
                     <p className="text-2xs text-gray-400">{usesFullEnd ? 'End follows the full audio duration.' : 'End is a fixed time.'} Use full duration resets Start to 0 and restores the default End.</p>
+                    {inheritedMarkersAdjusted && <p className="text-2xs text-amber-400">Stored markers do not fit this sound. Showing valid bounds; enter a marker or use full duration to save them.</p>}
                 </div>
             )}
         </div>

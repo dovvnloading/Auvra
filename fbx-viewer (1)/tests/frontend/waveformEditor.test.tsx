@@ -343,6 +343,11 @@ describe('Precise loop-region controls', () => {
             expect(behind).not.toHaveBeenCalled();
             fireEvent.blur(startField());
             expect(defaults.onChangeLoopRegion).toHaveBeenCalledExactlyOnceWith({ loopStart: 1.001, loopEnd: 4 }, 'commit');
+            edit(startField(), '1.23456');
+            expect(fireEvent.keyDown(startField(), { key: 'ArrowUp' })).toBe(false);
+            expect(startField()).toHaveValue(1.23556);
+            fireEvent.keyDown(startField(), { key: 'Enter' });
+            expect(defaults.onChangeLoopRegion).toHaveBeenLastCalledWith({ loopStart: 1.23556, loopEnd: 4 }, 'commit');
         } finally {
             window.removeEventListener('keydown', behind);
             window.removeEventListener('keyup', behind);
@@ -382,6 +387,22 @@ describe('Precise loop-region controls', () => {
         fireEvent.click(testLoop());
         expect(context.nodes[0].loopStart).toBe(0.0001);
         expect(context.nodes[0].loopEnd).toBe(0.0003);
+        expect(fireEvent.keyDown(startField(), { key: 'ArrowUp' })).toBe(false);
+        expect(startField()).toHaveValue(0.00015);
+        fireEvent.keyDown(startField(), { key: 'Enter' });
+        expectStopped(context.nodes[0]);
+        expect(defaults.onChangeLoopRegion).toHaveBeenLastCalledWith({ loopStart: 0.00015, loopEnd: 0.0003 }, 'commit');
+    });
+
+    it('normalizes inherited markers when a displayed bound is explicitly entered', async () => {
+        render(<ControlledWaveform start={20} end={30} />);
+        await decode(FakeContext.instances[0], buffer(10));
+        expect(startField()).toHaveValue(9.999);
+        expect(endField()).toHaveValue(10);
+        expect(screen.getByText(/Stored markers do not fit this sound/)).toBeInTheDocument();
+        edit(endField(), '10.0');
+        expect(defaults.onChangeLoopRegion).toHaveBeenCalledExactlyOnceWith({ loopStart: 9.999, loopEnd: 10 }, 'commit');
+        expect(screen.queryByText(/Stored markers do not fit this sound/)).not.toBeInTheDocument();
     });
 
     it('resets both markers atomically and restores the default duration behavior', async () => {
