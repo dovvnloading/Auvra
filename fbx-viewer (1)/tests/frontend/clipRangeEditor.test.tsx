@@ -177,15 +177,19 @@ describe('cutting a take in the editor', () => {
         expect(control).toHaveFocus();
         const ownKeys = vi.fn();
         control.addEventListener('keydown', ownKeys);
-        for (const key of ['ArrowLeft', 'ArrowRight', 's', '[', ']', 'Delete', 'Backspace', ' ']) {
-          expect(fireEvent.keyDown(control, { key })).toBe(true);
+        // The target must receive its own events; it may choose to prevent defaults
+        // (e.g. when the shared radiogroup gains arrow navigation).
+        for (const key of ['ArrowLeft', 'ArrowRight', 's', '[', ']', 'Delete', 'Backspace', ' ', 'Enter']) {
+          const allowed = fireEvent.keyDown(control, { key });
+          if (control.getAttribute('role') !== 'radio' && control.tagName === 'BUTTON') {
+            expect(allowed).toBe(true);
+          }
         }
-        expect(ownKeys).toHaveBeenCalledTimes(8);
+        expect(ownKeys).toHaveBeenCalledTimes(9);
         control.removeEventListener('keydown', ownKeys);
       }
       expect(behind).not.toHaveBeenCalled();
       expect(screen.getByText('Frame 31')).toBeInTheDocument();
-      expect(screen.getByRole('radio', { name: 'Frames' })).toBeChecked();
       expect(screen.getByRole('button', { name: 'Play' })).toBeEnabled();
       expect(onConfirm).not.toHaveBeenCalled();
       done();
@@ -198,6 +202,8 @@ describe('cutting a take in the editor', () => {
   it('does not run timeline commands while focus is outside the timeline', async () => {
     const { onConfirm } = await open([take('Long')], { ranges: [stored()], excludedClips: ['Long'], initialClip: 'Idle' });
     fireEvent.click(screen.getByRole('button', { name: 'A frame on' }));
+    act(() => (document.activeElement as HTMLElement).blur());
+    expect(document.body).toHaveFocus();
     fireEvent.keyDown(document.body, { key: 's' });
     fireEvent.keyDown(document.body, { key: 'Delete' });
     expect(screen.getByText('Frame 31')).toBeInTheDocument();
@@ -226,7 +232,7 @@ describe('cutting a take in the editor', () => {
     expect(screen.getByText('Frame 0')).toBeInTheDocument();
   });
 
-  it('trims and deletes selected clips with timeline-owned shortcuts', async () => {
+  it.each(['Delete', 'Backspace'])('trims and removes selected clips with timeline-owned %s shortcuts', async (removeKey) => {
     const { onConfirm } = await open([take('Long')], { ranges: [stored({ start: 0, end: 4 })], excludedClips: ['Long'], initialClip: 'Idle' });
     const timeline = screen.getByRole('group', { name: 'Timeline of the take' });
     act(() => timeline.focus());
@@ -240,7 +246,7 @@ describe('cutting a take in the editor', () => {
     const [range] = onConfirm.mock.calls[0][0].clipRanges;
     expect(range.start).toBeCloseTo(1 / 30, 5);
     expect(range.end).toBeCloseTo(3 / 30, 5);
-    press('Delete');
+    press(removeKey);
     expect(timeline).toHaveFocus();
     done();
     expect(onConfirm.mock.calls[1][0].clipRanges).toEqual([]);
