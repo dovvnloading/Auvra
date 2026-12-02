@@ -26,7 +26,7 @@ export function findLogicNodePosition(view: LogicViewport, area: LogicSize, size
 
     for (let y = top; y <= maxY; y += stepY) {
         for (let x = left; x <= maxX; x += stepX) {
-            if (!occupied.some(rect => overlaps({ x, y, ...size }, rect))) return { x, y };
+            if (!occupied.some(rect => overlaps({ x, y, width: size.width, height: size.height }, rect))) return { x, y };
         }
     }
 
@@ -34,9 +34,9 @@ export function findLogicNodePosition(view: LogicViewport, area: LogicSize, size
     // skip only the blockers we encounter; the canvas will pan just enough to reveal it.
     let y = top;
     for (;;) {
-        const blockers = occupied.filter(rect => overlaps({ x: left, y, ...size }, rect));
+        const blockers = occupied.filter(rect => overlaps({ x: left, y, width: size.width, height: size.height }, rect));
         if (blockers.length === 0) return { x: left, y };
-        y = snapUp(Math.max(...blockers.map(rect => rect.y + rect.height + GAP)));
+        y = snapUp(blockers.reduce((bottom, rect) => Math.max(bottom, rect.y + rect.height + GAP), y));
     }
 }
 

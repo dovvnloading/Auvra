@@ -50,7 +50,8 @@ export const LogicCanvas: React.FC<LogicCanvasProps> = ({
         placeNode: node => {
             const rect = canvasRef.current?.getBoundingClientRect();
             const area = { width: rect?.width || 960, height: rect?.height || 640 };
-            return findLogicNodePosition(viewport, area, boundsOf(node), blueprint.nodes.map(boundsOf));
+            const { width, height } = boundsOf(node);
+            return findLogicNodePosition(viewport, area, { width, height }, blueprint.nodes.map(boundsOf));
         },
     }), [viewport, blueprint.nodes, boundsOf]);
     // Selection may open the inspector and narrow the canvas. Measure after that layout change;

@@ -666,7 +666,7 @@ export const LevelBlueprintEditor: React.FC<LevelBlueprintEditorProps> = ({ onCl
             add: () => handleAddDefinitionNode(definition),
         }))),
         ...contextVariables.flatMap(v => (['Get', 'Set'] as const).map(action => ({
-            id: 'entity:' + v.blueprintId + ':' + v.id + ':' + action,
+            id: 'entity:' + v.blueprintId + ':' + v.id + ':' + v.name + ':' + action,
             label: action + ' ' + v.name,
             category: 'Entity Variables',
             context: v.blueprintType + ' · ' + v.blueprintName + ' · ' + v.type,
@@ -674,8 +674,8 @@ export const LevelBlueprintEditor: React.FC<LevelBlueprintEditorProps> = ({ onCl
             icon: v.blueprintType === 'Player' ? <ShieldIcon size={12} className="text-blue-400" /> : <SkullIcon size={12} className="text-red-400" />,
             add: () => action === 'Get' ? handleAddVariableGet(v) : handleAddVariableSet(v),
         }))),
-        ...levelVariables.flatMap(v => (['Get', 'Set'] as const).map(action => ({
-            id: 'level:' + v.name + ':' + action,
+        ...levelVariables.flatMap((v, index) => (['Get', 'Set'] as const).map(action => ({
+            id: 'level:' + index + ':' + v.name + ':' + action,
             label: action + ' ' + v.name,
             category: 'Declared Level Variables',
             context: 'Level variable · ' + v.type,

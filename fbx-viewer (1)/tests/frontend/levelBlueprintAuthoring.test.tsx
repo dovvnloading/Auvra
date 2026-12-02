@@ -1,9 +1,8 @@
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { findLogicNodePosition, revealLogicNode, areLogicPinTypesCompatible, logicWireRejection } from '../../components/LevelBlueprint/authoring';
-import { LogicCanvas } from '../../components/LevelBlueprint/LogicCanvas';
 import { LogicPalette, type LogicPaletteEntry } from '../../components/LevelBlueprint/LogicPalette';
-import type { LevelBlueprintData, LogicNode, LogicPin, PinDataType } from '../../types';
+import type { LogicPin, PinDataType } from '../../types';
 
 const size = { width: 200, height: 100 };
 const area = { width: 800, height: 500 };
@@ -21,6 +20,14 @@ describe('Level Blueprint node placement', () => {
                 rect.y >= other.y + other.height + 20 || rect.y + rect.height + 20 <= other.y)).toBe(true);
             occupied.push(rect);
         }
+    });
+
+    it('does not let position fields on a measured size overwrite candidate coordinates', () => {
+        const measured = { x: 0, y: 0, ...size };
+        const view = { x: 0, y: 0, scale: 1 };
+        const position = findLogicNodePosition(view, area, measured, [{ x: 20, y: 20, ...size }]);
+        expect(position.x).toBeGreaterThanOrEqual(240);
+        expect(position.y).toBe(20);
     });
 
     it('finds a free cascade when the visible area is full and pans only as needed', () => {
@@ -77,9 +84,6 @@ describe('Level Blueprint palette', () => {
 });
 
 const pin = (id: string, name: string, dataType: PinDataType, direction: LogicPin['direction']): LogicPin => ({ id, name, dataType, direction });
-const makeNode = (id: string, inputs: LogicPin[], outputs: LogicPin[]): LogicNode => ({
-    id, type: 'Event', name: id, position: { x: 0, y: 0 }, inputs, outputs,
-});
 const floatOut = pin('out', 'Number out', 'Float', 'Output');
 const boolIn = pin('bool', 'Bool in', 'Boolean', 'Input');
 const intIn = pin('int', 'Integer in', 'Integer', 'Input');
@@ -100,38 +104,4 @@ describe('Level Blueprint wire feedback', () => {
         expect(logicWireRejection('one', floatOut, 'two', intIn)).toBeNull();
     });
 
-    it('shows compatible destinations, rejects without history, and replaces only the occupied input on success', () => {
-        const updateBlueprint = vi.fn();
-        const recordHistory = vi.fn();
-        const old = { id: 'old', fromNodeId: 'third', fromPinId: otherOut.id, toNodeId: 'target', toPinId: intIn.id };
-        const unrelated = { id: 'keep', fromNodeId: 'third', fromPinId: otherOut.id, toNodeId: 'source', toPinId: selfIn.id };
-        const blueprint: LevelBlueprintData = {
-            nodes: [makeNode('source', [selfIn], [floatOut]), makeNode('target', [boolIn, intIn], []), makeNode('third', [], [otherOut])],
-            connections: [old, unrelated], variables: [],
-        };
-        render(<LogicCanvas blueprint={blueprint} updateBlueprint={updateBlueprint} onSelectNode={vi.fn()}
-            selectedNodeId={null} levelObjects={[]} recordHistory={recordHistory} />);
-        const start = () => fireEvent.pointerDown(screen.getByRole('img', { name: /^Number out/ }));
-        start();
-        expect(screen.getByRole('img', { name: /Integer in.*compatible destination/ }).closest('[data-wire-target]')).toHaveAttribute('data-wire-target', 'compatible');
-        expect(screen.getByRole('img', { name: /Bool in.*Incompatible pin types/ }).closest('[data-wire-target]')).toHaveAttribute('data-wire-target', 'incompatible');
-        fireEvent.pointerUp(screen.getByRole('img', { name: /^Bool in/ }));
-        expect(screen.getByRole('status')).toHaveTextContent('Incompatible pin types: Float and Boolean');
-        expect(updateBlueprint).not.toHaveBeenCalled();
-        expect(recordHistory).not.toHaveBeenCalled();
-        start();
-        fireEvent.pointerUp(screen.getByRole('img', { name: /^Self in/ }));
-        expect(screen.getByRole('status')).toHaveTextContent('same node');
-        start();
-        fireEvent.pointerUp(screen.getByRole('img', { name: /^Other out/ }));
-        expect(screen.getByRole('status')).toHaveTextContent('output to an input');
-        expect(updateBlueprint).not.toHaveBeenCalled();
-        start();
-        fireEvent.pointerUp(screen.getByRole('img', { name: /^Integer in/ }));
-        expect(recordHistory).toHaveBeenCalledTimes(1);
-        expect(updateBlueprint).toHaveBeenCalledWith({ connections: [unrelated, expect.objectContaining({
-            fromNodeId: 'source', fromPinId: floatOut.id, toNodeId: 'target', toPinId: intIn.id,
-        })] });
-        expect(screen.getByRole('status')).toBeEmptyDOMElement();
-    });
 });

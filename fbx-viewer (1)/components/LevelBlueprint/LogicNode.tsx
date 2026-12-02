@@ -267,6 +267,8 @@ export const LogicNodeComponent: React.FC<LogicNodeProps> = ({
                 width: width,
                 height: totalHeight
             }}
+            data-logic-node-id={node.id}
+            data-selected={isSelected ? 'true' : undefined}
             onPointerDown={onPointerDown}
         >
             {/* --- HEADER --- */}
@@ -343,6 +345,9 @@ export const LogicNodeComponent: React.FC<LogicNodeProps> = ({
                         >
                             {/* Label */}
                             {!isCompact && <span className="text-2xs text-gray-300 font-mono mr-2 truncate">{pin.name}</span>}
+                            {isCompact && (feedback.state === 'incompatible' || feedback.state === 'compatible') && (
+                                <span aria-hidden="true" className="text-xs text-white mr-2 no-underline">{feedback.state === 'compatible' ? '✓' : '×'}</span>
+                            )}
                             
                             {/* Pin Graphic */}
                             <div 
