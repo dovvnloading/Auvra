@@ -109,7 +109,8 @@ const Timeline = React.forwardRef<TimelineHandle, {
   onPlayRange: (key: number) => void;
   onChange: (key: number, start: number, end: number) => void;
   onMark: (start: number, end: number) => void;
-}>(({ take, unit, ranges, selected, onScrub, onSelect, onPlayRange, onChange, onMark }, ref) => {
+  onShortcut: React.KeyboardEventHandler<HTMLDivElement>;
+}>(({ take, unit, ranges, selected, onScrub, onSelect, onPlayRange, onChange, onMark, onShortcut }, ref) => {
   const duration = take.clip.duration;
   const [view, setView] = useState({ from: 0, to: duration });
   const viewRef = useRef(view);
@@ -213,6 +214,8 @@ const Timeline = React.forwardRef<TimelineHandle, {
 
   const begin = (event: React.PointerEvent<HTMLDivElement>) => {
     if (event.button !== 0) return;
+    // Pointer editing and keyboard editing share the same explicit shortcut owner.
+    event.currentTarget.focus({ preventScroll: true });
     event.currentTarget.setPointerCapture(event.pointerId);
     const target = event.target as HTMLElement;
     const band = target.closest<HTMLElement>('[data-range]');
@@ -294,7 +297,10 @@ const Timeline = React.forwardRef<TimelineHandle, {
       ref={area}
       role="group"
       aria-label="Timeline of the take"
-      className="relative shrink-0 cursor-default select-none overflow-hidden bg-well touch-none"
+      aria-keyshortcuts="Space ArrowLeft ArrowRight S [ ] Delete Backspace"
+      tabIndex={0}
+      onKeyDown={onShortcut}
+      className="relative shrink-0 cursor-default select-none overflow-hidden bg-well touch-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent"
       style={{ height: RULER_HEIGHT + laneCount * LANE_HEIGHT + 4 }}
       onPointerDown={begin}
       onPointerMove={move}
@@ -572,43 +578,65 @@ export const ClipRangeEditor: React.FC<ClipRangeEditorProps> = ({ name, load, ra
     });
   };
 
+  const onTimelineShortcut: React.KeyboardEventHandler<HTMLDivElement> = (event) => {
+    // Only the timeline itself owns clip editing keys, never another focused control.
+    if (event.target !== event.currentTarget || event.defaultPrevented || event.nativeEvent.isComposing
+      || !take || event.ctrlKey || event.metaKey || event.altKey) return;
+    let action: (() => void) | undefined;
+    switch (event.key.toLowerCase()) {
+      case ' ': action = togglePlay; break;
+      case 'arrowleft': action = () => stepFrame(-1); break;
+      case 'arrowright': action = () => stepFrame(1); break;
+      case 's': action = splitAtPlayhead; break;
+      case '[':
+        if (selectedRange) action = () => setEnds(selectedRange.key, playback.current.time, selectedRange.end);
+        break;
+      case ']':
+        if (selectedRange) action = () => setEnds(selectedRange.key, selectedRange.start, playback.current.time);
+        break;
+      case 'delete':
+      case 'backspace':
+        if (selectedRange) action = () => remove(selectedRange.key);
+        break;
+    }
+    if (!action) return;
+    event.preventDefault();
+    action();
+  };
+
+  // Bubble through the dialog only after the focused control has handled the key.
+  // React also bubbles keys from its portalled Select menu through this boundary.
+  const onDialogKey: React.KeyboardEventHandler<HTMLDivElement> = (event) => {
+    event.stopPropagation();
+    if (event.key !== 'Escape' || event.defaultPrevented || event.nativeEvent.isComposing) return;
+    event.preventDefault();
+    const target = event.target;
+    if (target instanceof HTMLElement && target.matches('input:not([type="checkbox"]):not([type="radio"]),textarea,[contenteditable]:not([contenteditable="false"])')) {
+      target.blur();
+    } else {
+      onCancel();
+    }
+  };
+
   useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
-      const target = event.target as HTMLElement | null;
-      const typing = target?.tagName === 'INPUT' || target?.tagName === 'TEXTAREA';
-      if (event.key === 'Escape') {
-        event.stopPropagation();
-        event.preventDefault();
-        if (typing) target?.blur(); else onCancel();
-        return;
-      }
-      // A list that is open takes its own keys.
-      if (typing || target?.closest?.('[role="combobox"],[role="listbox"]')) return;
-      // Nothing behind the dialog reacts to keys while it is open.
+    // Retain the existing Escape fallback if the document itself has focus.
+    // Never stop an inside key in capture: doing so prevents the control's own handler.
+    const onOutsideKey = (event: KeyboardEvent) => {
+      const target = event.target;
+      if (target instanceof Node && dialog.current?.contains(target)) return;
+      // Select renders its listbox outside the dialog in document.body.
+      const menu = target instanceof Element ? target.closest('[role="listbox"]') : null;
+      if (menu && dialog.current && Array.from(dialog.current.querySelectorAll('[aria-controls]'))
+        .some(trigger => trigger.getAttribute('aria-controls') === menu.id)) return;
       event.stopPropagation();
-      if (!take || event.ctrlKey || event.metaKey || event.altKey) return;
-      const key = event.key.toLowerCase();
-      if (key === ' ' && target?.tagName === 'BUTTON') return;
-      const act: Record<string, () => void> = {
-        ' ': togglePlay,
-        arrowleft: () => stepFrame(-1),
-        arrowright: () => stepFrame(1),
-        s: splitAtPlayhead,
-      };
-      if (selectedRange) {
-        act['['] = () => setEnds(selectedRange.key, playback.current.time, selectedRange.end);
-        act[']'] = () => setEnds(selectedRange.key, selectedRange.start, playback.current.time);
-        act.delete = () => remove(selectedRange.key);
-        act.backspace = act.delete;
+      if (event.key === 'Escape' && !event.isComposing) {
+        event.preventDefault();
+        onCancel();
       }
-      if (!act[key]) return;
-      // A key that did something here is not also typed into whatever takes the focus next.
-      event.preventDefault();
-      act[key]();
     };
-    window.addEventListener('keydown', onKey, true);
-    return () => window.removeEventListener('keydown', onKey, true);
-  }, [onCancel, remove, selectedRange, setEnds, splitAtPlayhead, stepFrame, take, togglePlay]);
+    window.addEventListener('keydown', onOutsideKey, true);
+    return () => window.removeEventListener('keydown', onOutsideKey, true);
+  }, [onCancel]);
 
   useEffect(() => { dialog.current?.focus(); }, []);
 
@@ -621,7 +649,7 @@ export const ClipRangeEditor: React.FC<ClipRangeEditorProps> = ({ name, load, ra
       role="dialog"
       aria-modal="true"
       aria-label="Cut into clips"
-      onKeyDown={(event) => event.stopPropagation()}
+      onKeyDown={onDialogKey}
       onPointerDown={(event) => event.stopPropagation()}
     >
       <div ref={dialog} tabIndex={-1} className="flex h-[680px] max-h-full w-[1040px] max-w-full flex-col overflow-hidden rounded-lg border border-line bg-ground shadow-[0_8px_32px_rgb(0_0_0/0.6)] !outline-none">
@@ -735,7 +763,7 @@ export const ClipRangeEditor: React.FC<ClipRangeEditorProps> = ({ name, load, ra
           <IconButton label="A frame on" shortcut="→" disabled={!take} onClick={() => stepFrame(1)}><StepForwardIcon size={13} /></IconButton>
           <span ref={readout} className="ml-1 w-20 shrink-0 text-2xs text-ink-2 tabular-nums" />
           <Button size="sm" variant="ghost" icon={<ScissorsIcon size={12} />} disabled={!take || !takeRanges.length} onClick={splitAtPlayhead}>Split at playhead <Kbd className="ml-1">S</Kbd></Button>
-          <span className="min-w-0 flex-1 truncate px-2 text-right text-2xs text-ink-3">Scroll over the timeline to zoom in. Shift and scroll goes along it.</span>
+          <span className="min-w-0 flex-1 truncate px-2 text-right text-2xs text-ink-3" title="Focus the timeline for Space, arrows, S, brackets and Delete. Scroll to zoom; Shift+scroll to pan.">Focus timeline for shortcuts. Scroll to zoom; Shift+scroll to pan.</span>
           <Segmented label="Show times in" value={unit} onChange={setUnit} options={UNITS} />
         </div>
         {take && (
@@ -751,6 +779,7 @@ export const ClipRangeEditor: React.FC<ClipRangeEditorProps> = ({ name, load, ra
             onPlayRange={playRange}
             onChange={setEnds}
             onMark={(start, end) => addRange(start, end)}
+            onShortcut={onTimelineShortcut}
           />
         )}
 
