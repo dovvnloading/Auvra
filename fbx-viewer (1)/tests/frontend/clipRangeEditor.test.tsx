@@ -216,6 +216,11 @@ describe('cutting a take in the editor', () => {
     expect(frames).toBeChecked();
     expect(screen.getByText('Frame 31')).toBeInTheDocument();
     expect(screen.getByLabelText('Start')).toHaveValue(30);
+    // Check actual playhead state as well as the readout, which is written imperatively.
+    const timeline = screen.getByRole('group', { name: 'Timeline of the take' });
+    act(() => timeline.focus());
+    expect(fireEvent.keyDown(timeline, { key: 'ArrowRight' })).toBe(false);
+    expect(screen.getByText('Frame 32')).toBeInTheDocument();
     done();
     expect(onConfirm.mock.calls[0][0].clipRanges).toEqual([stored()]);
   });

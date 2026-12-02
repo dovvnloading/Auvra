@@ -172,7 +172,7 @@ export const Segmented = <T extends string>({ value, options, onChange, label, d
   };
 
   return (
-    <div ref={group} role="radiogroup" aria-label={label} aria-disabled={disabled || undefined} className={`inline-flex h-6 items-center gap-px rounded bg-well p-0.5 ${className}`}>
+    <div ref={group} role="radiogroup" aria-label={label} aria-disabled={enabled.length === 0 || undefined} className={`inline-flex h-6 items-center gap-px rounded bg-well p-0.5 ${className}`}>
       {options.map((option, index) => (
         <button
           key={option.value}

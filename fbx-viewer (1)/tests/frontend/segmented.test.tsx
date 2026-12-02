@@ -135,6 +135,11 @@ describe('Segmented keyboard radio group', () => {
     expect(radio('Two')).toBeDisabled();
     expect(tabStops()).toEqual([radio('One')]);
 
+    view.rerender(<Segmented label="Mode" value="four" options={options.filter(option => option.value !== 'four')} onChange={change} />);
+    expect(tabStops()).toEqual([radio('One')]);
+    expect(within(group()).queryByRole('radio', { name: 'Four' })).not.toBeInTheDocument();
+    expect(change).not.toHaveBeenCalled();
+
     view.rerender(<Segmented label="Mode" value="missing" options={options} onChange={change} />);
     expect(tabStops()).toEqual([radio('One')]);
     expect(within(group()).queryByRole('radio', { checked: true })).not.toBeInTheDocument();
@@ -159,6 +164,7 @@ describe('Segmented keyboard radio group', () => {
     expect(change).not.toHaveBeenCalled();
 
     view.rerender(<Segmented label="Mode" value="one" options={options.map(option => ({ ...option, disabled: true }))} onChange={change} />);
+    expect(group()).toHaveAttribute('aria-disabled', 'true');
     expect(tabStops()).toEqual([]);
     fireEvent.keyDown(radio('One'), { key: 'ArrowDown' });
     expect(change).not.toHaveBeenCalled();
