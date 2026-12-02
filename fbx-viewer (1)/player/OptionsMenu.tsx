@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { AUDIO_BUSES, type AudioBus } from '../runtime/audioMixer';
 import { applyBindingOverrides, DEFAULT_INPUT_MAP, describeBinding, type InputBinding } from '../runtime/input';
 import { usePlayerOptions, type PlayerOptionsStore } from '../runtime/playerOptions';
@@ -18,38 +18,68 @@ export const OptionsMenu: React.FC<{ store: PlayerOptionsStore; onClose: () => v
     const text = useUiText();
     const translate = useTranslation();
     const [listening, setListening] = useState<string | null>(null);
+    const captureId = useId();
+    const captureRef = useRef<HTMLDivElement>(null);
+    const triggerRef = useRef<HTMLButtonElement>(null);
     const actions = applyBindingOverrides(DEFAULT_INPUT_MAP, options.bindings);
 
-    // While rebinding, the next key or mouse button replaces the action's keyboard/mouse bindings;
-    // gamepad bindings are kept so a pad keeps working.
+    const finishCapture = useCallback(() => {
+        setListening(null);
+        triggerRef.current?.focus();
+    }, []);
+
+    // Only an accepted input writes the store. Read the latest options at acceptance so
+    // other settings or existing overrides are not lost while the capture area is open.
+    const assign = useCallback((binding: InputBinding) => {
+        if (!listening) return;
+        const { bindings } = store.get();
+        const action = applyBindingOverrides(DEFAULT_INPUT_MAP, bindings).find(item => item.name === listening);
+        if (!action) return;
+        const keep = action.bindings.filter(item => item.device === 'gamepad' || item.device === 'gamepadAxis');
+        store.update({ bindings: { ...bindings, [listening]: [binding, ...keep] } });
+        finishCapture();
+    }, [listening, store, finishCapture]);
+
+    useEffect(() => {
+        if (listening) captureRef.current?.focus();
+    }, [listening]);
+
     useEffect(() => {
         if (!listening) return;
-        const assign = (binding: InputBinding) => {
-            const action = actions.find(item => item.name === listening);
-            const keep = (action?.bindings ?? []).filter(item => item.device === 'gamepad' || item.device === 'gamepadAxis');
-            store.update({ bindings: { ...options.bindings, [listening]: [binding, ...keep] } });
-            setListening(null);
-        };
         const onKey = (event: KeyboardEvent) => {
+            const cancel = event.code === 'Escape' || event.key === 'Escape';
+            // Escape cancels even after moving focus elsewhere. All other keys belong
+            // to the focused control, and Tab must remain available for navigation.
+            if (!cancel && (event.target !== captureRef.current || event.code === 'Tab' || event.key === 'Tab')) return;
             event.preventDefault();
-            if (event.code === 'Escape') { setListening(null); return; }
-            assign({ device: 'keyboard', code: event.code });
+            event.stopImmediatePropagation();
+            if (cancel) { finishCapture(); return; }
+            if (!event.repeat && event.code && event.code !== 'Unidentified') {
+                assign({ device: 'keyboard', code: event.code });
+            }
         };
-        const onMouse = (event: MouseEvent) => { event.preventDefault(); assign({ device: 'mouse', button: event.button }); };
         window.addEventListener('keydown', onKey, true);
-        window.addEventListener('mousedown', onMouse, true);
-        return () => {
-            window.removeEventListener('keydown', onKey, true);
-            window.removeEventListener('mousedown', onMouse, true);
-        };
-    }, [listening, actions, options.bindings, store]);
+        return () => window.removeEventListener('keydown', onKey, true);
+    }, [listening, assign, finishCapture]);
+
+    // Keep the capture surface mounted for the full mouse gesture; commit on click
+    // (primary) or auxclick (other buttons), not on press. Cancel and other controls
+    // are outside this surface, so interacting with them never captures a mouse button.
+    const consumeMouse = (event: React.MouseEvent) => {
+        event.preventDefault();
+        event.stopPropagation();
+    };
+    const acceptMouse = (event: React.MouseEvent) => {
+        consumeMouse(event);
+        assign({ device: 'mouse', button: event.button });
+    };
 
     return (
         <div className="absolute inset-0 z-[70] flex items-center justify-center bg-black/85 text-white">
             <div className="w-[min(560px,92vw)] max-h-[88vh] overflow-y-auto rounded-lg bg-neutral-900 p-6 space-y-6">
                 <div className="flex items-center justify-between">
                     <h2 className="text-2xl font-bold">{text('ui.options')}</h2>
-                    <button onClick={onClose} className="px-4 py-1.5 rounded bg-white/10 hover:bg-white/20 text-sm">{text('ui.options.back')}</button>
+                    <button onClick={() => { setListening(null); onClose(); }} className="px-4 py-1.5 rounded bg-white/10 hover:bg-white/20 text-sm">{text('ui.options.back')}</button>
                 </div>
 
                 <section className="space-y-3">
@@ -93,19 +123,55 @@ export const OptionsMenu: React.FC<{ store: PlayerOptionsStore; onClose: () => v
 
                 <section className="space-y-2">
                     <h3 className="text-xs uppercase tracking-wider text-white/50">{text('ui.options.controls')}</h3>
-                    {actions.map(action => (
-                        <div key={action.name} className="flex items-center justify-between gap-4 text-sm">
-                            <span>{translate(uiActionLabelKey(action.name), undefined, action.label)}</span>
-                            <span className="flex items-center gap-2">
-                                <span className="text-white/60">{action.bindings.map(describeBinding).join(', ')}</span>
-                                <button onClick={() => setListening(action.name)}
-                                    className="px-3 py-1 rounded bg-white/10 hover:bg-white/20 text-xs min-w-24">
-                                    {listening === action.name ? text('ui.options.pressKey') : text('ui.options.rebind')}
-                                </button>
-                            </span>
-                        </div>
-                    ))}
-                    <button onClick={() => store.update({ bindings: {} })} className="mt-2 text-xs text-white/60 hover:text-white">{text('ui.options.resetControls')}</button>
+                    {actions.map(action => {
+                        const label = translate(uiActionLabelKey(action.name), undefined, action.label);
+                        const active = listening === action.name;
+                        return (
+                            <div key={action.name} className="space-y-2">
+                                <div className="flex items-center justify-between gap-4 text-sm">
+                                    <span>{label}</span>
+                                    <span className="flex items-center gap-2">
+                                        <span className="text-white/60">{action.bindings.map(describeBinding).join(', ')}</span>
+                                        <button
+                                            type="button"
+                                            aria-label={text('ui.options.rebindAction', { action: label })}
+                                            aria-expanded={active}
+                                            aria-controls={active ? captureId : undefined}
+                                            onClick={event => {
+                                                if (active) { finishCapture(); return; }
+                                                triggerRef.current = event.currentTarget;
+                                                setListening(action.name);
+                                            }}
+                                            className="px-3 py-1 rounded bg-white/10 hover:bg-white/20 text-xs min-w-24">
+                                            {text('ui.options.rebind')}
+                                        </button>
+                                    </span>
+                                </div>
+                                {active && (
+                                    <div id={captureId} className="rounded border border-white/30 bg-white/5 p-3 space-y-2">
+                                        <div
+                                            ref={captureRef}
+                                            role="group"
+                                            aria-label={text('ui.options.captureAction', { action: label })}
+                                            tabIndex={0}
+                                            onMouseDown={consumeMouse}
+                                            onMouseUp={consumeMouse}
+                                            onClick={acceptMouse}
+                                            onAuxClick={acceptMouse}
+                                            onContextMenu={consumeMouse}
+                                            className="cursor-crosshair rounded border border-dashed border-white/40 p-3 text-sm text-white outline-none hover:bg-white/10 focus:ring-2 focus:ring-white/80">
+                                            {text('ui.options.captureInstructions')}
+                                        </div>
+                                        <button type="button" onClick={finishCapture}
+                                            className="px-3 py-1.5 rounded bg-white/10 hover:bg-white/20 text-sm focus-visible:ring-2 focus-visible:ring-white/80">
+                                            {text('ui.options.cancelRebind')}
+                                        </button>
+                                    </div>
+                                )}
+                            </div>
+                        );
+                    })}
+                    <button onClick={() => { setListening(null); store.update({ bindings: {} }); }} className="mt-2 text-xs text-white/60 hover:text-white">{text('ui.options.resetControls')}</button>
                 </section>
             </div>
         </div>
