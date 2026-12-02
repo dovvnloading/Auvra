@@ -7,9 +7,8 @@ import { DEFAULT_GAME_SETTINGS } from '../../runtime/types';
 
 const defaults = defaultPlayerOptions(DEFAULT_GAME_SETTINGS);
 
-const setup = () => {
-  // Real observable store, isolated from a player's saved settings.
-  const store = createPlayerOptionsStore('options-menu-test', defaults, null);
+// Real observable store, isolated from a player's saved settings by default.
+const setup = (store = createPlayerOptionsStore('options-menu-test', defaults, null)) => {
   const update = vi.spyOn(store, 'update');
   const onClose = vi.fn();
   const view = render(<OptionsMenu store={store} onClose={onClose} />);
@@ -163,6 +162,36 @@ describe('OptionsMenu rebind capture', () => {
     expect(trigger()).toHaveFocus();
   });
 
+  it('only persists an accepted binding in a disposable profile, preserving custom pad overrides', () => {
+    const gameId = 'options-menu-persistence-test';
+    const key = 'auvra.options.' + gameId;
+    window.localStorage.removeItem(key);
+    try {
+      const store = createPlayerOptionsStore(gameId, defaults, window.localStorage);
+      store.update({ bindings: { MoveForward: [
+        { device: 'keyboard', code: 'KeyY' },
+        { device: 'gamepad', button: 5 },
+        { device: 'gamepadAxis', axis: 2, direction: 1 },
+      ] } });
+      const before = window.localStorage.getItem(key);
+      const { update } = setup(store);
+      start();
+      mouseClick(screen.getByRole('button', { name: 'Cancel rebinding' }));
+      expect(window.localStorage.getItem(key)).toBe(before);
+      expect(update).not.toHaveBeenCalled();
+      const area = start();
+      mouseClick(area, 2);
+      expect(update).toHaveBeenCalledOnce();
+      expect(createPlayerOptionsStore(gameId, defaults, window.localStorage).get().bindings.MoveForward).toEqual([
+        { device: 'mouse', button: 2 },
+        { device: 'gamepad', button: 5 },
+        { device: 'gamepadAxis', axis: 2, direction: 1 },
+      ]);
+    } finally {
+      window.localStorage.removeItem(key);
+    }
+  });
+
   it('uses the project localization table for the capture action, instructions and cancel control', () => {
     localization.load({ defaultLocale: 'en', locales: { en: {
       'ui.options.action.MoveForward': 'Avancer',
@@ -173,7 +202,7 @@ describe('OptionsMenu rebind capture', () => {
     } } });
     setup();
     mouseClick(screen.getByRole('button', { name: 'Modifier Avancer' }));
-    expect(screen.getByRole('group', { name: 'Modifier la commande Avancer' })).toHaveTextContent('Appuyez sur une touche.');
+    expect(screen.getByRole('group', { name: 'Modifier la commande Avancer' })).toHaveAccessibleDescription('Appuyez sur une touche.');
     expect(screen.getByRole('button', { name: 'Annuler' })).toBeInTheDocument();
   });
 });

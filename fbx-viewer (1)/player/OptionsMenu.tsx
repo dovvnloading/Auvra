@@ -153,6 +153,7 @@ export const OptionsMenu: React.FC<{ store: PlayerOptionsStore; onClose: () => v
                                             ref={captureRef}
                                             role="group"
                                             aria-label={text('ui.options.captureAction', { action: label })}
+                                            aria-describedby={captureId + '-instructions'}
                                             tabIndex={0}
                                             onMouseDown={consumeMouse}
                                             onMouseUp={consumeMouse}
@@ -160,7 +161,7 @@ export const OptionsMenu: React.FC<{ store: PlayerOptionsStore; onClose: () => v
                                             onAuxClick={acceptMouse}
                                             onContextMenu={consumeMouse}
                                             className="cursor-crosshair rounded border border-dashed border-white/40 p-3 text-sm text-white outline-none hover:bg-white/10 focus:ring-2 focus:ring-white/80">
-                                            {text('ui.options.captureInstructions')}
+                                            <span id={captureId + '-instructions'}>{text('ui.options.captureInstructions')}</span>
                                         </div>
                                         <button type="button" onClick={finishCapture}
                                             className="px-3 py-1.5 rounded bg-white/10 hover:bg-white/20 text-sm focus-visible:ring-2 focus-visible:ring-white/80">
