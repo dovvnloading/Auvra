@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { WaveformEditor } from '../../components/Environment/assets/WaveformEditor';
@@ -42,12 +43,11 @@ class FakeContext {
 
 const testLoop = () => screen.getByRole('button', { name: 'TEST LOOP' });
 const stop = () => screen.getByRole('button', { name: 'STOP' });
-const defaults = { audioUrl: 'blob:first', loopStart: 1, loopEnd: 4, onChangeLoopStart: vi.fn(), onChangeLoopEnd: vi.fn() };
+const defaults = { audioUrl: 'blob:first', loopStart: 1, loopEnd: 4, onChangeLoopRegion: vi.fn() };
 
 beforeEach(() => {
     FakeContext.instances = [];
-    defaults.onChangeLoopStart.mockClear();
-    defaults.onChangeLoopEnd.mockClear();
+    defaults.onChangeLoopRegion.mockClear();
     vi.stubGlobal('AudioContext', FakeContext);
     vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, arrayBuffer: async () => new ArrayBuffer(8) })));
     const canvas2d: { getContext(contextId: '2d'): CanvasRenderingContext2D | null } = HTMLCanvasElement.prototype;
@@ -114,7 +114,7 @@ describe('Waveform loop audition', () => {
         const canvas = screen.getByLabelText('Audio loop waveform');
         vi.spyOn(canvas, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 300, 80));
         fireEvent.pointerDown(canvas, { button: 0, buttons: 1, pointerId: 1, clientX: 45 });
-        expect(defaults.onChangeLoopStart).toHaveBeenCalledWith(1.5);
+        expect(defaults.onChangeLoopRegion).toHaveBeenCalledWith({ loopStart: 1.5, loopEnd: 4 }, 'scrub');
         expectStopped(source);
         expect(screen.getByRole('status')).toHaveTextContent('Test loop again');
         fireEvent.pointerUp(canvas, { pointerId: 1 });
@@ -254,5 +254,149 @@ describe('Waveform loop audition', () => {
         expectStopped(node);
         expect(testLoop()).toBeEnabled();
         expect(screen.queryByText('Testing loop region')).not.toBeInTheDocument();
+    });
+});
+
+const startField = () => screen.getByRole('spinbutton', { name: 'Loop start (seconds)' });
+const endField = () => screen.getByRole('spinbutton', { name: 'Loop end (seconds)' });
+const edit = (field: HTMLElement, value: string) => {
+    act(() => field.focus());
+    fireEvent.change(field, { target: { value } });
+    expect(fireEvent.keyDown(field, { key: 'Enter' })).toBe(false);
+};
+function ControlledWaveform({ start = 1, end = 4 }: { start?: number; end?: number }) {
+    const [region, setRegion] = useState({ loopStart: start, loopEnd: end });
+    return <WaveformEditor {...defaults} {...region} onChangeLoopRegion={(next, mode) => {
+        defaults.onChangeLoopRegion(next, mode);
+        setRegion(next);
+    }} />;
+}
+
+describe('Precise loop-region controls', () => {
+    it('exposes named numeric controls after decode and commits exact times without dragging', async () => {
+        render(<ControlledWaveform start={0} end={0} />);
+        const context = FakeContext.instances[0];
+        expect(screen.queryByRole('spinbutton')).not.toBeInTheDocument();
+        await decode(context, buffer(60));
+        expect(startField()).toHaveValue(0);
+        expect(endField()).toHaveValue(60);
+        expect(screen.getByText('End follows the full audio duration.', { exact: false })).toBeInTheDocument();
+        edit(startField(), '12.345');
+        expect(defaults.onChangeLoopRegion).toHaveBeenLastCalledWith({ loopStart: 12.345, loopEnd: 0 }, 'commit');
+        fireEvent.blur(startField());
+        expect(defaults.onChangeLoopRegion).toHaveBeenCalledTimes(1);
+        edit(endField(), '23.456');
+        expect(defaults.onChangeLoopRegion).toHaveBeenLastCalledWith({ loopStart: 12.345, loopEnd: 23.456 }, 'commit');
+        expect(startField()).toHaveValue(12.345);
+        expect(endField()).toHaveValue(23.456);
+        fireEvent.click(testLoop());
+        expect(context.nodes[0].loopStart).toBe(12.345);
+        expect(context.nodes[0].loopEnd).toBe(23.456);
+    });
+
+    it('rejects empty, non-finite and out-of-range drafts without writing or stopping valid playback', async () => {
+        render(<ControlledWaveform />);
+        const context = FakeContext.instances[0];
+        await decode(context);
+        fireEvent.click(testLoop());
+        for (const value of ['', '1e999', '-1', '4', '5']) {
+            edit(startField(), value);
+            expect(startField()).toHaveAttribute('aria-invalid', 'true');
+            expect(startField()).toHaveAccessibleDescription(/loop is unchanged/);
+            expect(screen.getByRole('alert')).toHaveTextContent('The loop is unchanged');
+            fireEvent.keyDown(startField(), { key: 'Escape' });
+            expect(startField()).toHaveValue(1);
+        }
+        for (const value of ['0', '1', '11']) {
+            edit(endField(), value);
+            expect(endField()).toHaveAttribute('aria-invalid', 'true');
+            fireEvent.keyDown(endField(), { key: 'Escape' });
+            expect(endField()).toHaveValue(4);
+        }
+        expect(defaults.onChangeLoopRegion).not.toHaveBeenCalled();
+        expect(context.nodes[0].stop).not.toHaveBeenCalled();
+        expect(stop()).toBeEnabled();
+
+        edit(startField(), '2.125');
+        expectStopped(context.nodes[0]);
+        expect(defaults.onChangeLoopRegion).toHaveBeenCalledExactlyOnceWith({ loopStart: 2.125, loopEnd: 4 }, 'commit');
+        expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+        expect(testLoop()).toBeEnabled();
+    });
+
+    it('commits on blur, supports millisecond nudges, and keeps input events out of workspace shortcuts', async () => {
+        const behind = vi.fn();
+        window.addEventListener('keydown', behind);
+        window.addEventListener('keyup', behind);
+        try {
+            render(<ControlledWaveform />);
+            await decode(FakeContext.instances[0]);
+            act(() => startField().focus());
+            expect(startField()).toHaveFocus();
+            expect(fireEvent.keyDown(startField(), { key: 'ArrowUp' })).toBe(false);
+            expect(startField()).toHaveValue(1.001);
+            expect(defaults.onChangeLoopRegion).not.toHaveBeenCalled();
+            fireEvent.keyUp(startField(), { key: 'ArrowUp' });
+            expect(fireEvent.keyDown(startField(), { key: 'Delete' })).toBe(true);
+            fireEvent.keyUp(startField(), { key: 'Delete' });
+            expect(fireEvent.keyDown(startField(), { key: 'z', ctrlKey: true })).toBe(true);
+            expect(behind).not.toHaveBeenCalled();
+            fireEvent.blur(startField());
+            expect(defaults.onChangeLoopRegion).toHaveBeenCalledExactlyOnceWith({ loopStart: 1.001, loopEnd: 4 }, 'commit');
+        } finally {
+            window.removeEventListener('keydown', behind);
+            window.removeEventListener('keyup', behind);
+        }
+    });
+
+    it('synchronizes both fields with waveform drags and externally updated markers', async () => {
+        const view = render(<WaveformEditor {...defaults} />);
+        await decode(FakeContext.instances[0]);
+        edit(startField(), '4');
+        expect(screen.getByRole('alert')).toBeInTheDocument();
+        view.rerender(<WaveformEditor {...defaults} loopStart={2} loopEnd={5} />);
+        expect(startField()).toHaveValue(2);
+        expect(endField()).toHaveValue(5);
+        expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+
+        const canvas = screen.getByLabelText('Audio loop waveform');
+        vi.spyOn(canvas, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 300, 80));
+        fireEvent.pointerDown(canvas, { button: 0, buttons: 1, pointerId: 1, clientX: 75 });
+        fireEvent.pointerUp(canvas, { pointerId: 1 });
+        expect(defaults.onChangeLoopRegion).toHaveBeenCalledWith({ loopStart: 2.5, loopEnd: 5 }, 'scrub');
+        view.rerender(<WaveformEditor {...defaults} loopStart={2.5} loopEnd={5} />);
+        expect(startField()).toHaveValue(2.5);
+        expect(endField()).toHaveValue(5);
+    });
+
+    it('supports regions shorter than a millisecond and clamps inherited markers to the new duration', async () => {
+        render(<ControlledWaveform start={1} end={4} />);
+        const context = FakeContext.instances[0];
+        await decode(context, buffer(0.0005));
+        expect(startField()).toHaveValue(0);
+        expect(endField()).toHaveValue(0.0005);
+        edit(startField(), '0.0001');
+        edit(endField(), '0.0003');
+        expect(startField()).toHaveValue(0.0001);
+        expect(endField()).toHaveValue(0.0003);
+        fireEvent.click(testLoop());
+        expect(context.nodes[0].loopStart).toBe(0.0001);
+        expect(context.nodes[0].loopEnd).toBe(0.0003);
+    });
+
+    it('resets both markers atomically and restores the default duration behavior', async () => {
+        render(<ControlledWaveform />);
+        const context = FakeContext.instances[0];
+        await decode(context);
+        fireEvent.click(testLoop());
+        edit(startField(), '9');
+        expect(startField()).toHaveAttribute('aria-invalid', 'true');
+        fireEvent.click(screen.getByRole('button', { name: 'Use full duration' }));
+        expectStopped(context.nodes[0]);
+        expect(defaults.onChangeLoopRegion).toHaveBeenCalledExactlyOnceWith({ loopStart: 0, loopEnd: 0 }, 'commit');
+        expect(startField()).toHaveValue(0);
+        expect(endField()).toHaveValue(10);
+        expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+        expect(screen.getByText('End follows the full audio duration.', { exact: false })).toBeInTheDocument();
     });
 });

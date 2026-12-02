@@ -1,5 +1,5 @@
 
-import React, { useCallback, useRef, useEffect, useLayoutEffect, useState } from 'react';
+import React, { useCallback, useRef, useEffect, useId, useLayoutEffect, useState } from 'react';
 import { PlayIcon, SpinnerIcon, StopIcon } from '../../UI/Icons';
 import { frontendDiagnostics } from '../../../diagnostics/runtime';
 
@@ -7,9 +7,98 @@ interface WaveformEditorProps {
     audioUrl: string;
     loopStart: number | undefined;
     loopEnd: number | undefined; 
-    onChangeLoopStart: (seconds: number) => void;
-    onChangeLoopEnd: (seconds: number) => void;
+    /** Both markers are saved together; zero end means the full decoded duration. */
+    onChangeLoopRegion: (region: { loopStart: number; loopEnd: number }, mode: 'scrub' | 'commit') => void;
 }
+
+const MARKER_STEP = 0.001;
+
+interface LoopTimeFieldProps {
+    marker: 'start' | 'end';
+    value: number;
+    other: number;
+    duration: number;
+    resetVersion: number;
+    onCommit: (value: number) => void;
+}
+
+/** Keep typed drafts separate from the authored region. Invalid text never writes a marker. */
+const LoopTimeField: React.FC<LoopTimeFieldProps> = ({ marker, value, other, duration, resetVersion, onCommit }) => {
+    const id = useId();
+    const [draft, setDraft] = useState<string | null>(null);
+    const [error, setError] = useState<string | null>(null);
+    useLayoutEffect(() => {
+        setDraft(null);
+        setError(null);
+    }, [value, other, duration, resetVersion]);
+
+    const commit = () => {
+        if (draft === null) return;
+        const typed = Number(draft);
+        if (!draft.trim() || !Number.isFinite(typed)) {
+            setError('Enter a finite time in seconds. The loop is unchanged.');
+            return;
+        }
+        if (marker === 'start' ? typed < 0 || typed >= other : typed <= other || typed > duration) {
+            setError(marker === 'start'
+                ? 'Start must be at least 0 and before End. The loop is unchanged.'
+                : 'End must be after Start and no later than the duration. The loop is unchanged.');
+            return;
+        }
+        setDraft(null);
+        setError(null);
+        if (typed !== value) onCommit(typed);
+    };
+
+    return (
+        <div className="min-w-0 space-y-1">
+            <label htmlFor={id} className="block text-2xs font-medium text-gray-300">
+                Loop {marker} (seconds)
+            </label>
+            <input
+                id={id}
+                type="number"
+                inputMode="decimal"
+                min={0}
+                max={duration}
+                step="any"
+                value={draft ?? String(value)}
+                aria-invalid={error ? true : undefined}
+                aria-describedby={error ? `${id}-error` : undefined}
+                onChange={event => { setDraft(event.target.value); setError(null); }}
+                onBlur={commit}
+                onKeyDown={event => {
+                    // Keep text editing, including native copy/paste/undo, out of scene hotkeys.
+                    event.stopPropagation();
+                    if (event.nativeEvent.isComposing) return;
+                    if (event.key === 'Enter') {
+                        event.preventDefault();
+                        commit();
+                    } else if (event.key === 'Escape') {
+                        event.preventDefault();
+                        setDraft(null);
+                        setError(null);
+                    } else if ((event.key === 'ArrowUp' || event.key === 'ArrowDown') && !event.ctrlKey && !event.altKey && !event.metaKey) {
+                        // Millisecond nudges, with finer steps for sounds shorter than a millisecond.
+                        event.preventDefault();
+                        const typed = draft === null ? value : Number(draft);
+                        if (draft !== null && (!draft.trim() || !Number.isFinite(typed))) return;
+                        const step = Math.min(MARKER_STEP, duration / 10);
+                        const next = typed + (event.key === 'ArrowUp' ? step : -step);
+                        const rounded = Math.round(next / step) * step;
+                        if (marker === 'start' ? rounded >= 0 && rounded < other : rounded > other && rounded <= duration) {
+                            setDraft(String(rounded));
+                            setError(null);
+                        }
+                    }
+                }}
+                onKeyUp={event => event.stopPropagation()}
+                className="h-7 w-full min-w-0 rounded border border-gray-700 bg-gray-900 px-2 text-xs tabular-nums text-white focus:border-accent focus:outline-none aria-invalid:border-bad"
+            />
+            {error && <p id={`${id}-error`} role="alert" className="break-words text-2xs text-red-400">{error}</p>}
+        </div>
+    );
+};
 
 interface Audition {
     node: AudioBufferSourceNode | null;
@@ -25,11 +114,11 @@ const WaveformSource: React.FC<WaveformEditorProps> = ({
     audioUrl, 
     loopStart,
     loopEnd, 
-    onChangeLoopStart,
-    onChangeLoopEnd 
+    onChangeLoopRegion
 }) => {
     const canvasRef = useRef<HTMLCanvasElement>(null);
     const [audioBuffer, setAudioBuffer] = useState<AudioBuffer | null>(null);
+    const [markerResetVersion, setMarkerResetVersion] = useState(0);
     const [isLoading, setIsLoading] = useState(Boolean(audioUrl));
     const [error, setError] = useState<string | null>(null);
     const [auditionState, setAuditionState] = useState<'idle' | 'starting' | 'playing'>('idle');
@@ -121,11 +210,27 @@ const WaveformSource: React.FC<WaveformEditorProps> = ({
     // Clamp inherited markers to this decoded source, preserving every valid region.
     // The canvas and audition always use exactly the same effective bounds.
     const duration = audioBuffer?.duration ?? 0;
-    const effectiveLoopEnd = loopEnd !== undefined && Number.isFinite(loopEnd) && loopEnd > 0
-        ? Math.min(loopEnd, duration) : duration;
+    const usesFullEnd = loopEnd === undefined || !Number.isFinite(loopEnd) || loopEnd <= 0;
+    const effectiveLoopEnd = usesFullEnd ? duration : Math.min(loopEnd!, duration);
     const boundedStart = loopStart !== undefined && Number.isFinite(loopStart)
         ? Math.max(0, Math.min(loopStart, duration)) : 0;
-    const effectiveLoopStart = boundedStart < effectiveLoopEnd ? boundedStart : Math.max(0, effectiveLoopEnd - 0.05);
+    const effectiveLoopStart = boundedStart < effectiveLoopEnd ? boundedStart : Math.max(0, effectiveLoopEnd - MARKER_STEP);
+
+    const changeMarker = (marker: 'start' | 'end', value: number, mode: 'scrub' | 'commit') => {
+        const start = marker === 'start' ? value : effectiveLoopStart;
+        const end = marker === 'end' ? value : effectiveLoopEnd;
+        if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || start >= end || end > duration) return;
+        if (start === effectiveLoopStart && end === effectiveLoopEnd) return;
+        stopAudition('Loop region changed. Test loop again.');
+        // Preserve the dynamic full-end default when only the start is edited.
+        onChangeLoopRegion({ loopStart: start, loopEnd: marker === 'start' && usesFullEnd ? 0 : end }, mode);
+    };
+
+    const useFullDuration = () => {
+        setMarkerResetVersion(version => version + 1);
+        stopAudition('Loop region changed. Test loop again.');
+        onChangeLoopRegion({ loopStart: 0, loopEnd: 0 }, 'commit');
+    };
 
     // A controlled region change (including one made elsewhere) invalidates even a
     // not-yet-started audition. Retesting is explicit, rather than secretly looping old bounds.
@@ -213,13 +318,14 @@ const WaveformSource: React.FC<WaveformEditorProps> = ({
         
         // Start Label
         ctx.fillStyle = '#06b6d4';
-        const startLabel = `${effectiveLoopStart.toFixed(2)}s`;
+        const labelPrecision = effectiveLoopEnd - effectiveLoopStart < MARKER_STEP ? 6 : 3;
+        const startLabel = `${effectiveLoopStart.toFixed(labelPrecision)}s`;
         const startTextX = Math.max(2, Math.min(startX + 4, width - 40));
         ctx.fillText(startLabel, startTextX, height - 6);
 
         // End Label
         ctx.fillStyle = '#f59e0b';
-        const endLabel = `${effectiveLoopEnd.toFixed(2)}s`;
+        const endLabel = `${effectiveLoopEnd.toFixed(labelPrecision)}s`;
         const endWidth = ctx.measureText(endLabel).width;
         const endTextX = Math.max(2, Math.min(endX - endWidth - 4, width - endWidth));
         ctx.fillText(endLabel, endTextX, 12);
@@ -272,19 +378,11 @@ const WaveformSource: React.FC<WaveformEditorProps> = ({
         const time = ratio * duration;
 
         if (draggingRef.current === 'start') {
-            // Clamp start: 0 <= Start < End
-            const newStart = Math.max(0, Math.min(time, effectiveLoopEnd - 0.05));
-            if (newStart !== effectiveLoopStart) {
-                stopAudition('Loop region changed. Test loop again.');
-                onChangeLoopStart(newStart);
-            }
+            const gap = Math.min(MARKER_STEP, effectiveLoopEnd / 2);
+            changeMarker('start', Math.max(0, Math.min(time, effectiveLoopEnd - gap)), 'scrub');
         } else if (draggingRef.current === 'end') {
-            // Clamp end: Start < End <= Duration
-            const newEnd = Math.min(duration, Math.max(time, effectiveLoopStart + 0.05));
-            if (newEnd !== effectiveLoopEnd) {
-                stopAudition('Loop region changed. Test loop again.');
-                onChangeLoopEnd(newEnd);
-            }
+            const gap = Math.min(MARKER_STEP, (duration - effectiveLoopStart) / 2);
+            changeMarker('end', Math.min(duration, Math.max(time, effectiveLoopStart + gap)), 'scrub');
         }
     };
 
@@ -366,10 +464,31 @@ const WaveformSource: React.FC<WaveformEditorProps> = ({
                     onPointerLeave={handlePointerUp}
                 />
             </div>}
-            <div className="flex justify-between text-2xs text-gray-500 italic">
-                <span className="text-cyan-500">Drag Start</span>
-                <span className="text-amber-500">Drag End</span>
-            </div>
+            {audioBuffer && (
+                <div className="space-y-2">
+                    <div className="flex flex-wrap gap-2">
+                        <div className="min-w-0 flex-[1_1_100px]">
+                            <LoopTimeField marker="start" value={effectiveLoopStart} other={effectiveLoopEnd} duration={duration}
+                                resetVersion={markerResetVersion} onCommit={value => changeMarker('start', value, 'commit')} />
+                        </div>
+                        <div className="min-w-0 flex-[1_1_100px]">
+                            <LoopTimeField marker="end" value={effectiveLoopEnd} other={effectiveLoopStart} duration={duration}
+                                resetVersion={markerResetVersion} onCommit={value => changeMarker('end', value, 'commit')} />
+                        </div>
+                    </div>
+                    <p className="break-words text-2xs text-gray-300">
+                        Duration: {duration} s. Type seconds to millisecond precision or finer; ↑/↓ nudge by 1 ms (finer for very short sounds).
+                        Enter or leave the field to apply; Escape discards the edit. You can also drag the waveform markers.
+                    </p>
+                    <button type="button" onClick={useFullDuration}
+                        onKeyDown={event => { if (event.key === ' ' || event.key === 'Enter') event.stopPropagation(); }}
+                        onKeyUp={event => { if (event.key === ' ' || event.key === 'Enter') event.stopPropagation(); }}
+                        className="w-full rounded border border-gray-700 bg-gray-800 px-2 py-1 text-2xs text-gray-300 hover:text-white focus-visible:ring-1 focus-visible:ring-accent">
+                        Use full duration
+                    </button>
+                    <p className="text-2xs text-gray-400">{usesFullEnd ? 'End follows the full audio duration.' : 'End is a fixed time.'} Use full duration resets Start to 0 and restores the default End.</p>
+                </div>
+            )}
         </div>
     );
 };
