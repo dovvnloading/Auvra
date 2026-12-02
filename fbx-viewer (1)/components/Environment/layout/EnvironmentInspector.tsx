@@ -1069,11 +1069,8 @@ export const EnvironmentInspector: React.FC<EnvironmentInspectorProps> = ({ stat
                                             audioUrl={audioAssets.find(a => a.id === selectedObject.audioConfig?.audioId)?.url || ''}
                                             loopStart={selectedObject.audioConfig?.loopStart}
                                             loopEnd={selectedObject.audioConfig?.loopEnd}
-                                            onChangeLoopStart={(val) => scrubUpdate({
-                                                audioConfig: { ...selectedObject.audioConfig!, loopStart: val }
-                                            })}
-                                            onChangeLoopEnd={(val) => scrubUpdate({
-                                                audioConfig: { ...selectedObject.audioConfig!, loopEnd: val }
+                                            onChangeLoopRegion={(region, mode) => (mode === 'commit' ? commitUpdate : scrubUpdate)({
+                                                audioConfig: { ...selectedObject.audioConfig!, ...region }
                                             })}
                                         />
                                     )}
