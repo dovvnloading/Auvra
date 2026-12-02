@@ -1,5 +1,5 @@
 import React from 'react';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import * as THREE from 'three';
 import { ClipRangeEditor, type ClipRangeResult } from '../../components/UI/Properties/ClipRangeEditor';
@@ -148,11 +148,124 @@ describe('cutting a take in the editor', () => {
   it('splits on S without the key landing in a name, and leaves the keyboard on the timeline', async () => {
     const { onConfirm } = await open([take('Long')], { ranges: [stored({ start: 0, end: 4 })], excludedClips: ['Long'], initialClip: 'Idle' });
     fireEvent.click(screen.getByRole('button', { name: 'A frame on' }));
-    const typed = fireEvent.keyDown(document.body, { key: 's' });
+    const timeline = screen.getByRole('group', { name: 'Timeline of the take' });
+    act(() => timeline.focus());
+    const typed = fireEvent.keyDown(timeline, { key: 's' });
     expect(typed).toBe(false);
-    expect(document.activeElement?.getAttribute('aria-label')).not.toBe('Clip name');
+    expect(timeline).toHaveFocus();
     done();
     expect(onConfirm.mock.calls[0][0].clipRanges.map((range) => range.name)).toEqual(['Idle', 'Idle 2']);
+  });
+
+
+  it('leaves clip shortcuts alone on buttons, radio controls, text fields and checkboxes', async () => {
+    const { onConfirm } = await open([take('Long')], { ranges: [stored()], excludedClips: ['Long'], initialClip: 'Idle' });
+    fireEvent.click(screen.getByRole('button', { name: 'A frame on' }));
+    expect(screen.getByText('Frame 31')).toBeInTheDocument();
+    const controls = [
+      screen.getByRole('button', { name: 'Done' }),
+      screen.getByRole('radio', { name: 'Seconds' }),
+      screen.getByLabelText('Loops'),
+      screen.getByLabelText('Clip name'),
+      screen.getByLabelText('End'),
+    ];
+    const behind = vi.fn();
+    window.addEventListener('keydown', behind);
+    try {
+      for (const control of controls) {
+        act(() => control.focus());
+        expect(control).toHaveFocus();
+        const ownKeys = vi.fn();
+        control.addEventListener('keydown', ownKeys);
+        // The target must receive its own events; it may choose to prevent defaults
+        // (e.g. when the shared radiogroup gains arrow navigation).
+        for (const key of ['ArrowLeft', 'ArrowRight', 's', '[', ']', 'Delete', 'Backspace', ' ', 'Enter']) {
+          const allowed = fireEvent.keyDown(control, { key });
+          if (control.getAttribute('role') !== 'radio' && control.tagName === 'BUTTON') {
+            expect(allowed).toBe(true);
+          }
+        }
+        expect(ownKeys).toHaveBeenCalledTimes(9);
+        control.removeEventListener('keydown', ownKeys);
+      }
+      expect(behind).not.toHaveBeenCalled();
+      expect(screen.getByText('Frame 31')).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Play' })).toBeEnabled();
+      expect(onConfirm).not.toHaveBeenCalled();
+      done();
+      expect(onConfirm.mock.calls[0][0].clipRanges).toEqual([stored()]);
+    } finally {
+      window.removeEventListener('keydown', behind);
+    }
+  });
+
+  it('does not run timeline commands while focus is outside the timeline', async () => {
+    const { onConfirm } = await open([take('Long')], { ranges: [stored()], excludedClips: ['Long'], initialClip: 'Idle' });
+    fireEvent.click(screen.getByRole('button', { name: 'A frame on' }));
+    act(() => (document.activeElement as HTMLElement).blur());
+    expect(document.body).toHaveFocus();
+    fireEvent.keyDown(document.body, { key: 's' });
+    fireEvent.keyDown(document.body, { key: 'Delete' });
+    expect(screen.getByText('Frame 31')).toBeInTheDocument();
+    done();
+    expect(onConfirm.mock.calls[0][0].clipRanges).toEqual([stored()]);
+  });
+
+  it('gives the timeline focus on pointer interaction and keeps playback and stepping available there', async () => {
+    await open([take('Long')], { ranges: [stored({ start: 0, end: 4 })], excludedClips: ['Long'], initialClip: 'Idle' });
+    const timeline = screen.getByRole('group', { name: 'Timeline of the take' });
+    expect(timeline).toHaveAttribute('tabindex', '0');
+    expect(timeline).toHaveAttribute('aria-keyshortcuts', expect.stringContaining('ArrowRight'));
+    expect(timeline).toHaveClass('focus-visible:ring-2');
+    const ruler = timeline.querySelector('[data-ruler]')!;
+    fireEvent.pointerDown(ruler, { button: 0, pointerId: 1, clientX: 0 });
+    fireEvent.pointerUp(ruler, { button: 0, pointerId: 1, clientX: 0 });
+    expect(timeline).toHaveFocus();
+    expect(fireEvent.keyDown(timeline, { key: ' ' })).toBe(false);
+    expect(screen.getByRole('button', { name: 'Pause' })).toBeEnabled();
+    expect(fireEvent.keyDown(timeline, { key: 'ArrowRight' })).toBe(false);
+    expect(screen.getByText('Frame 1')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Play' })).toBeEnabled();
+    expect(fireEvent.keyDown(timeline, { key: 'ArrowLeft' })).toBe(false);
+    expect(screen.getByText('Frame 0')).toBeInTheDocument();
+    expect(fireEvent.keyDown(timeline, { key: 'ArrowRight', ctrlKey: true })).toBe(true);
+    expect(screen.getByText('Frame 0')).toBeInTheDocument();
+  });
+
+  it.each(['Delete', 'Backspace'])('trims and removes selected clips with timeline-owned %s shortcuts', async (removeKey) => {
+    const { onConfirm } = await open([take('Long')], { ranges: [stored({ start: 0, end: 4 })], excludedClips: ['Long'], initialClip: 'Idle' });
+    const timeline = screen.getByRole('group', { name: 'Timeline of the take' });
+    act(() => timeline.focus());
+    const press = (key: string) => expect(fireEvent.keyDown(timeline, { key })).toBe(false);
+    press('ArrowRight');
+    press('[');
+    press('ArrowRight');
+    press('ArrowRight');
+    press(']');
+    done();
+    const [range] = onConfirm.mock.calls[0][0].clipRanges;
+    expect(range.start).toBeCloseTo(1 / 30, 5);
+    expect(range.end).toBeCloseTo(3 / 30, 5);
+    press(removeKey);
+    expect(timeline).toHaveFocus();
+    done();
+    expect(onConfirm.mock.calls[1][0].clipRanges).toEqual([]);
+  });
+
+  it('lets an open take selector own arrows and Escape before the dialog handles them', async () => {
+    const { onCancel, onConfirm } = await open([take('Long'), take('Walk')], { ranges: [stored()], excludedClips: ['Long'], initialClip: 'Idle' });
+    const trigger = screen.getByRole('combobox');
+    act(() => trigger.focus());
+    expect(fireEvent.keyDown(trigger, { key: 'ArrowDown' })).toBe(false);
+    expect(screen.getByRole('listbox')).toBeInTheDocument();
+    expect(trigger).toHaveAttribute('aria-expanded', 'true');
+    expect(fireEvent.keyDown(trigger, { key: 'ArrowDown' })).toBe(false);
+    expect(screen.getByRole('option', { name: /Walk/ })).toHaveAttribute('id', trigger.getAttribute('aria-activedescendant'));
+    expect(fireEvent.keyDown(trigger, { key: 'Escape' })).toBe(false);
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument();
+    expect(onCancel).not.toHaveBeenCalled();
+    done();
+    expect(onConfirm.mock.calls[0][0].clipRanges).toEqual([stored()]);
   });
 
   it('puts the name in reach of typing when a clip is added', async () => {
