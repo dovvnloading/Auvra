@@ -79,7 +79,7 @@ const LoopTimeField: React.FC<LoopTimeFieldProps> = ({ marker, value, other, dur
                         setDraft(null);
                         setError(null);
                     } else if ((event.key === 'ArrowUp' || event.key === 'ArrowDown') && !event.ctrlKey && !event.altKey && !event.metaKey) {
-                        // Millisecond nudges, with finer steps for sounds shorter than a millisecond.
+                        // Millisecond nudges, with finer steps for sounds shorter than ten milliseconds.
                         event.preventDefault();
                         const typed = draft === null ? value : Number(draft);
                         if (draft !== null && (!draft.trim() || !Number.isFinite(typed))) return;
@@ -233,7 +233,13 @@ const WaveformSource: React.FC<WaveformEditorProps> = ({
 
     const useFullDuration = () => {
         setMarkerResetVersion(version => version + 1);
-        stopAudition('Loop region changed. Test loop again.');
+        // Reset drafts even when the authored default is already selected. A no-op must
+        // not stop a valid audition or add an empty inspector undo step.
+        if ((loopStart ?? 0) === 0 && (loopEnd ?? 0) === 0) return;
+        // Restoring the dynamic end can change the stored region without changing playback.
+        if (effectiveLoopStart !== 0 || effectiveLoopEnd !== duration) {
+            stopAudition('Loop region changed. Test loop again.');
+        }
         onChangeLoopRegion({ loopStart: 0, loopEnd: 0 }, 'commit');
     };
 

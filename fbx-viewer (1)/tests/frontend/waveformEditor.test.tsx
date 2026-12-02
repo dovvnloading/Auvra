@@ -405,6 +405,55 @@ describe('Precise loop-region controls', () => {
         expect(screen.queryByText(/Stored markers do not fit this sound/)).not.toBeInTheDocument();
     });
 
+    it('clears drafts without writing or stopping playback when full duration is already active', async () => {
+        render(<ControlledWaveform start={0} end={0} />);
+        const context = FakeContext.instances[0];
+        await decode(context);
+        fireEvent.click(testLoop());
+        edit(startField(), '10');
+        expect(startField()).toHaveAttribute('aria-invalid', 'true');
+        fireEvent.click(screen.getByRole('button', { name: 'Use full duration' }));
+        expect(defaults.onChangeLoopRegion).not.toHaveBeenCalled();
+        expect(context.nodes[0].stop).not.toHaveBeenCalled();
+        expect(stop()).toBeEnabled();
+        expect(startField()).toHaveValue(0);
+        expect(endField()).toHaveValue(10);
+        expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    });
+
+    it('restores a dynamic end from an equivalent fixed region without interrupting playback', async () => {
+        render(<ControlledWaveform start={0} end={10} />);
+        const context = FakeContext.instances[0];
+        await decode(context);
+        fireEvent.click(testLoop());
+        const reset = screen.getByRole('button', { name: 'Use full duration' });
+        fireEvent.click(reset);
+        expect(defaults.onChangeLoopRegion).toHaveBeenCalledExactlyOnceWith({ loopStart: 0, loopEnd: 0 }, 'commit');
+        expect(context.nodes[0].stop).not.toHaveBeenCalled();
+        expect(stop()).toBeEnabled();
+        expect(screen.getByText('End follows the full audio duration.', { exact: false })).toBeInTheDocument();
+        fireEvent.click(reset);
+        expect(defaults.onChangeLoopRegion).toHaveBeenCalledTimes(1);
+        expect(context.nodes[0].stop).not.toHaveBeenCalled();
+    });
+
+    it('keeps pointer drags valid when the entire sound is shorter than a millisecond', async () => {
+        render(<ControlledWaveform start={0} end={0} />);
+        await decode(FakeContext.instances[0], buffer(0.0005));
+        const canvas = screen.getByLabelText('Audio loop waveform');
+        vi.spyOn(canvas, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 300, 80));
+        fireEvent.pointerDown(canvas, { button: 0, buttons: 1, pointerId: 1, clientX: 0 });
+        fireEvent.pointerMove(canvas, { buttons: 1, pointerId: 1, clientX: 300 });
+        fireEvent.pointerUp(canvas, { pointerId: 1 });
+        expect(defaults.onChangeLoopRegion).toHaveBeenLastCalledWith({ loopStart: 0.00025, loopEnd: 0 }, 'scrub');
+        expect(startField()).toHaveValue(0.00025);
+        fireEvent.pointerDown(canvas, { button: 0, buttons: 1, pointerId: 2, clientX: 300 });
+        fireEvent.pointerMove(canvas, { buttons: 1, pointerId: 2, clientX: 0 });
+        fireEvent.pointerUp(canvas, { pointerId: 2 });
+        expect(defaults.onChangeLoopRegion).toHaveBeenLastCalledWith({ loopStart: 0.00025, loopEnd: 0.000375 }, 'scrub');
+        expect(endField()).toHaveValue(0.000375);
+    });
+
     it('resets both markers atomically and restores the default duration behavior', async () => {
         render(<ControlledWaveform />);
         const context = FakeContext.instances[0];
