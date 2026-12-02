@@ -541,6 +541,7 @@ export const ContentBrowser: React.FC = () => {
             card = (
                 <AudioCard
                     audio={item.audio}
+                    previewScope={JSON.stringify([projectId, currentFolder, activeTab, filter, trimmedQuery])}
                     onDelete={() => removeAudio(item.id)}
                     nameEditor={nameEditorFor(item)}
                     onRenameRequest={() => beginRename(item)}
