@@ -131,7 +131,7 @@ export interface SegmentedOption<T extends string> {
   hint?: string;
 }
 
-/** One choice of a few, all in view. */
+/** One choice of a few, all in view, with native-radio-style keyboard navigation. */
 export const Segmented = <T extends string>({ value, options, onChange, label, disabled = false, className = '' }: {
   value: T;
   options: readonly SegmentedOption<T>[];
@@ -139,24 +139,60 @@ export const Segmented = <T extends string>({ value, options, onChange, label, d
   label: string;
   disabled?: boolean;
   className?: string;
-}) => (
-  <div role="radiogroup" aria-label={label} className={`inline-flex h-6 items-center gap-px rounded bg-well p-0.5 ${className}`}>
-    {options.map((option) => (
-      <button
-        key={option.value}
-        type="button"
-        role="radio"
-        aria-checked={option.value === value}
-        disabled={disabled || option.disabled}
-        title={option.hint}
-        onClick={() => onChange(option.value)}
-        className={`h-5 whitespace-nowrap rounded-sm px-2 text-2xs font-medium transition-colors duration-75 disabled:opacity-40 ${option.value === value ? 'bg-gray-750 text-ink' : 'text-ink-3 hover:text-ink-2'}`}
-      >
-        {option.label}
-      </button>
-    ))}
-  </div>
-);
+}) => {
+  const group = useRef<HTMLDivElement>(null);
+  const enabled = disabled ? [] : options.flatMap((option, index) => option.disabled ? [] : [index]);
+  const checked = enabled.find(index => options[index].value === value);
+  // A temporarily unavailable or unknown value must not leave an enabled group unreachable.
+  // Do not silently change the controlled value; the first enabled option is just the Tab entry.
+  const entry = checked ?? enabled[0] ?? -1;
+
+  const keyBelongsToGroup = (event: React.KeyboardEvent<HTMLButtonElement>) => (
+    !event.altKey && !event.ctrlKey && !event.metaKey && !event.nativeEvent.isComposing
+    && ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End', ' ', 'Enter'].includes(event.key)
+  );
+
+  const onRadioKeyDown = (event: React.KeyboardEvent<HTMLButtonElement>, index: number) => {
+    if (!keyBelongsToGroup(event)) return;
+    // Don't send a radio command to a workspace's bubbling shortcut listener.
+    // Space/Enter keep their native button activation; the click handler runs exactly once.
+    event.stopPropagation();
+    if (!enabled.includes(index) || event.defaultPrevented) return;
+    if (event.key === ' ' || event.key === 'Enter') return;
+
+    event.preventDefault();
+    const position = enabled.indexOf(index);
+    const next = event.key === 'Home' ? enabled[0]
+      : event.key === 'End' ? enabled[enabled.length - 1]
+      : enabled[(position + (event.key === 'ArrowLeft' || event.key === 'ArrowUp' ? -1 : 1) + enabled.length) % enabled.length];
+    const button = group.current?.querySelectorAll<HTMLButtonElement>('button[role="radio"]')[next];
+    if (!button || button.disabled) return;
+    button.focus();
+    if (options[next].value !== value) onChange(options[next].value);
+  };
+
+  return (
+    <div ref={group} role="radiogroup" aria-label={label} aria-disabled={disabled || undefined} className={`inline-flex h-6 items-center gap-px rounded bg-well p-0.5 ${className}`}>
+      {options.map((option, index) => (
+        <button
+          key={option.value}
+          type="button"
+          role="radio"
+          aria-checked={option.value === value}
+          tabIndex={index === entry ? 0 : -1}
+          disabled={disabled || option.disabled}
+          title={option.hint}
+          onClick={() => { if (!disabled && !option.disabled) onChange(option.value); }}
+          onKeyDown={event => onRadioKeyDown(event, index)}
+          onKeyUp={event => { if (keyBelongsToGroup(event)) event.stopPropagation(); }}
+          className={`h-5 whitespace-nowrap rounded-sm px-2 text-2xs font-medium transition-colors duration-75 disabled:opacity-40 focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent ${option.value === value ? 'bg-gray-750 text-ink' : 'text-ink-3 hover:text-ink-2'}`}
+        >
+          {option.label}
+        </button>
+      ))}
+    </div>
+  );
+};
 
 const FIELD = 'w-full rounded border border-line bg-well text-xs text-ink placeholder:text-ink-3 transition-colors duration-75 hover:border-gray-700 focus:border-accent/70 focus:outline-none disabled:opacity-50';
 
