@@ -222,4 +222,37 @@ describe('Waveform loop audition', () => {
         expect(screen.queryByRole('alert')).not.toBeInTheDocument();
         expect(context.nodes[0].start).toHaveBeenCalledExactlyOnceWith(0, 1);
     });
+
+    it('cannot revive a replaced source after its pending resume settles', async () => {
+        const view = render(<WaveformEditor {...defaults} />);
+        const old = FakeContext.instances[0];
+        await decode(old);
+        const pending = deferred<void>();
+        old.state = 'suspended';
+        old.resume.mockReturnValueOnce(pending.promise);
+        fireEvent.click(testLoop());
+        expect(stop()).toBeEnabled();
+
+        view.rerender(<WaveformEditor {...defaults} audioUrl="blob:second" />);
+        expect(old.close).toHaveBeenCalledTimes(1);
+        const current = FakeContext.instances[1];
+        await decode(current);
+        fireEvent.click(testLoop());
+        await act(async () => { pending.resolve(); });
+        expect(old.createBufferSource).not.toHaveBeenCalled();
+        expect(current.nodes[0].start).toHaveBeenCalledExactlyOnceWith(0, 1);
+        expect(stop()).toBeEnabled();
+    });
+
+    it('returns to idle and releases the current node when its playback ends', async () => {
+        render(<WaveformEditor {...defaults} />);
+        const context = FakeContext.instances[0];
+        await decode(context);
+        fireEvent.click(testLoop());
+        const node = context.nodes[0];
+        act(() => { node.onended?.(); });
+        expectStopped(node);
+        expect(testLoop()).toBeEnabled();
+        expect(screen.queryByText('Testing loop region')).not.toBeInTheDocument();
+    });
 });
