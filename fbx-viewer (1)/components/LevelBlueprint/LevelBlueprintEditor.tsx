@@ -3,7 +3,8 @@ import React, { useState, useMemo, useEffect, useRef, useCallback } from 'react'
 import * as THREE from 'three';
 import { ArrowLeftIcon, BoltIcon, BombIcon, BranchIcon, CalculatorIcon, CarIcon, ChatIcon, CheckboxIcon, CrossIcon, CrownIcon, CubeIcon, DoorOpenIcon, FolderOpenIcon, HashIcon, LayoutIcon, PulseIcon, RedoIcon, RefreshIcon, SaveIcon, SendIcon, ShieldIcon, SkullIcon, TextIcon, TimerIcon, ToggleIcon, TrashIcon, UndoIcon, VideoIcon } from '../UI/Icons';
 import { useScene } from '../../context/SceneContext';
-import { LogicCanvas, LogicGraphSnapshot } from './LogicCanvas';
+import { LogicCanvas, LogicGraphSnapshot, type LogicCanvasHandle } from './LogicCanvas';
+import { LogicPalette, type LogicPaletteEntry } from './LogicPalette';
 import { LevelBlueprintInspector } from './LevelBlueprintInspector';
 import { LogicNodeDefinition, logicNodeIcon } from './LogicNode';
 import { LevelVariablesPanel, LevelVariableEdit, LevelVariableEntry, LevelVariableNodeType, levelVariableTypeOf, renameLevelVariableReferences } from './LevelVariablesPanel';
@@ -95,6 +96,8 @@ interface LevelBlueprintEditorProps {
 export const LevelBlueprintEditor: React.FC<LevelBlueprintEditorProps> = ({ onClose, selectedObjectId }) => {
     const { activeLevelBlueprint, updateLevelBlueprint, blueprints, levelObjects, levels, currentLevelId, audioAssets, models } = useScene();
     const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
+    const [revealNodeId, setRevealNodeId] = useState<string | null>(null);
+    const canvasHandle = useRef<LogicCanvasHandle>(null);
 
     // Prefabs live in their own project domain (not scene state); Spawn Prefab nodes pick from them.
     // Without an open project there are none, and the db layer (IndexedDB-backed) is never loaded.
@@ -199,13 +202,16 @@ export const LevelBlueprintEditor: React.FC<LevelBlueprintEditorProps> = ({ onCl
             id: crypto.randomUUID(),
             type: type as any,
             name,
-            position: { x: 300, y: 300 }, // Default spawn location
+            position: { x: 0, y: 0 },
             inputs: inputs.map((p, i) => ({ id: crypto.randomUUID(), ...p })),
             outputs: outputs.map((p, i) => ({ id: crypto.randomUUID(), ...p })),
             data
         };
+        newNode.position = canvasHandle.current?.placeNode(newNode) ?? newNode.position;
         recordHistory();
         updateLevelBlueprint({ nodes: [...activeLevelBlueprint.nodes, newNode] });
+        setSelectedNodeId(newNode.id);
+        setRevealNodeId(newNode.id);
     };
 
     // --- 3. CONTEXTUAL ACTIONS ---
@@ -609,6 +615,76 @@ export const LevelBlueprintEditor: React.FC<LevelBlueprintEditorProps> = ({ onCl
         return model ? modelPartNames([model.object], 'morphs') : [];
     }, [levelObjects, models, playerModels]);
 
+    // Each entry owns the same creation callback used by both the grouped list and search.
+    const entry = (category: string, id: string, label: string, icon: React.ReactNode, add: () => void, keywords: string[] = []): LogicPaletteEntry =>
+        ({ category, id, label, icon, add, keywords: [id, ...keywords] });
+    const event = (type: string, label: string, icon: React.ReactNode, keywords: string[] = []) =>
+        entry('Events', type, label, icon, () => handleAddEvent(type, ''), ['event', ...keywords]);
+    const paletteEntries: LogicPaletteEntry[] = [
+        entry('Templates', 'RestartOnDeath', 'Restart on Death', <LayoutIcon size={12} className="text-blue-400" />, handleAddRestartTemplate, ['respawn', 'template', 'player']),
+        event('BeginPlay', 'Event BeginPlay', <PulseIcon size={12} className="text-red-400" />, ['begin play', 'start', 'initialize']),
+        event('Tick', 'Event Tick', <TimerIcon size={12} className="text-red-400" />, ['frame', 'update']),
+        entry('Events', 'BeginOverlap', 'Actor Begin Overlap', <CubeIcon size={12} className="text-red-400" />, handleAddBeginOverlap, ['event', 'collision', 'trigger']),
+        event('NetworkEvent', 'Network Event', <PulseIcon size={12} className="text-red-400" />, ['receive', 'multiplayer']),
+        event('TimelineEvent', 'Timeline Event', <TimerIcon size={12} className="text-red-400" />),
+        event('DialogueEvent', 'Dialogue Event', <ChatIcon size={12} className="text-red-400" />),
+        event('VehicleEntered', 'Vehicle Entered', <CarIcon size={12} className="text-red-400" />),
+        event('VehicleExited', 'Vehicle Exited', <CarIcon size={12} className="text-red-400" />),
+        event('ObjectBroken', 'Object Broken', <BombIcon size={12} className="text-red-400" />),
+        event('AbilityUsed', 'Ability Used', <BoltIcon size={12} className="text-red-400" />),
+        event('ActorDied', 'Actor Died', <SkullIcon size={12} className="text-red-400" />, ['death', 'killed']),
+        event('AnimNotify', 'Animation Notify', <PulseIcon size={12} className="text-red-400" />, ['animation event']),
+        entry('Cameras', 'SetActiveCamera', 'Set Active Camera', <VideoIcon size={12} className="text-pink-400" />, handleAddSetActiveCamera, ['switch camera', 'view']),
+        entry('Dialogue', 'StartDialogue', 'Start Dialogue', <ChatIcon size={12} className="text-sky-400" />, handleAddStartDialogue, ['conversation', 'talk']),
+        entry('Multiplayer', 'SendNetworkEvent', 'Send Network Event', <SendIcon size={12} className="text-teal-400" />, handleAddSendNetworkEvent, ['broadcast', 'message']),
+        entry('Multiplayer', 'IsNetworkHost', 'Is Network Host', <CrownIcon size={12} className="text-teal-400" />, handleAddIsNetworkHost, ['server', 'authority']),
+        entry('Values', 'LiteralFloat', 'Float', <HashIcon size={12} className="text-green-400" />, () => handleAddLiteral('Float'), ['number', 'decimal', 'literal', 'constant']),
+        entry('Values', 'LiteralInteger', 'Int', <HashIcon size={12} className="text-cyan-400" />, () => handleAddLiteral('Integer'), ['integer', 'number', 'literal', 'constant']),
+        entry('Values', 'LiteralString', 'String', <TextIcon size={12} className="text-pink-400" />, () => handleAddLiteral('String'), ['text', 'literal', 'constant']),
+        entry('Values', 'LiteralBoolean', 'Bool', <ToggleIcon size={12} className="text-red-400" />, () => handleAddLiteral('Boolean'), ['boolean', 'true false', 'literal', 'constant']),
+        entry('Math', 'AddFloat', 'Add', <CalculatorIcon size={12} />, () => handleAddMath('Add', 'Add', 'Float'), ['float', 'sum', 'plus']),
+        entry('Math', 'SubtractFloat', 'Sub', <CalculatorIcon size={12} />, () => handleAddMath('Subtract', 'Sub', 'Float'), ['subtract', 'minus', 'float']),
+        entry('Math', 'AddInteger', 'Add (Int)', <CalculatorIcon size={12} />, () => handleAddMath('Add', 'Add (Int)', 'Integer'), ['integer', 'sum', 'plus']),
+        entry('Math', 'ToString', 'To Str', <TextIcon size={12} />, handleAddToString, ['to string', 'convert', 'text']),
+        entry('Actions', 'PrintString', 'Print String', <ChatIcon size={12} className="text-pink-400" />, handleAddPrintString, ['log', 'debug', 'message']),
+        entry('Actions', 'DestroyActor', 'Destroy Actor', <TrashIcon size={12} className="text-red-400" />, handleAddDestroyActor, ['remove', 'delete']),
+        entry('Actions', 'RestartLevel', 'Restart Level', <RefreshIcon size={12} className="text-indigo-400" />, () => handleAddLevelAction('Restart', 'Restart Level'), ['reset', 'reload']),
+        entry('Actions', 'EndGame', 'End Game', <CrossIcon size={12} className="text-indigo-400" />, () => handleAddLevelAction('EndGame', 'End Game'), ['quit', 'finish']),
+        entry('Actions', 'OpenLevel', 'Open Level', <DoorOpenIcon size={12} className="text-indigo-400" />, () => handleAddLevelAction('OpenLevel', 'Open Level'), ['travel', 'change scene']),
+        entry('Actions', 'SaveGame', 'Save Game', <SaveIcon size={12} className="text-indigo-400" />, () => handleAddLevelAction('SaveGame', 'Save Game'), ['checkpoint', 'persist']),
+        entry('Actions', 'LoadGame', 'Load Game', <FolderOpenIcon size={12} className="text-indigo-400" />, () => handleAddLevelAction('LoadGame', 'Load Game'), ['restore', 'checkpoint']),
+        entry('Logic', 'Branch', 'Branch (If)', <BranchIcon size={12} />, handleAddBranch, ['condition', 'if else']),
+        entry('Logic', 'Greater', 'Compare', <CheckboxIcon size={12} className="text-blue-400" />, () => handleAddCompare('Greater', 'Greater (>)'), ['greater', 'comparison', 'condition']),
+        ...REGISTRY_PALETTE.flatMap(group => group.definitions.map(definition => ({
+            id: definition.type,
+            label: definition.title,
+            category: group.label,
+            description: definition.description,
+            keywords: [definition.type, group.label, ...[...definition.inputs, ...definition.outputs].flatMap(pin => [pin.name, pin.dataType])],
+            icon: logicNodeIcon(definition.type),
+            context: definition.type,
+            add: () => handleAddDefinitionNode(definition),
+        }))),
+        ...contextVariables.flatMap(v => (['Get', 'Set'] as const).map(action => ({
+            id: 'entity:' + v.blueprintId + ':' + v.id + ':' + action,
+            label: action + ' ' + v.name,
+            category: 'Entity Variables',
+            context: v.blueprintType + ' · ' + v.blueprintName + ' · ' + v.type,
+            keywords: ['variable', action === 'Get' ? 'getter read' : 'setter write', 'Variable' + action, v.blueprintType, v.blueprintName, v.type],
+            icon: v.blueprintType === 'Player' ? <ShieldIcon size={12} className="text-blue-400" /> : <SkullIcon size={12} className="text-red-400" />,
+            add: () => action === 'Get' ? handleAddVariableGet(v) : handleAddVariableSet(v),
+        }))),
+        ...levelVariables.flatMap(v => (['Get', 'Set'] as const).map(action => ({
+            id: 'level:' + v.name + ':' + action,
+            label: action + ' ' + v.name,
+            category: 'Declared Level Variables',
+            context: 'Level variable · ' + v.type,
+            keywords: [action + 'LevelVariable', 'variable', action === 'Get' ? 'getter read' : 'setter write', v.type],
+            icon: logicNodeIcon(action === 'Get' ? 'GetLevelVariable' : 'SetLevelVariable'),
+            add: () => handleAddLevelVariableNode(action === 'Get' ? 'GetLevelVariable' : 'SetLevelVariable', v.name),
+        }))),
+    ];
+
     return (
         <div className="flex h-full w-full bg-gray-950 text-white font-sans overflow-hidden absolute inset-0 z-50">
             
@@ -619,191 +695,7 @@ export const LevelBlueprintEditor: React.FC<LevelBlueprintEditorProps> = ({ onCl
                     onChange={handleVariablesChange}
                     onAddNode={handleAddLevelVariableNode}
                 />
-                <div className="p-4 border-b border-gray-800 bg-gray-950 flex items-center justify-between">
-                    <span className="text-xs font-bold text-gray-200 tracking-wider">Logic palette</span>
-                </div>
-                
-                <div className="flex-1 overflow-y-auto custom-scrollbar p-2 space-y-4">
-                    
-                    {/* Templates */}
-                    <div className="space-y-1">
-                        <div className="px-2 text-2xs font-bold text-gray-500 mb-1 flex items-center gap-1">
-                            <LayoutIcon size={10} /> Templates
-                        </div>
-                        <button onClick={handleAddRestartTemplate} className="w-full text-left px-3 py-2 bg-blue-900/20 hover:bg-blue-900/40 border border-blue-900/50 rounded text-xs text-blue-300 flex items-center gap-2 group transition-colors">
-                            <RefreshIcon size={12} /> Restart on Death
-                        </button>
-                    </div>
-
-                    <div className="h-px bg-gray-800 w-full" />
-
-                    {/* Events */}
-                    <div className="space-y-1">
-                        <div className="px-2 text-2xs font-bold text-gray-500 mb-1">Events</div>
-                        <button onClick={() => handleAddEvent('BeginPlay', '')} className="w-full text-left px-3 py-1.5 rounded hover:bg-gray-800 text-xs text-gray-300 flex items-center gap-2 group">
-                            <PulseIcon size={12} className="text-red-400 group-hover:text-red-300" /> Event BeginPlay
-                        </button>
-                        <button onClick={() => handleAddEvent('Tick', '')} className="w-full text-left px-3 py-1.5 rounded hover:bg-gray-800 text-xs text-gray-300 flex items-center gap-2 group">
-                            <TimerIcon size={12} className="text-red-400 group-hover:text-red-300" /> Event Tick
-                        </button>
-                        <button onClick={handleAddBeginOverlap} className="w-full text-left px-3 py-1.5 rounded hover:bg-gray-800 text-xs text-gray-300 flex items-center gap-2 group">
-                            <CubeIcon size={12} className="text-red-400 group-hover:text-red-300" /> Actor Begin Overlap
-                        </button>
-                        <button onClick={() => handleAddEvent('NetworkEvent', '')} className="w-full text-left px-3 py-1.5 rounded hover:bg-gray-800 text-xs text-gray-300 flex items-center gap-2 group">
-                            <PulseIcon size={12} className="text-red-400 group-hover:text-red-300" /> Network Event
-                        </button>
-                        <button onClick={() => handleAddEvent('TimelineEvent', '')} className="w-full text-left px-3 py-1.5 rounded hover:bg-gray-800 text-xs text-gray-300 flex items-center gap-2 group">
-                            <TimerIcon size={12} className="text-red-400 group-hover:text-red-300" /> Timeline Event
-                        </button>
-                        <button onClick={() => handleAddEvent('DialogueEvent', '')} className="w-full text-left px-3 py-1.5 rounded hover:bg-gray-800 text-xs text-gray-300 flex items-center gap-2 group">
-                            <ChatIcon size={12} className="text-red-400 group-hover:text-red-300" /> Dialogue Event
-                        </button>
-                        <button onClick={() => handleAddEvent('VehicleEntered', '')} className="w-full text-left px-3 py-1.5 rounded hover:bg-gray-800 text-xs text-gray-300 flex items-center gap-2 group">
-                            <CarIcon size={12} className="text-red-400 group-hover:text-red-300" /> Vehicle Entered
-                        </button>
-                        <button onClick={() => handleAddEvent('VehicleExited', '')} className="w-full text-left px-3 py-1.5 rounded hover:bg-gray-800 text-xs text-gray-300 flex items-center gap-2 group">
-                            <CarIcon size={12} className="text-red-400 group-hover:text-red-300" /> Vehicle Exited
-                        </button>
-                        <button onClick={() => handleAddEvent('ObjectBroken', '')} className="w-full text-left px-3 py-1.5 rounded hover:bg-gray-800 text-xs text-gray-300 flex items-center gap-2 group">
-                            <BombIcon size={12} className="text-red-400 group-hover:text-red-300" /> Object Broken
-                        </button>
-                        <button onClick={() => handleAddEvent('AbilityUsed', '')} className="w-full text-left px-3 py-1.5 rounded hover:bg-gray-800 text-xs text-gray-300 flex items-center gap-2 group">
-                            <BoltIcon size={12} className="text-red-400 group-hover:text-red-300" /> Ability Used
-                        </button>
-                        <button onClick={() => handleAddEvent('ActorDied', '')} className="w-full text-left px-3 py-1.5 rounded hover:bg-gray-800 text-xs text-gray-300 flex items-center gap-2 group">
-                            <SkullIcon size={12} className="text-red-400 group-hover:text-red-300" /> Actor Died
-                        </button>
-                        <button onClick={() => handleAddEvent('AnimNotify', '')} className="w-full text-left px-3 py-1.5 rounded hover:bg-gray-800 text-xs text-gray-300 flex items-center gap-2 group">
-                            <PulseIcon size={12} className="text-red-400 group-hover:text-red-300" /> Animation Notify
-                        </button>
-                    </div>
-
-                    {/* Cameras */}
-                    <div className="space-y-1">
-                        <div className="px-2 text-2xs font-bold text-gray-500 mb-1">Cameras</div>
-                        <button onClick={handleAddSetActiveCamera} className="w-full text-left px-3 py-1.5 rounded hover:bg-gray-800 text-xs text-gray-300 flex items-center gap-2 group">
-                            <VideoIcon size={12} className="text-pink-400 group-hover:text-pink-300" /> Set Active Camera
-                        </button>
-                    </div>
-
-                    {/* Dialogue */}
-                    <div className="space-y-1">
-                        <div className="px-2 text-2xs font-bold text-gray-500 mb-1">Dialogue</div>
-                        <button onClick={handleAddStartDialogue} className="w-full text-left px-3 py-1.5 rounded hover:bg-gray-800 text-xs text-gray-300 flex items-center gap-2 group">
-                            <ChatIcon size={12} className="text-sky-400 group-hover:text-sky-300" /> Start Dialogue
-                        </button>
-                    </div>
-
-                    {/* Multiplayer */}
-                    <div className="space-y-1">
-                        <div className="px-2 text-2xs font-bold text-gray-500 mb-1">Multiplayer</div>
-                        <button onClick={handleAddSendNetworkEvent} className="w-full text-left px-3 py-1.5 rounded hover:bg-gray-800 text-xs text-gray-300 flex items-center gap-2 group">
-                            <SendIcon size={12} className="text-teal-400 group-hover:text-teal-300" /> Send Network Event
-                        </button>
-                        <button onClick={handleAddIsNetworkHost} className="w-full text-left px-3 py-1.5 rounded hover:bg-gray-800 text-xs text-gray-300 flex items-center gap-2 group">
-                            <CrownIcon size={12} className="text-teal-400 group-hover:text-teal-300" /> Is Network Host
-                        </button>
-                    </div>
-
-                    {/* Values */}
-                    <div className="space-y-1">
-                        <div className="px-2 text-2xs font-bold text-gray-500 mb-1">Values</div>
-                        <div className="grid grid-cols-2 gap-1 px-1">
-                            <button onClick={() => handleAddLiteral('Float')} className="px-2 py-1 bg-gray-800 hover:bg-gray-700 rounded text-2xs text-green-400 border border-green-900/30 flex items-center justify-center gap-1"><HashIcon size={10} /> Float</button>
-                            <button onClick={() => handleAddLiteral('Integer')} className="px-2 py-1 bg-gray-800 hover:bg-gray-700 rounded text-2xs text-cyan-400 border border-cyan-900/30 flex items-center justify-center gap-1"><HashIcon size={10} /> Int</button>
-                            <button onClick={() => handleAddLiteral('String')} className="px-2 py-1 bg-gray-800 hover:bg-gray-700 rounded text-2xs text-pink-400 border border-pink-900/30 flex items-center justify-center gap-1"><TextIcon size={10} /> String</button>
-                            <button onClick={() => handleAddLiteral('Boolean')} className="px-2 py-1 bg-gray-800 hover:bg-gray-700 rounded text-2xs text-red-400 border border-red-900/30 flex items-center justify-center gap-1"><ToggleIcon size={10} /> Bool</button>
-                        </div>
-                    </div>
-
-                    {/* Math */}
-                    <div className="space-y-1">
-                        <div className="px-2 text-2xs font-bold text-gray-500 mb-1">Math</div>
-                        <div className="grid grid-cols-2 gap-1 px-1">
-                            <button onClick={() => handleAddMath('Add', 'Add', 'Float')} className="px-2 py-1 bg-gray-800 hover:bg-gray-700 rounded text-2xs text-gray-300 flex items-center gap-2"><CalculatorIcon size={10} /> Add</button>
-                            <button onClick={() => handleAddMath('Subtract', 'Sub', 'Float')} className="px-2 py-1 bg-gray-800 hover:bg-gray-700 rounded text-2xs text-gray-300 flex items-center gap-2"><CalculatorIcon size={10} /> Sub</button>
-                            <button onClick={() => handleAddMath('Add', 'Add (Int)', 'Integer')} className="px-2 py-1 bg-gray-800 hover:bg-gray-700 rounded text-2xs text-gray-300 flex items-center gap-2"><CalculatorIcon size={10} /> Add (Int)</button>
-                            <button onClick={() => handleAddToString()} className="px-2 py-1 bg-gray-800 hover:bg-gray-700 rounded text-2xs text-gray-300 flex items-center gap-2"><TextIcon size={10} /> To Str</button>
-                        </div>
-                    </div>
-
-                    {/* Actions */}
-                    <div className="space-y-1">
-                        <div className="px-2 text-2xs font-bold text-gray-500 mb-1">Actions</div>
-                        <button onClick={handleAddPrintString} className="w-full text-left px-3 py-1.5 rounded hover:bg-gray-800 text-xs text-gray-300 flex items-center gap-2">
-                            <ChatIcon size={12} className="text-pink-400" /> Print String
-                        </button>
-                        <button onClick={handleAddDestroyActor} className="w-full text-left px-3 py-1.5 rounded hover:bg-gray-800 text-xs text-gray-300 flex items-center gap-2">
-                            <TrashIcon size={12} className="text-red-400" /> Destroy Actor
-                        </button>
-                        <button onClick={() => handleAddLevelAction('Restart', 'Restart Level')} className="w-full text-left px-3 py-1.5 rounded hover:bg-gray-800 text-xs text-gray-300 flex items-center gap-2">
-                            <RefreshIcon size={12} className="text-indigo-400" /> Restart Level
-                        </button>
-                        <button onClick={() => handleAddLevelAction('EndGame', 'End Game')} className="w-full text-left px-3 py-1.5 rounded hover:bg-gray-800 text-xs text-gray-300 flex items-center gap-2">
-                            <CrossIcon size={12} className="text-indigo-400" /> End Game
-                        </button>
-                        <button onClick={() => handleAddLevelAction('OpenLevel', 'Open Level')} className="w-full text-left px-3 py-1.5 rounded hover:bg-gray-800 text-xs text-gray-300 flex items-center gap-2">
-                            <DoorOpenIcon size={12} className="text-indigo-400" /> Open Level
-                        </button>
-                        <button onClick={() => handleAddLevelAction('SaveGame', 'Save Game')} className="w-full text-left px-3 py-1.5 rounded hover:bg-gray-800 text-xs text-gray-300 flex items-center gap-2">
-                            <SaveIcon size={12} className="text-indigo-400" /> Save Game
-                        </button>
-                        <button onClick={() => handleAddLevelAction('LoadGame', 'Load Game')} className="w-full text-left px-3 py-1.5 rounded hover:bg-gray-800 text-xs text-gray-300 flex items-center gap-2">
-                            <FolderOpenIcon size={12} className="text-indigo-400" /> Load Game
-                        </button>
-                    </div>
-
-                    {/* Logic */}
-                    <div className="space-y-1">
-                        <div className="px-2 text-2xs font-bold text-gray-500 mb-1">Logic</div>
-                        <button onClick={handleAddBranch} className="w-full text-left px-3 py-1.5 rounded hover:bg-gray-800 text-xs text-gray-300 flex items-center gap-2">
-                            <BranchIcon size={12} className="text-gray-200" /> Branch (If)
-                        </button>
-                        <button onClick={() => handleAddCompare('Greater', 'Greater (>)' )} className="w-full text-left px-3 py-1.5 rounded hover:bg-gray-800 text-xs text-gray-300 flex items-center gap-2">
-                            <CheckboxIcon size={12} className="text-blue-400" /> Compare
-                        </button>
-                    </div>
-
-                    {/* Flow control and world nodes (hooks/levelBlueprintNodes) */}
-                    {REGISTRY_PALETTE.map(group => (
-                        <div key={group.label} className="space-y-1">
-                            <div className="px-2 text-2xs font-bold text-gray-500 mb-1">{group.label}</div>
-                            {group.definitions.map(definition => (
-                                <button
-                                    key={definition.type}
-                                    onClick={() => handleAddDefinitionNode(definition)}
-                                    title={definition.description}
-                                    className="w-full text-left px-3 py-1.5 rounded hover:bg-gray-800 text-xs text-gray-300 flex items-center gap-2 [&>svg]:w-3 [&>svg]:h-3"
-                                >
-                                    {logicNodeIcon(definition.type)} {definition.title}
-                                </button>
-                            ))}
-                        </div>
-                    ))}
-
-                    {/* Entity Variables */}
-                    {contextVariables.length > 0 && (
-                        <div className="space-y-1 pt-2 border-t border-gray-800">
-                            <div className="px-2 text-2xs font-bold text-gray-500 mb-1">Entity Variables</div>
-                            {contextVariables.map((v, i) => (
-                                <div key={i} className="flex bg-gray-800 rounded mx-1 mb-1 border border-gray-700 overflow-hidden">
-                                    <div className="px-2 py-1 bg-gray-900 flex items-center justify-center border-r border-gray-700">
-                                        {v.blueprintType === 'Player' ? <ShieldIcon size={10} className="text-blue-400" /> : <SkullIcon size={10} className="text-red-400" />}
-                                    </div>
-                                    <div className="flex-1 flex flex-col justify-center px-2 py-0.5 min-w-0">
-                                        <div className="text-2xs font-bold text-gray-300 truncate">{v.name}</div>
-                                        <div className="text-2xs text-gray-500 ">{v.type}</div>
-                                    </div>
-                                    <div className="flex flex-col border-l border-gray-700">
-                                        <button onClick={() => handleAddVariableGet(v)} className="flex-1 px-1.5 hover:bg-gray-700 text-2xs text-gray-400 hover:text-white font-bold transition-colors">GET</button>
-                                        <div className="h-px bg-gray-700"></div>
-                                        <button onClick={() => handleAddVariableSet(v)} className="flex-1 px-1.5 hover:bg-gray-700 text-2xs text-gray-400 hover:text-white font-bold transition-colors">SET</button>
-                                    </div>
-                                </div>
-                            ))}
-                        </div>
-                    )}
-                </div>
+                <LogicPalette entries={paletteEntries} />
             </div>
 
             {/* CENTER: CANVAS */}
@@ -855,6 +747,8 @@ export const LevelBlueprintEditor: React.FC<LevelBlueprintEditorProps> = ({ onCl
                     selectedNodeId={selectedNodeId}
                     levelObjects={levelObjects}
                     recordHistory={recordHistory}
+                    placementRef={canvasHandle}
+                    revealNodeId={revealNodeId}
                 />
             </div>
 

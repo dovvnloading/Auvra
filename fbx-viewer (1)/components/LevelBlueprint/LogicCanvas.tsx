@@ -1,15 +1,22 @@
 
-import React, { useRef, useState, useMemo, useCallback } from 'react';
+import React, { useRef, useState, useMemo, useCallback, useImperativeHandle, useLayoutEffect } from 'react';
 import { SearchIcon } from '../UI/Icons';
-import { LogicConnection, LogicPin, LevelBlueprintData, LevelObject, PinDataType } from '../../types';
-import { LogicNodeComponent, PIN_COLORS } from './LogicNode';
+import { LogicConnection, LogicPin, LevelBlueprintData, LevelObject, LogicNode } from '../../types';
+import { findLogicNodePosition, revealLogicNode, logicWireRejection } from './authoring';
+import { LogicNodeComponent, PIN_COLORS, getLogicNodeLayout } from './LogicNode';
 import { LogicConnection as LogicConnectionComponent } from './LogicConnection';
 import { useGraphViewport } from '../AnimationGraph/hooks/useGraphViewport';
 
 /** The part of a level blueprint that undo/redo snapshots: the graph and its declared variables. */
 export type LogicGraphSnapshot = Pick<LevelBlueprintData, 'nodes' | 'connections' | 'variables'>;
 
+export interface LogicCanvasHandle {
+    placeNode: (node: LogicNode) => { x: number; y: number };
+}
+
 interface LogicCanvasProps {
+    placementRef?: React.Ref<LogicCanvasHandle>;
+    revealNodeId?: string | null;
     blueprint: LevelBlueprintData;
     updateBlueprint: (data: Partial<LevelBlueprintData>) => void;
     onSelectNode: (id: string | null) => void;
@@ -28,10 +35,35 @@ export const LogicCanvas: React.FC<LogicCanvasProps> = ({
     onSelectNode,
     selectedNodeId,
     levelObjects,
-    recordHistory
+    recordHistory,
+    placementRef,
+    revealNodeId
 }) => {
     const canvasRef = useRef<HTMLDivElement>(null);
-    const { viewport, isPanning, handleWheel, beginPan, endPan, updatePan, resetViewport } = useGraphViewport();
+    const { viewport, setViewport, isPanning, handleWheel, beginPan, endPan, updatePan, resetViewport } = useGraphViewport();
+    const revealedNode = useRef<string | null>(null);
+    const boundsOf = useCallback((node: LogicNode) => {
+        const { width, totalHeight } = getLogicNodeLayout(node, levelObjects);
+        return { ...node.position, width, height: totalHeight };
+    }, [levelObjects]);
+    useImperativeHandle(placementRef, () => ({
+        placeNode: node => {
+            const rect = canvasRef.current?.getBoundingClientRect();
+            const area = { width: rect?.width || 960, height: rect?.height || 640 };
+            return findLogicNodePosition(viewport, area, boundsOf(node), blueprint.nodes.map(boundsOf));
+        },
+    }), [viewport, blueprint.nodes, boundsOf]);
+    // Selection may open the inspector and narrow the canvas. Measure after that layout change;
+    // pan only the new node into view, never reset the graph's zoom or pan on ordinary selection.
+    useLayoutEffect(() => {
+        if (!revealNodeId || revealedNode.current === revealNodeId) return;
+        const node = blueprint.nodes.find(candidate => candidate.id === revealNodeId);
+        const area = canvasRef.current?.getBoundingClientRect();
+        if (!node || !area?.width || !area.height) return;
+        revealedNode.current = revealNodeId;
+        const next = revealLogicNode(viewport, area, boundsOf(node));
+        if (next !== viewport) setViewport(next);
+    }, [revealNodeId, blueprint.nodes, viewport, boundsOf, setViewport]);
     
     const [draggingNodeId, setDraggingNodeId] = useState<string | null>(null);
     const [dragOffset, setDragOffset] = useState({ x: 0, y: 0 });
@@ -40,6 +72,7 @@ export const LogicCanvas: React.FC<LogicCanvasProps> = ({
 
     const [connectingPin, setConnectingPin] = useState<{ nodeId: string, pin: LogicPin, x: number, y: number } | null>(null);
     const [mousePos, setMousePos] = useState({ x: 0, y: 0 });
+    const [wireFeedback, setWireFeedback] = useState('');
 
     // Store calculated pin offsets. Note: These are now sent immediately by the node on mount via effect.
     // Because they are deterministic math, they are stable.
@@ -95,6 +128,7 @@ export const LogicCanvas: React.FC<LogicCanvasProps> = ({
         e.stopPropagation();
         e.preventDefault();
         
+        setWireFeedback('');
         // Calculate Absolute Pin Position immediately
         const node = blueprint.nodes.find(n => n.id === nodeId);
         const pinOffset = pinLayouts.current[pin.id];
@@ -106,15 +140,6 @@ export const LogicCanvas: React.FC<LogicCanvasProps> = ({
             setConnectingPin({ nodeId, pin, x: absX, y: absY });
             setMousePos({ x: absX, y: absY });
         }
-    };
-
-    const areTypesCompatible = (t1: PinDataType, t2: PinDataType) => {
-        if (t1 === t2) return true;
-        if ((t1 === 'Float' && t2 === 'Integer') || (t1 === 'Integer' && t2 === 'Float')) return true;
-        if (t1 === 'String' || t2 === 'String') return true;
-        // Objects can connect to each other generally (runtime check)
-        if (t1 === 'Object' || t2 === 'Object') return true; 
-        return false;
     };
 
     const handlePinUp = (e: React.PointerEvent, targetNodeId: string, targetPin: LogicPin) => {
@@ -140,11 +165,9 @@ export const LogicCanvas: React.FC<LogicCanvasProps> = ({
              * ZERO CHANGES ARE PERMITTED TO THIS VALIDATION FLOW.
              * ---------------------------------------------------------------------------
              */
-            // Validate Connection
-            if (connectingPin.nodeId !== targetNodeId && // Different nodes
-                connectingPin.pin.direction !== targetPin.direction && // Input to Output
-                areTypesCompatible(connectingPin.pin.dataType, targetPin.dataType)) 
-            {
+            // The same validation powers both the destination affordance and the commit guard.
+            const rejection = logicWireRejection(connectingPin.nodeId, connectingPin.pin, targetNodeId, targetPin);
+            if (!rejection) {
                 // Disconnect existing input connection (inputs only accept 1 wire)
                 let newConnections = [...blueprint.connections];
                 const inputPinId = connectingPin.pin.direction === 'Input' ? connectingPin.pin.id : targetPin.id;
@@ -162,6 +185,9 @@ export const LogicCanvas: React.FC<LogicCanvasProps> = ({
                 
                 recordHistory?.();
                 updateBlueprint({ connections: [...newConnections, newConn] });
+                setWireFeedback('');
+            } else {
+                setWireFeedback(rejection);
             }
             setConnectingPin(null);
         }
@@ -213,7 +239,8 @@ export const LogicCanvas: React.FC<LogicCanvasProps> = ({
         endPan();
         setDraggingNodeId(null);
         setConnectingPin(null);
-        (e.target as Element).releasePointerCapture(e.pointerId);
+        const target = e.target as Element;
+        if (target.hasPointerCapture?.(e.pointerId)) target.releasePointerCapture(e.pointerId);
     };
 
     // --- CONNECTION RENDERING ---
@@ -276,6 +303,11 @@ export const LogicCanvas: React.FC<LogicCanvasProps> = ({
             onPointerMove={handlePointerMove}
             onPointerUp={handlePointerUp}
         >
+            <div role="status" aria-live="polite" className="absolute left-4 top-4 right-16 z-30 pointer-events-none">
+                {(connectingPin || wireFeedback) && <div className="inline-block rounded border border-gray-600 bg-gray-950 px-3 py-2 text-xs text-gray-100 shadow-md">
+                    {connectingPin ? 'Connecting ' + connectingPin.pin.name + ' (' + connectingPin.pin.dataType + '): highlighted pins accept the wire; crossed-out pins do not.' : wireFeedback}
+                </div>}
+            </div>
             <div className="absolute top-4 right-4 z-30">
                 <button onClick={resetViewport} className="p-2 bg-gray-800 hover:bg-gray-700 text-white rounded border border-gray-700 shadow-md">
                     <SearchIcon size={14} />
@@ -316,6 +348,8 @@ export const LogicCanvas: React.FC<LogicCanvasProps> = ({
                         levelObjects={levelObjects}
                         onNodeUpdate={handleNodeUpdate}
                         onRegisterLayout={handleRegisterLayout}
+                        wireSource={connectingPin}
+                        pinRejection={pin => connectingPin ? logicWireRejection(connectingPin.nodeId, connectingPin.pin, node.id, pin) : null}
                     />
                 ))}
 

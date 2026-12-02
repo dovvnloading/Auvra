@@ -3,6 +3,7 @@
 import React, { useEffect } from 'react';
 import { ArrowRightIcon, ArrowsLeftRightIcon, AxesIcon, BoltIcon, BombIcon, BranchIcon, CarIcon, ChatIcon, CheckboxIcon, ChevronLeftIcon, ChevronRightIcon, ClockIcon, CrossIcon, CrosshairIcon, CrownIcon, DamageIcon, DatabaseIcon, DiceIcon, DivideIcon, DoorIcon, EqualIcon, FaceIcon, FilmIcon, GamepadIcon, HashIcon, HealthIcon, LoopIcon, LoopOnceIcon, MegaphoneIcon, MergeIcon, MinusIcon, PackageIcon, PackagePlusIcon, PaletteIcon, PlayIcon, PlusIcon, PulseIcon, RainIcon, RefreshIcon, RouteIcon, SendIcon, SequenceIcon, ShieldIcon, SkullIcon, SparklesIcon, SunIcon, TextIcon, ToggleIcon, TrashIcon, VariableIcon, VideoIcon, VolumeIcon, WarningIcon } from '../UI/Icons';
 import { LogicNode, LogicPin, PinDataType, LevelObject } from '../../types';
+import { logicPinLabel } from './authoring';
 import { describeActor, isOverlapEvent, overlapEventName, overlapTargetWarning, resolveOverlapTarget, selectedOverlapActorId } from './overlapTargets';
 import { FLOW_NODE_DEFINITIONS, FlowNodeDefinition } from '../../hooks/levelBlueprintNodes/flow';
 import { WORLD_NODE_DEFINITIONS, WorldNodeDefinition } from '../../hooks/levelBlueprintNodes/world';
@@ -32,6 +33,8 @@ interface LogicNodeProps {
     onNodeUpdate?: (id: string, data: any) => void;
     onRegisterLayout: (nodeId: string, width: number, height: number, pinOffsets: Record<string, { x: number, y: number }>) => void;
     levelObjects?: LevelObject[];
+    wireSource?: { nodeId: string; pin: LogicPin } | null;
+    pinRejection?: (pin: LogicPin) => string | null;
 }
 
 // --- CONSTANTS FOR DETERMINISTIC LAYOUT ---
@@ -152,18 +155,8 @@ export const logicNodeIcon = (type: string): React.ReactNode => NODE_STYLES[type
 
 const longestLabel = (pins: { name: string }[]) => pins.reduce((longest, pin) => Math.max(longest, pin.name.length), 0);
 
-export const LogicNodeComponent: React.FC<LogicNodeProps> = ({
-    node,
-    isSelected,
-    onPointerDown,
-    onPinMouseDown,
-    onPinMouseUp,
-    onNodeUpdate,
-    onRegisterLayout,
-    levelObjects = []
-}) => {
-    
-    // --- 1. DETERMINE DIMENSIONS ---
+/** The same dimensions drive placement, rendering and wire layout. */
+export function getLogicNodeLayout(node: LogicNode, levelObjects: LevelObject[] = []) {
     const definition = findLogicNodeDefinition(node.type);
     const isPure = isPureNodeDefinition(definition);
     const isCompact = node.type.startsWith('Literal');
@@ -183,6 +176,24 @@ export const LogicNodeComponent: React.FC<LogicNodeProps> = ({
     if (node.data?.printMessage) customContentHeight = 20; // Message text
 
     const totalHeight = HEADER_HEIGHT + contentHeight + customContentHeight + BOTTOM_PADDING;
+
+    return { definition, isPure, isCompact, width, contentHeight, overlapTarget, overlapWarning, totalHeight };
+}
+
+export const LogicNodeComponent: React.FC<LogicNodeProps> = ({
+    node,
+    isSelected,
+    onPointerDown,
+    onPinMouseDown,
+    onPinMouseUp,
+    onNodeUpdate,
+    onRegisterLayout,
+    levelObjects = [],
+    wireSource,
+    pinRejection
+}) => {
+    
+    const { definition, isPure, isCompact, width, contentHeight, overlapTarget, overlapWarning, totalHeight } = getLogicNodeLayout(node, levelObjects);
 
     // --- 2. CALCULATE PIN OFFSETS (MATH, NOT DOM) ---
     // This runs immediately during render phase, ensuring zero-latency sync with lines
@@ -232,6 +243,13 @@ export const LogicNodeComponent: React.FC<LogicNodeProps> = ({
         onRegisterLayout(node.id, width, totalHeight, offsets);
     }, [node.inputs, node.outputs, width, totalHeight, node.id, onRegisterLayout]);
 
+    const pinFeedback = (pin: LogicPin) => {
+        const source = wireSource?.nodeId === node.id && wireSource.pin.id === pin.id;
+        const reason = wireSource && !source ? pinRejection?.(pin) : null;
+        return { state: !wireSource ? undefined : source ? 'source' : reason ? 'incompatible' : 'compatible',
+            label: logicPinLabel(pin) + (reason ? ': ' + reason : wireSource && !source ? ': compatible destination' : '') };
+    };
+
     // --- RENDER ---
     const style = NODE_STYLES[node.type] || { border: 'border-gray-700', bg: 'bg-gray-900', icon: <PulseIcon size={14} /> };
     const borderClass = isSelected ? 'ring-2 ring-blue-500 shadow-[0_0_20px_rgba(59,130,246,0.4)]' : '';
@@ -277,15 +295,21 @@ export const LogicNodeComponent: React.FC<LogicNodeProps> = ({
                 
                 {/* INPUT PINS (Left Side) */}
                 <div className="absolute top-0 left-0 w-1/2 flex flex-col">
-                    {node.inputs.map((pin, i) => (
+                    {node.inputs.map(pin => {
+                        const feedback = pinFeedback(pin);
+                        return (
                         <div 
                             key={pin.id} 
-                            className="flex items-center justify-start pl-3 relative"
+                            className={`flex items-center justify-start pl-3 relative ${feedback.state === 'incompatible' ? 'opacity-50 line-through' : feedback.state === 'compatible' ? 'bg-sky-500/20 ring-1 ring-inset ring-sky-300' : ''}`}
+                            data-wire-target={feedback.state}
+                            title={feedback.label}
                             style={{ height: PIN_ROW_HEIGHT }}
                         >
                             {/* Pin Graphic - Absolute Positioned to match Math. Centered vertically using top-1/2 -translate-y-1/2 */}
                             <div 
-                                className="absolute left-[-10px] top-1/2 -translate-y-1/2 flex items-center justify-center w-4 h-4 hover:scale-125 transition-transform cursor-crosshair z-20"
+                                className={`absolute left-[-10px] top-1/2 -translate-y-1/2 flex items-center justify-center w-4 h-4 hover:scale-125 transition-transform z-20 ${feedback.state === 'incompatible' ? 'cursor-not-allowed' : 'cursor-crosshair'}`}
+                                role="img"
+                                aria-label={feedback.label}
                                 onPointerDown={(e) => { e.stopPropagation(); onPinMouseDown(e, pin); }}
                                 onPointerUp={(e) => { e.stopPropagation(); onPinMouseUp(e, pin); }}
                             >
@@ -301,15 +325,20 @@ export const LogicNodeComponent: React.FC<LogicNodeProps> = ({
                             {/* Label */}
                             <span className="text-2xs text-gray-300 font-mono ml-2 truncate">{pin.name}</span>
                         </div>
-                    ))}
+                        );
+                    })}
                 </div>
 
                 {/* OUTPUT PINS (Right Side) */}
                 <div className="absolute top-0 right-0 w-1/2 flex flex-col">
-                    {node.outputs.map((pin, i) => (
+                    {node.outputs.map(pin => {
+                        const feedback = pinFeedback(pin);
+                        return (
                         <div 
                             key={pin.id} 
-                            className="flex items-center justify-end pr-3 relative"
+                            className={`flex items-center justify-end pr-3 relative ${feedback.state === 'incompatible' ? 'opacity-50 line-through' : feedback.state === 'compatible' ? 'bg-sky-500/20 ring-1 ring-inset ring-sky-300' : ''}`}
+                            data-wire-target={feedback.state}
+                            title={feedback.label}
                             style={{ height: PIN_ROW_HEIGHT }}
                         >
                             {/* Label */}
@@ -317,7 +346,9 @@ export const LogicNodeComponent: React.FC<LogicNodeProps> = ({
                             
                             {/* Pin Graphic */}
                             <div 
-                                className="absolute right-[-10px] top-1/2 -translate-y-1/2 flex items-center justify-center w-4 h-4 hover:scale-125 transition-transform cursor-crosshair z-20"
+                                className={`absolute right-[-10px] top-1/2 -translate-y-1/2 flex items-center justify-center w-4 h-4 hover:scale-125 transition-transform z-20 ${feedback.state === 'incompatible' ? 'cursor-not-allowed' : 'cursor-crosshair'}`}
+                                role="img"
+                                aria-label={feedback.label}
                                 onPointerDown={(e) => { e.stopPropagation(); onPinMouseDown(e, pin); }}
                                 onPointerUp={(e) => { e.stopPropagation(); onPinMouseUp(e, pin); }}
                             >
@@ -331,7 +362,8 @@ export const LogicNodeComponent: React.FC<LogicNodeProps> = ({
                                 )}
                             </div>
                         </div>
-                    ))}
+                        );
+                    })}
                 </div>
 
                 {/* --- CUSTOM CONTROLS (Pushed down by max pins) --- */}
