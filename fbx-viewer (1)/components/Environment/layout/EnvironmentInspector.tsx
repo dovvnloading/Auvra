@@ -1065,6 +1065,7 @@ export const EnvironmentInspector: React.FC<EnvironmentInspectorProps> = ({ stat
                                     {/* Waveform Editor (Only if audio is selected) */}
                                     {selectedObject.audioConfig?.audioId && (
                                         <WaveformEditor
+                                            key={JSON.stringify([selectedObject.id, selectedObject.audioConfig.audioId])}
                                             audioUrl={audioAssets.find(a => a.id === selectedObject.audioConfig?.audioId)?.url || ''}
                                             loopStart={selectedObject.audioConfig?.loopStart}
                                             loopEnd={selectedObject.audioConfig?.loopEnd}
