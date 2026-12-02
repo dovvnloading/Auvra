@@ -199,6 +199,32 @@ describe('cutting a take in the editor', () => {
     }
   });
 
+  it('lets time-unit arrow navigation select radios without stepping the clip timeline', async () => {
+    const { onConfirm } = await open([take('Long')], { ranges: [stored()], excludedClips: ['Long'], initialClip: 'Idle' });
+    fireEvent.click(screen.getByRole('button', { name: 'A frame on' }));
+    const frames = screen.getByRole('radio', { name: 'Frames' });
+    const seconds = screen.getByRole('radio', { name: 'Seconds' });
+    expect(frames).toHaveAttribute('tabindex', '0');
+    act(() => frames.focus());
+    expect(fireEvent.keyDown(frames, { key: 'ArrowRight' })).toBe(false);
+    expect(seconds).toHaveFocus();
+    expect(seconds).toBeChecked();
+    expect(seconds).toHaveAttribute('tabindex', '0');
+    expect(screen.getByLabelText('Start')).toHaveValue(1);
+    expect(fireEvent.keyDown(seconds, { key: 'ArrowLeft' })).toBe(false);
+    expect(frames).toHaveFocus();
+    expect(frames).toBeChecked();
+    expect(screen.getByText('Frame 31')).toBeInTheDocument();
+    expect(screen.getByLabelText('Start')).toHaveValue(30);
+    // Check actual playhead state as well as the readout, which is written imperatively.
+    const timeline = screen.getByRole('group', { name: 'Timeline of the take' });
+    act(() => timeline.focus());
+    expect(fireEvent.keyDown(timeline, { key: 'ArrowRight' })).toBe(false);
+    expect(screen.getByText('Frame 32')).toBeInTheDocument();
+    done();
+    expect(onConfirm.mock.calls[0][0].clipRanges).toEqual([stored()]);
+  });
+
   it('does not run timeline commands while focus is outside the timeline', async () => {
     const { onConfirm } = await open([take('Long')], { ranges: [stored()], excludedClips: ['Long'], initialClip: 'Idle' });
     fireEvent.click(screen.getByRole('button', { name: 'A frame on' }));
