@@ -120,6 +120,7 @@ const EXEMPT = new Map(Object.entries({
   'components/Texturing/view2d.ts': 'pure-utility',
   'components/Texturing/codeText.ts': 'pure-utility',
   'components/Texturing/eyedropper.ts': 'input-adapter',
+  'components/LevelBlueprint/authoring.ts': 'pure-utility',
   'components/NodeGraph/arrange.ts': 'pure-utility',
   'components/NodeGraph/finder.ts': 'pure-utility',
   'components/NodeGraph/frames.ts': 'pure-utility',
