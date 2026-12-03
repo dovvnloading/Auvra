@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronDownIcon, ChevronRightIcon, DriveIcon, FolderIcon, FolderOpenIcon, TrashIcon } from '../Icons';
 import {
     ROOT_FOLDER,
@@ -7,6 +7,7 @@ import {
     folderAncestors,
     folderLeafName,
     hasAssetDrag,
+    parentFolderPath,
 } from './browserFolders';
 import { InlineNameInput, type InlineNameCommitSource } from './InlineNameInput';
 
@@ -39,6 +40,7 @@ export const FolderTree: React.FC<FolderTreeProps> = ({
 }) => {
     const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set());
     const [dropTarget, setDropTarget] = useState<string | null>(null);
+    const navigationButtons = useRef(new Map<string, HTMLButtonElement>());
 
     // Reveal the open folder, and the parent of a folder being created, when
     // either changes; the user may collapse them again afterwards.
@@ -99,9 +101,8 @@ export const FolderTree: React.FC<FolderTreeProps> = ({
             <li key={path || '<root>'}>
                 <div
                     {...dropHandlers(path)}
-                    onClick={() => onNavigate(path)}
                     title={isRoot ? ROOT_FOLDER_LABEL : path}
-                    className={`group flex items-center gap-1 pr-1 h-6 rounded cursor-pointer text-2xs select-none transition-colors ${
+                    className={`group flex items-center gap-1 pr-1 h-6 rounded text-2xs select-none transition-colors ${
                         isDropTarget ? 'bg-blue-600/40 text-white ring-1 ring-blue-400'
                             : isCurrent ? 'bg-gray-700 text-white' : 'text-gray-400 hover:bg-gray-800 hover:text-gray-200'
                     }`}
@@ -110,22 +111,43 @@ export const FolderTree: React.FC<FolderTreeProps> = ({
                     <button
                         type="button"
                         aria-label={isOpen ? `Collapse ${folderLeafName(path)}` : `Expand ${folderLeafName(path)}`}
-                        onClick={(event) => { event.stopPropagation(); toggle(path); }}
-                        className={`w-3.5 h-3.5 flex items-center justify-center shrink-0 text-gray-500 hover:text-white ${hasChildren ? '' : 'invisible'}`}
+                        aria-expanded={hasChildren ? isOpen : undefined}
+                        disabled={!hasChildren}
+                        onClick={(event) => {
+                            if (isOpen) event.currentTarget.focus();
+                            toggle(path);
+                        }}
+                        className={`w-3.5 h-3.5 flex items-center justify-center shrink-0 text-ink-2 hover:text-white focus-visible:ring-1 focus-visible:ring-blue-400 ${hasChildren ? '' : 'invisible'}`}
                     >
                         {isOpen ? <ChevronDownIcon size={10} /> : <ChevronRightIcon size={10} />}
                     </button>
-                    {isRoot
-                        ? <DriveIcon size={12} className="shrink-0" />
-                        : isCurrent ? <FolderOpenIcon size={12} className="shrink-0 text-amber-300/80" /> : <FolderIcon size={12} className="shrink-0 text-amber-300/60" />}
-                    <span className="truncate flex-1">{isRoot ? ROOT_FOLDER_LABEL : folderLeafName(path)}</span>
+                    <button
+                        type="button"
+                        ref={(element) => {
+                            if (element) navigationButtons.current.set(path, element);
+                            else navigationButtons.current.delete(path);
+                        }}
+                        aria-label={isRoot ? ROOT_FOLDER_LABEL : path}
+                        aria-current={isCurrent ? 'location' : undefined}
+                        onClick={() => onNavigate(path)}
+                        className="flex flex-1 min-w-0 items-center gap-1 self-stretch text-left rounded focus-visible:ring-1 focus-visible:ring-blue-400"
+                    >
+                        {isRoot
+                            ? <DriveIcon size={12} className="shrink-0" />
+                            : isCurrent ? <FolderOpenIcon size={12} className="shrink-0 text-amber-300/80" /> : <FolderIcon size={12} className="shrink-0 text-amber-300/60" />}
+                        <span className="truncate flex-1">{isRoot ? ROOT_FOLDER_LABEL : folderLeafName(path)}</span>
+                    </button>
                     {removable && (
                         <button
                             type="button"
                             aria-label={`Delete empty folder ${folderLeafName(path)}`}
                             title="Delete empty folder"
-                            onClick={(event) => { event.stopPropagation(); onRemoveFolder(path); }}
-                            className="opacity-0 group-hover:opacity-100 p-0.5 rounded text-gray-500 hover:text-red-400 transition-opacity"
+                            onClick={() => {
+                                // The empty subtree will unmount; its visible parent survives.
+                                navigationButtons.current.get(parentFolderPath(path))?.focus();
+                                onRemoveFolder(path);
+                            }}
+                            className="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 focus-visible:ring-1 focus-visible:ring-blue-400 p-0.5 rounded text-ink-2 hover:text-red-400 transition-opacity"
                         >
                             <TrashIcon size={10} />
                         </button>

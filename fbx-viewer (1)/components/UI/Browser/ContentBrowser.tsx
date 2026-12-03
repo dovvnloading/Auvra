@@ -79,6 +79,8 @@ const folderOf = (asset: object): string => {
     return normalizeFolderPath(typeof folder === 'string' ? folder : undefined);
 };
 
+const EMPTY_ACTION_CLASS = 'px-3 py-1.5 rounded text-xs font-bold bg-gray-800 border border-gray-700 text-ink-2 hover:bg-gray-700 hover:text-white focus-visible:ring-1 focus-visible:ring-blue-400 disabled:opacity-50';
+
 const KIND_LABEL: Record<BrowserAssetKind, string> = { model: 'models', texture: 'textures', audio: 'audio' };
 
 const folderStorageKey = (projectId: string | null) => (projectId ? `auvra.contentBrowser.folders.${projectId}` : null);
@@ -132,6 +134,7 @@ export const ContentBrowser: React.FC = () => {
     const [activeTab, setActiveTab] = useState<'models' | 'blueprints'>('models');
     const [filter, setFilter] = useState<AssetCategory | 'All'>('All');
     const [searchQuery, setSearchQuery] = useState('');
+    const searchInputRef = useRef<HTMLInputElement>(null);
     const animationTarget = useMemo(() => {
         try {
             return selectAnimationTarget(models, selectedModelId);
@@ -507,8 +510,8 @@ export const ContentBrowser: React.FC = () => {
     );
 
     const filteredBlueprints = useMemo(() => blueprints.filter(bp =>
-        bp.name.toLowerCase().includes(searchQuery.toLowerCase())
-    ), [blueprints, searchQuery]);
+        bp.name.toLowerCase().includes(trimmedQuery)
+    ), [blueprints, trimmedQuery]);
 
     const hasPlayerCharacter = useMemo(() => blueprints.some(bp => bp.type === 'Player Character'), [blueprints]);
 
@@ -561,6 +564,18 @@ export const ContentBrowser: React.FC = () => {
     };
 
     const isFolderEmpty = filteredLibraryItems.length === 0 && visibleSubfolders.length === 0;
+    const hasLibraryFilters = isSearching || filter !== 'All';
+    const noMatchingAssets = hasLibraryFilters && filteredLibraryItems.length === 0;
+    const isEmptyLibrary = !hasLibraryFilters && currentFolder === ROOT_FOLDER && libraryItems.length === 0;
+    const clearLibraryFilters = () => {
+        setSearchQuery('');
+        setFilter('All');
+        searchInputRef.current?.focus();
+    };
+    const clearBlueprintSearch = () => {
+        setSearchQuery('');
+        searchInputRef.current?.focus();
+    };
 
     return (
         <div
@@ -574,6 +589,7 @@ export const ContentBrowser: React.FC = () => {
                 onFilterChange={setFilter}
                 searchQuery={searchQuery}
                 onSearchChange={setSearchQuery}
+                searchInputRef={searchInputRef}
                 onImport={handleImport}
                 onImportTexture={handleTextureImport}
                 onImportAudio={handleAudioImport}
@@ -614,36 +630,67 @@ export const ContentBrowser: React.FC = () => {
                     {/* Grid Content */}
                     <div className="flex-1 overflow-y-auto p-4 bg-transparent custom-scrollbar">
                         {activeTab === 'models' && (
-                            isFolderEmpty ? (
-                                <div className="h-full flex flex-col items-center justify-center text-gray-600 gap-2">
-                                    {isSearching || filter !== 'All' || currentFolder === ROOT_FOLDER
-                                        ? <FilterIcon size={32} className="opacity-20" />
-                                        : <FolderOpenIcon size={32} className="opacity-20" />}
-                                    <p className="text-sm">
-                                        {isSearching || filter !== 'All' || currentFolder === ROOT_FOLDER ? 'No items found.' : 'This folder is empty. Drag assets here to move them.'}
-                                    </p>
-                                </div>
-                            ) : (
-                                <div className="grid grid-cols-[repeat(auto-fill,minmax(100px,1fr))] gap-4">
-                                    {visibleSubfolders.map((path) => (
-                                        <FolderCard
-                                            key={`folder:${path}`}
-                                            path={path}
-                                            itemCount={itemCountByFolder.get(path) || 0}
-                                            onOpen={() => navigateTo(path)}
-                                            onDropAsset={(event) => handleFolderDrop(event, path)}
-                                        />
-                                    ))}
-                                    {filteredLibraryItems.map(renderLibraryItem)}
-                                </div>
-                            )
+                            <>
+                                {(isFolderEmpty || noMatchingAssets || isEmptyLibrary) && (
+                                    <div className={`${isFolderEmpty ? 'min-h-full' : 'mb-4'} flex flex-col items-center justify-center text-center text-ink-2 gap-2 py-2`}>
+                                        <span aria-hidden="true">
+                                            {noMatchingAssets ? <FilterIcon size={28} className="opacity-40" /> : <FolderOpenIcon size={28} className="opacity-40" />}
+                                        </span>
+                                        <div role="status" className="max-w-full min-w-0">
+                                            <p className="text-sm font-bold text-ink">
+                                                {noMatchingAssets ? 'No matching assets' : currentFolder === ROOT_FOLDER ? 'Your library is empty' : 'This folder is empty'}
+                                            </p>
+                                            <p className="text-xs break-words">
+                                                {noMatchingAssets
+                                                    ? `No assets in this ${isSearching ? 'folder or its subfolders' : 'folder'} match${isSearching ? ` “${searchQuery.trim()}”` : ''}${filter !== 'All' ? ` in ${filter}` : ''}. Clear the search or category filter to see more.`
+                                                    : currentFolder === ROOT_FOLDER
+                                                        ? 'Use Import above to add your first asset, or create a folder.'
+                                                        : 'Import assets, create a subfolder, or drag assets here to move them.'}
+                                            </p>
+                                        </div>
+                                        {noMatchingAssets ? (
+                                            <button type="button" className={EMPTY_ACTION_CLASS} onClick={clearLibraryFilters}>
+                                                {isSearching && filter !== 'All' ? 'Clear search and filters' : isSearching ? 'Clear search' : 'Reset category filter'}
+                                            </button>
+                                        ) : (
+                                            <button type="button" className={EMPTY_ACTION_CLASS} onClick={beginCreateFolder}>Create folder</button>
+                                        )}
+                                    </div>
+                                )}
+                                {!isFolderEmpty && (
+                                    <div className="grid grid-cols-[repeat(auto-fill,minmax(100px,1fr))] gap-4">
+                                        {visibleSubfolders.map((path) => (
+                                            <FolderCard
+                                                key={`folder:${path}`}
+                                                path={path}
+                                                itemCount={itemCountByFolder.get(path) || 0}
+                                                onOpen={() => navigateTo(path)}
+                                                onDropAsset={(event) => handleFolderDrop(event, path)}
+                                            />
+                                        ))}
+                                        {filteredLibraryItems.map(renderLibraryItem)}
+                                    </div>
+                                )}
+                            </>
                         )}
 
                         {activeTab === 'blueprints' && (
                             filteredBlueprints.length === 0 ? (
-                                <div className="h-full flex flex-col items-center justify-center text-gray-600 gap-2">
-                                    <BlueprintIcon size={32} className="opacity-20" />
-                                    <p className="text-sm">No blueprints created.</p>
+                                <div className="min-h-full flex flex-col items-center justify-center text-center text-ink-2 gap-2 py-2">
+                                    <span aria-hidden="true"><BlueprintIcon size={28} className="opacity-40" /></span>
+                                    <div role="status" className="max-w-full min-w-0">
+                                        <p className="text-sm font-bold text-ink">{blueprints.length > 0 ? 'No matching blueprints' : 'No blueprints created yet'}</p>
+                                        <p className="text-xs break-words">{blueprints.length > 0 ? `No blueprints match “${searchQuery.trim()}”.` : 'Create a character or enemy blueprint to get started.'}</p>
+                                    </div>
+                                    <div className="flex flex-wrap justify-center gap-2">
+                                        {isSearching && <button type="button" className={EMPTY_ACTION_CLASS} onClick={clearBlueprintSearch}>Clear search</button>}
+                                        {blueprints.length === 0 && !hasPlayerCharacter && (
+                                            <button type="button" disabled={isCreatingPlayerBlueprint} className={EMPTY_ACTION_CLASS} onClick={() => addBlueprint('Player Character')}>Create character blueprint</button>
+                                        )}
+                                        {blueprints.length === 0 && (
+                                            <button type="button" className={EMPTY_ACTION_CLASS} onClick={() => addBlueprint('Enemy Controller')}>Create enemy blueprint</button>
+                                        )}
+                                    </div>
                                 </div>
                             ) : (
                                 <div className="grid grid-cols-[repeat(auto-fill,minmax(140px,1fr))] gap-4">
@@ -663,10 +710,10 @@ export const ContentBrowser: React.FC = () => {
 
             {/* Status Bar */}
             <div className="h-6 bg-gray-950/80 border-t border-white/10 flex items-center px-3 justify-between shrink-0">
-                <div className="text-2xs text-gray-500">
+                <div className="text-2xs text-ink-2">
                     {activeTab === 'models'
                         ? `${filteredLibraryItems.length} Items${visibleSubfolders.length ? `, ${visibleSubfolders.length} Folders` : ''}`
-                        : `${blueprints.length} Blueprints`
+                        : isSearching ? `${filteredBlueprints.length} of ${blueprints.length} Blueprints` : `${blueprints.length} Blueprints`
                     }
                 </div>
                 {isLoading && (
