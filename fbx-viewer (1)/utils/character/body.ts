@@ -1,0 +1,267 @@
+import type { CharacterKit, KitSlider } from './kit';
+
+/**
+ * How a body is shaped: a few broad settings (the "macros": gender, age, build, height, ancestry)
+ * that each blend between a handful of stored whole-body shapes, and detail sliders that each move
+ * one part (nose width, jaw, shoulders). Every setting runs from 0 to 1 and a detail from -1 to 1,
+ * with 0.5 and 0 the average.
+ */
+export interface BodyMacros {
+  /** 0 female, 1 male. */
+  gender: number;
+  /** 0 a baby, 0.1875 eleven years old, 0.5 twenty-five, 1 ninety. */
+  age: number;
+  muscle: number;
+  weight: number;
+  height: number;
+  /** Below 0.5 less usual proportions, above it more classically ideal ones. */
+  proportions: number;
+  cupSize: number;
+  firmness: number;
+  /** Shares of the three ancestries the body blends: only their sizes against each other count. */
+  african: number;
+  asian: number;
+  caucasian: number;
+}
+
+export const DEFAULT_MACROS: Readonly<BodyMacros> = {
+  gender: 0.5,
+  age: 0.5,
+  muscle: 0.5,
+  weight: 0.5,
+  height: 0.5,
+  proportions: 0.5,
+  cupSize: 0.5,
+  firmness: 0.5,
+  african: 1 / 3,
+  asian: 1 / 3,
+  caucasian: 1 / 3,
+};
+
+/** Detail slider values by slider id, -1 to 1; a one-way slider runs 0 to 1. Missing means 0. */
+export type BodyDetails = Readonly<Record<string, number>>;
+
+/** Ages at the four stored ages, in years: a baby, a child, a young adult and an old one. */
+const AGE_STOPS = [0, 0.1875, 0.5, 1] as const;
+const AGE_YEARS = [1, 11, 25, 90] as const;
+
+/** The setting for an age in years, and back. */
+export const ageSetting = (years: number): number => {
+  if (years <= AGE_YEARS[0]) return 0;
+  for (let at = 1; at < AGE_YEARS.length; at += 1) {
+    if (years <= AGE_YEARS[at]) {
+      const share = (years - AGE_YEARS[at - 1]) / (AGE_YEARS[at] - AGE_YEARS[at - 1]);
+      return AGE_STOPS[at - 1] + share * (AGE_STOPS[at] - AGE_STOPS[at - 1]);
+    }
+  }
+  return 1;
+};
+
+export const ageInYears = (setting: number): number => {
+  const value = Math.min(1, Math.max(0, setting));
+  for (let at = 1; at < AGE_STOPS.length; at += 1) {
+    if (value <= AGE_STOPS[at]) {
+      const share = (value - AGE_STOPS[at - 1]) / (AGE_STOPS[at] - AGE_STOPS[at - 1]);
+      return AGE_YEARS[at - 1] + share * (AGE_YEARS[at] - AGE_YEARS[at - 1]);
+    }
+  }
+  return AGE_YEARS[AGE_YEARS.length - 1];
+};
+
+type Blend = readonly (readonly [string, number])[];
+
+/** How much of each stored stop a value between them takes: the two stops either side share it. */
+const between = (value: number, names: readonly string[], stops: readonly number[]): Blend => {
+  const clamped = Math.min(stops[stops.length - 1], Math.max(stops[0], value));
+  for (let at = 1; at < stops.length; at += 1) {
+    if (clamped <= stops[at]) {
+      const share = (clamped - stops[at - 1]) / (stops[at] - stops[at - 1]);
+      const pairs: [string, number][] = [[names[at - 1], 1 - share], [names[at], share]];
+      return pairs.filter(([, weight]) => weight > 0);
+    }
+  }
+  return [[names[names.length - 1], 1]];
+};
+
+/** A setting stored only at its ends, with nothing to add at its middle. */
+const ends = (value: number, low: string, high: string): Blend => {
+  const clamped = Math.min(1, Math.max(0, value));
+  if (clamped < 0.5) return [[low, 1 - clamped * 2]];
+  if (clamped > 0.5) return [[high, clamped * 2 - 1]];
+  return [];
+};
+
+const THREE_STOPS = [0, 0.5, 1] as const;
+
+/** Every combination of one entry from each blend, its name joined by "-" and its weight the product. */
+const combine = (blends: readonly Blend[]): Blend => {
+  let out: [string, number][] = [['', 1]];
+  for (const blend of blends) {
+    const next: [string, number][] = [];
+    for (const [name, weight] of out) {
+      for (const [part, share] of blend) next.push([name ? `${name}-${part}` : part, weight * share]);
+    }
+    out = next;
+  }
+  return out;
+};
+
+/** The stored shapes the macros call for, and how much of each. */
+export const macroShapeWeights = (kit: CharacterKit, macros: BodyMacros): Map<number, number> => {
+  const weights = new Map<number, number>();
+  const add = (name: string, weight: number) => {
+    if (!(weight > 1e-6)) return;
+    // Not every combination is stored (no proportions for a baby, no breast shapes for a male body,
+    // nothing at an average cup and firmness): those add nothing.
+    const index = kit.shapeNamed(name);
+    if (index !== undefined) weights.set(index, (weights.get(index) ?? 0) + weight);
+  };
+  const gender = between(macros.gender, ['female', 'male'], [0, 1]);
+  const age = between(macros.age, ['baby', 'child', 'young', 'old'], AGE_STOPS);
+  const muscle = between(macros.muscle, ['minmuscle', 'averagemuscle', 'maxmuscle'], THREE_STOPS);
+  const weight = between(macros.weight, ['minweight', 'averageweight', 'maxweight'], THREE_STOPS);
+  const build = combine([gender, age, muscle, weight]);
+
+  const shares = [Math.max(0, macros.african), Math.max(0, macros.asian), Math.max(0, macros.caucasian)];
+  const total = shares[0] + shares[1] + shares[2];
+  const ancestry: Blend = total > 0
+    ? ([['african', shares[0] / total], ['asian', shares[1] / total], ['caucasian', shares[2] / total]] as const).filter(([, share]) => share > 0)
+    : [['african', 1 / 3], ['asian', 1 / 3], ['caucasian', 1 / 3]];
+  for (const [name, share] of combine([ancestry, gender, age])) add(`macrodetails/${name}`, share);
+  for (const [name, share] of build) add(`macrodetails/universal-${name}`, share);
+  for (const [name, share] of combine([build, ends(macros.proportions, 'uncommonproportions', 'idealproportions')])) add(`macrodetails/proportions/${name}`, share);
+  for (const [name, share] of combine([build, ends(macros.height, 'minheight', 'maxheight')])) add(`macrodetails/height/${name}`, share);
+  const cup = between(macros.cupSize, ['mincup', 'averagecup', 'maxcup'], THREE_STOPS);
+  const firmness = between(macros.firmness, ['minfirmness', 'averagefirmness', 'maxfirmness'], THREE_STOPS);
+  for (const [name, share] of combine([build, cup, firmness])) add(`breast/${name}`, share);
+  return weights;
+};
+
+/** Whether a slider runs only one way, from 0 to 1. */
+export const isOneWay = (slider: KitSlider): boolean => slider.less === undefined && slider.left === undefined;
+
+/** The stored shapes the detail sliders call for, and how much of each. Sided sliders move both sides alike. */
+export const detailShapeWeights = (kit: CharacterKit, details: BodyDetails): Map<number, number> => {
+  const weights = new Map<number, number>();
+  const add = (index: number | undefined, weight: number) => {
+    if (index === undefined || !(weight > 1e-6)) return;
+    weights.set(index, (weights.get(index) ?? 0) + weight);
+  };
+  for (const slider of kit.sliders) {
+    const raw = details[slider.id];
+    if (!raw) continue;
+    const value = Math.min(1, Math.max(isOneWay(slider) ? 0 : -1, raw));
+    for (const ends of slider.left ? [slider.left, slider.right!] : [slider]) {
+      if (value < 0) add(ends.less, -value);
+      else add(ends.more, value);
+    }
+  }
+  return weights;
+};
+
+/** Adds `weights` of their shapes into `out` (three numbers per kit vertex). */
+export const addShapes = (kit: CharacterKit, weights: ReadonlyMap<number, number>, out: Float32Array): Float32Array => {
+  for (const [index, weight] of weights) {
+    const { vertices, offsets } = kit.shape(index);
+    for (let at = 0; at < vertices.length; at += 1) {
+      const vertex = vertices[at] * 3;
+      out[vertex] += offsets[at * 3] * weight;
+      out[vertex + 1] += offsets[at * 3 + 1] * weight;
+      out[vertex + 2] += offsets[at * 3 + 2] * weight;
+    }
+  }
+  return out;
+};
+
+const sameMacros = (a: BodyMacros | null, b: BodyMacros): boolean => !!a && (Object.keys(b) as (keyof BodyMacros)[]).every((key) => a[key] === b[key]);
+
+const sameDetails = (a: BodyDetails | null, b: BodyDetails): boolean => {
+  if (!a) return false;
+  const keys = new Set([...Object.keys(a), ...Object.keys(b)]);
+  for (const key of keys) if ((a[key] ?? 0) !== (b[key] ?? 0)) return false;
+  return true;
+};
+
+/**
+ * Shapes one body again and again as its settings change. The macros' and the details' offsets are
+ * kept apart, so moving a detail slider adds up only the few shapes the details use.
+ */
+export class BodyShaper {
+  /** Kit vertex places of the shaped body, in decimetres. */
+  readonly positions: Float32Array;
+  private readonly macroOffsets: Float32Array;
+  private readonly detailOffsets: Float32Array;
+  private macros: BodyMacros | null = null;
+  private details: BodyDetails | null = null;
+  private readonly kit: CharacterKit;
+
+  constructor(kit: CharacterKit) {
+    this.kit = kit;
+    this.positions = new Float32Array(kit.basePositions);
+    this.macroOffsets = new Float32Array(kit.basePositions.length);
+    this.detailOffsets = new Float32Array(kit.basePositions.length);
+  }
+
+  /** Shapes the body for these settings; returns whether anything moved. */
+  shape(macros: BodyMacros, details: BodyDetails): boolean {
+    const macrosChanged = !sameMacros(this.macros, macros);
+    const detailsChanged = !sameDetails(this.details, details);
+    if (!macrosChanged && !detailsChanged) return false;
+    if (macrosChanged) {
+      this.macroOffsets.fill(0);
+      addShapes(this.kit, macroShapeWeights(this.kit, macros), this.macroOffsets);
+      this.macros = { ...macros };
+    }
+    if (detailsChanged) {
+      this.detailOffsets.fill(0);
+      addShapes(this.kit, detailShapeWeights(this.kit, details), this.detailOffsets);
+      this.details = { ...details };
+    }
+    const base = this.kit.basePositions;
+    for (let at = 0; at < base.length; at += 1) this.positions[at] = base[at] + this.macroOffsets[at] + this.detailOffsets[at];
+    return true;
+  }
+}
+
+/** How big this head is against the kit's own, for sizing face movements made on the kit's head. */
+export const faceScale = (kit: CharacterKit, positions: Float32Array): number => {
+  const head = kit.bones.find((bone) => bone.name === 'Head');
+  if (!head) return 1;
+  const span = (places: Float32Array) => {
+    const middle = (vertices: Uint16Array) => {
+      const point = [0, 0, 0];
+      for (const vertex of vertices) for (let axis = 0; axis < 3; axis += 1) point[axis] += places[vertex * 3 + axis] / vertices.length;
+      return point;
+    };
+    const from = middle(head.head);
+    const to = middle(head.tail);
+    return Math.hypot(to[0] - from[0], to[1] - from[1], to[2] - from[2]);
+  };
+  const base = span(kit.basePositions);
+  return base > 0 ? span(positions) / base : 1;
+};
+
+/**
+ * Adds the face movement `id` at `amount` to `out` (kit vertex places): the three ancestries'
+ * versions of it mixed as the body mixes them, sized to the head of the body shaped to `positions`
+ * (they are made on the kit's own head).
+ */
+export const addExpression = (kit: CharacterKit, macros: BodyMacros, positions: Float32Array, id: string, amount: number, out: Float32Array): void => {
+  const expression = kit.expressions.find((entry) => entry.id === id);
+  if (!expression || !amount) return;
+  const shares = [Math.max(0, macros.african), Math.max(0, macros.asian), Math.max(0, macros.caucasian)];
+  const total = shares[0] + shares[1] + shares[2];
+  const scale = faceScale(kit, positions) * amount;
+  [expression.african, expression.asian, expression.caucasian].forEach((index, at) => {
+    const share = total > 0 ? shares[at] / total : 1 / 3;
+    if (!(share > 0)) return;
+    const { vertices, offsets } = kit.shape(index);
+    const weight = share * scale;
+    for (let step = 0; step < vertices.length; step += 1) {
+      const vertex = vertices[step] * 3;
+      out[vertex] += offsets[step * 3] * weight;
+      out[vertex + 1] += offsets[step * 3 + 1] * weight;
+      out[vertex + 2] += offsets[step * 3 + 2] * weight;
+    }
+  });
+};

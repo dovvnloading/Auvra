@@ -1,6 +1,6 @@
 
-import React, { useState } from 'react';
-import { BlueprintIcon, BrushIcon, GamepadIcon, GearIcon, GraphIcon, GridIcon, HistoryIcon, LanguagesIcon, LayoutIcon, MaterialIcon, RetextureIcon, SaveIcon, SlidersIcon, TreesIcon } from './Icons';
+import React, { useLayoutEffect, useRef, useState } from 'react';
+import { BlueprintIcon, BrushIcon, GamepadIcon, GearIcon, GraphIcon, GridIcon, HistoryIcon, LanguagesIcon, LayoutIcon, MaterialIcon, PersonIcon, RetextureIcon, SaveIcon, SlidersIcon, TreesIcon } from './Icons';
 import { useScene } from '../../context/SceneContext';
 import type { ProjectTemplate } from '../../types';
 import { NewProjectMenu } from './NewProjectMenu';
@@ -10,7 +10,7 @@ import { SettingsModal } from '../Settings/SettingsModal';
 import { GameSettingsPanel } from '../Settings/GameSettingsPanel';
 import { LocalizationPanel } from '../Settings/LocalizationPanel';
 
-type EditorTab = 'scene' | 'graph' | 'blueprint' | 'sandbox' | 'hud' | 'retexture' | 'paint' | 'materials' | 'environment';
+type EditorTab = 'scene' | 'graph' | 'blueprint' | 'sandbox' | 'hud' | 'retexture' | 'paint' | 'materials' | 'environment' | 'character';
 
 interface HeaderProps {
   activeTab?: EditorTab;
@@ -27,13 +27,53 @@ const TABS: readonly { id: EditorTab; label: string; icon: React.ReactNode }[] =
   { id: 'retexture', label: 'Retexture', icon: <RetextureIcon size={13} /> },
   { id: 'paint', label: 'Paint', icon: <BrushIcon size={13} /> },
   { id: 'materials', label: 'Materials', icon: <MaterialIcon size={13} /> },
+  { id: 'character', label: 'Characters', icon: <PersonIcon size={13} /> },
 ];
+
+/** How tightly the tabs sit: roomy where there is room, closer together where not, and only icons (the open tab keeps its name) where even that does not fit. */
+type TabDensity = 'roomy' | 'compact' | 'icons';
+const TAB_PADDING: Record<TabDensity, string> = { roomy: 'px-2.5', compact: 'px-1.5', icons: 'px-2' };
 
 export const Header: React.FC<HeaderProps> = ({ activeTab, onTabChange }) => {
   const { saveProject, saveProjectAs, exportProject, buildGame, importProject, importLegacyProject, migrateLegacyBrowserProject, loadProject, openRecentProject, recoverProject, createNewProject, closeProject, isLoading, projectStatus } = useScene();
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [gameSettingsOpen, setGameSettingsOpen] = useState(false);
   const [localizationOpen, setLocalizationOpen] = useState(false);
+
+  // The tabs sit as roomy as the header allows, measured against unseen copies of the named tabs.
+  const tabStrip = useRef<HTMLElement>(null);
+  const roomyRuler = useRef<HTMLDivElement>(null);
+  const compactRuler = useRef<HTMLDivElement>(null);
+  const [density, setDensity] = useState<TabDensity>('roomy');
+  useLayoutEffect(() => {
+    const strip = tabStrip.current;
+    const roomy = roomyRuler.current;
+    const compact = compactRuler.current;
+    if (!strip || !roomy || !compact) return undefined;
+    const fit = () => {
+      const room = strip.clientWidth;
+      setDensity(roomy.scrollWidth <= room ? 'roomy' : compact.scrollWidth <= room ? 'compact' : 'icons');
+    };
+    fit();
+    const observer = new ResizeObserver(fit);
+    for (const element of [strip, roomy, compact]) observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
+
+  const tabLook = (tab: (typeof TABS)[number], look: TabDensity): { named: boolean; className: string } => {
+    const active = activeTab === tab.id;
+    return {
+      named: active || look !== 'icons',
+      className: `relative flex shrink-0 items-center gap-1.5 ${TAB_PADDING[look]} text-xs transition-colors duration-75 ${active ? 'font-medium text-ink' : 'text-ink-2 hover:text-ink'}`,
+    };
+  };
+  const ruler = (look: TabDensity, ref: React.RefObject<HTMLDivElement | null>) => (
+    <div ref={ref} aria-hidden className="pointer-events-none invisible absolute left-0 top-0 flex h-0 w-max overflow-hidden">
+      {TABS.map((tab) => (
+        <span key={tab.id} className={tabLook(tab, look).className}>{tab.icon}{tab.label}</span>
+      ))}
+    </div>
+  );
 
   // Project actions notify through useProjectManager and retain their rejected
   // promise for programmatic callers.  Header events are fire-and-forget UI
@@ -73,26 +113,31 @@ export const Header: React.FC<HeaderProps> = ({ activeTab, onTabChange }) => {
   }));
 
   return (
-    <div className="z-50 flex h-9 min-w-0 shrink-0 items-stretch gap-3 border-b border-ground bg-panel pl-1.5 pr-2">
+    <div className="relative z-50 flex h-9 min-w-0 shrink-0 items-stretch gap-3 border-b border-ground bg-panel pl-1.5 pr-2">
+       {ruler('roomy', roomyRuler)}
+       {ruler('compact', compactRuler)}
        <div className="flex shrink-0 items-center gap-0.5">
          <NewProjectMenu onCreate={handleNewProject} disabled={isLoading} unsavedChanges={Boolean(projectStatus.projectId && projectStatus.dirty)} />
          <MenuButton label="File" title="Open, save, import and export projects" disabled={isLoading} items={fileItems} />
          <MenuButton label="Build" title="Build the game to run outside the editor" disabled={isLoading} items={buildItems} />
        </div>
 
-       <nav aria-label="Editor views" className="scrollbar-none flex min-w-0 items-stretch overflow-x-auto">
+       <nav ref={tabStrip} aria-label="Editor views" className="scrollbar-none flex min-w-0 flex-1 items-stretch overflow-x-auto">
          {TABS.map((tab) => {
            const active = activeTab === tab.id;
+           const { named, className } = tabLook(tab, density);
            return (
              <button
                key={tab.id}
                type="button"
                aria-current={active ? 'page' : undefined}
+               aria-label={named ? undefined : tab.label}
+               title={named ? undefined : tab.label}
                onClick={() => onTabChange?.(tab.id)}
-               className={`relative flex shrink-0 items-center gap-1.5 px-2.5 text-xs transition-colors duration-75 ${active ? 'font-medium text-ink' : 'text-ink-2 hover:text-ink'}`}
+               className={className}
              >
                <span className={active ? 'text-accent' : 'text-ink-3'}>{tab.icon}</span>
-               {tab.label}
+               {named && tab.label}
                {active && <span className="absolute inset-x-1.5 bottom-0 h-0.5 rounded-t-sm bg-accent" />}
              </button>
            );

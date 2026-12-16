@@ -1,0 +1,395 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useScene } from '../../context/SceneContext';
+import type { LoadedModelData } from '../../types';
+import { appConfirm } from '../../utils/appDialogs';
+import { buildCharacterGlb, isCharacterModel, recipeOfModel } from '../../utils/character/characterGlb';
+import { CharacterFigure } from '../../utils/character/figure';
+import type { CharacterKit } from '../../utils/character/kit';
+import { loadCharacterKit, textureUrl } from '../../utils/character/loadKit';
+import { sameRecipe, startingRecipe, type CharacterRecipe } from '../../utils/character/recipe';
+import { editorSession } from '../../utils/editorSession';
+import { CrossIcon, FrameIcon, GridIcon, PersonIcon, RotateIcon, UserPlusIcon, WarningIcon } from '../UI/Icons';
+import { Button, IconButton, PanelEdge, PanelTitle, Popover, Segmented, Spinner, TextInput, usePanelWidth } from '../UI/kit';
+import type { StageLighting } from '../Tools/Retexture/RetextureStage';
+import { CharacterSettings, type SettingsPage } from './CharacterSettings';
+import { CharacterStage, type CharacterView } from './CharacterStage';
+
+const PAGES: readonly { value: SettingsPage; label: string; hint: string }[] = [
+  { value: 'body', label: 'Body', hint: 'Build, age, height, ancestry, skin and body shape' },
+  { value: 'face', label: 'Face', hint: 'Eyes, brows, lashes, face shape and face movements' },
+  { value: 'hair', label: 'Hair', hint: 'Hair style and colour' },
+  { value: 'clothes', label: 'Clothes', hint: 'Outfit, shoes and hat' },
+];
+
+const VIEWS: readonly { value: CharacterView; label: string; hint: string }[] = [
+  { value: 'body', label: 'Body', hint: 'The whole character' },
+  { value: 'face', label: 'Face', hint: 'The head, close up' },
+];
+
+const LIGHTING_OPTIONS: readonly { value: StageLighting; label: string; hint: string }[] = [
+  { value: 'studio', label: 'Studio', hint: 'Three lights, as a product shot' },
+  { value: 'daylight', label: 'Daylight', hint: 'One sun and a bright sky' },
+  { value: 'flat', label: 'Flat', hint: 'Even light, for judging colour' },
+];
+
+/** Each page's view: the face for what is on the head, the whole body for the rest. */
+const PAGE_VIEW: Record<SettingsPage, CharacterView> = { body: 'body', face: 'face', hair: 'face', clothes: 'body' };
+
+/** Import settings of a made character: its own size, which is in metres. */
+const CHARACTER_IMPORT = { normalize: false, targetSize: 2 } as const;
+
+const FILE_ENDING = '.glb';
+
+const isTyping = (target: EventTarget | null): boolean => {
+  const element = target as HTMLElement | null;
+  return Boolean(element && (element.tagName === 'INPUT' || element.tagName === 'TEXTAREA' || element.tagName === 'SELECT' || element.isContentEditable));
+};
+
+/** A character's name as typed, fit to be a file's name. */
+const cleanName = (name: string): string => name.replace(/[\\/:*?"<>|]/g, '').replace(/\s+/g, ' ').trim().slice(0, 64);
+
+/** A character model's name without its file ending. */
+const shownName = (model: LoadedModelData): string => (model.name.toLowerCase().endsWith(FILE_ENDING) ? model.name.slice(0, -FILE_ENDING.length) : model.name);
+
+/** The character being made. */
+interface Draft {
+  recipe: CharacterRecipe;
+  /** The model it is, or null for a character not in the project yet. */
+  modelId: string | null;
+  name: string;
+  /** As it was last saved or opened, to tell what has changed since; null if it has nothing to go back to. */
+  saved: { recipe: CharacterRecipe; name: string } | null;
+}
+
+/** Kept while the tab is closed, so a character half made is there on coming back. */
+let keptDraft: Draft | null = null;
+let keptPage: SettingsPage = 'body';
+
+const freeName = (models: readonly LoadedModelData[]): string => {
+  const taken = new Set(models.map((model) => model.name));
+  for (let number = 1; ; number += 1) {
+    const name = number === 1 ? 'Character' : `Character ${number}`;
+    if (!taken.has(`${name}${FILE_ENDING}`)) return name;
+  }
+};
+
+const newDraft = (body: 'female' | 'male', models: readonly LoadedModelData[]): Draft => {
+  const recipe = startingRecipe(body);
+  const name = freeName(models);
+  return { recipe, modelId: null, name, saved: { recipe, name } };
+};
+
+/** Starts a new character from a woman or a man. */
+const NewCharacter: React.FC<{ onStart: (body: 'female' | 'male') => void }> = ({ onStart }) => {
+  const anchor = useRef<HTMLButtonElement>(null);
+  const [open, setOpen] = useState(false);
+  const start = (body: 'female' | 'male') => {
+    setOpen(false);
+    onStart(body);
+  };
+  return (
+    <>
+      <IconButton ref={anchor} label="New character" active={open} onClick={() => setOpen((value) => !value)}><UserPlusIcon size={14} /></IconButton>
+      <Popover anchor={anchor} open={open} onClose={() => setOpen(false)} placement="bottom-start" width={200} label="New character">
+        <p className="px-3 pb-1.5 pt-2.5 text-2xs text-ink-3">Start from</p>
+        <div className="flex flex-col pb-1.5">
+          <button type="button" onClick={() => start('female')} className="flex h-8 items-center gap-2 px-3 text-left text-xs text-ink-2 hover:bg-white/5 hover:text-ink"><PersonIcon size={13} /> A woman</button>
+          <button type="button" onClick={() => start('male')} className="flex h-8 items-center gap-2 px-3 text-left text-xs text-ink-2 hover:bg-white/5 hover:text-ink"><PersonIcon size={13} /> A man</button>
+        </div>
+      </Popover>
+    </>
+  );
+};
+
+/** The character creator: shape a person, dress them, and add them to the project as a rigged model. */
+export const CharacterCreator: React.FC = () => {
+  const { models, isLoading, importModelWithOptions, reimportModel, updateModel } = useScene();
+  const left = usePanelWidth('character.list', 216, 170, 360);
+  const right = usePanelWidth('character.settings', 300, 260, 460);
+
+  const [kit, setKit] = useState<CharacterKit | null>(null);
+  const [kitProblem, setKitProblem] = useState<string | null>(null);
+  const [kitAttempt, setKitAttempt] = useState(0);
+  useEffect(() => {
+    let live = true;
+    setKitProblem(null);
+    loadCharacterKit().then(
+      (loaded) => { if (live) setKit(loaded); },
+      (error: unknown) => { if (live) setKitProblem(error instanceof Error ? error.message : 'The character parts could not be loaded.'); },
+    );
+    return () => { live = false; };
+  }, [kitAttempt]);
+
+  const [draft, setDraft] = useState<Draft>(() => keptDraft ?? newDraft('female', models));
+  useEffect(() => { keptDraft = draft; }, [draft]);
+  const [page, setPage] = useState<SettingsPage>(keptPage);
+  const [view, setView] = useState<CharacterView>(PAGE_VIEW[keptPage]);
+  const choosePage = (next: SettingsPage) => {
+    keptPage = next;
+    setPage(next);
+    setView(PAGE_VIEW[next]);
+  };
+
+  const [lighting, setLighting] = useState<StageLighting>('studio');
+  const [floor, setFloor] = useState(true);
+  const [turntable, setTurntable] = useState(false);
+  const [frameSignal, setFrameSignal] = useState(0);
+  const [saving, setSaving] = useState(false);
+  const [message, setMessage] = useState<string | null>(null);
+
+  // The character as shown.
+  const [figure, setFigure] = useState<CharacterFigure | null>(null);
+  useEffect(() => {
+    if (!kit) return undefined;
+    const made = new CharacterFigure(kit, textureUrl);
+    setFigure(made);
+    return () => {
+      made.dispose();
+      setFigure(null);
+    };
+  }, [kit]);
+  const [heightCm, setHeightCm] = useState<number | null>(null);
+  useEffect(() => {
+    if (!figure) return;
+    figure.update(draft.recipe);
+    setHeightCm(Math.round(figure.height() * 100));
+  }, [figure, draft.recipe]);
+
+  // A face movement shown while the face page is open.
+  const [movement, setMovement] = useState<string | null>(null);
+  const [movementAmount, setMovementAmount] = useState(1);
+  useEffect(() => { if (page !== 'face') setMovement(null); }, [page]);
+  useEffect(() => { figure?.setExpression(movement, movementAmount); }, [figure, movement, movementAmount]);
+
+  const characters = useMemo(
+    () => models.filter((model) => model.category !== 'Animation' && isCharacterModel(model.object)).sort((a, b) => a.name.localeCompare(b.name)),
+    [models],
+  );
+  const model = draft.modelId ? models.find((candidate) => candidate.id === draft.modelId) ?? null : null;
+
+  // A character whose model has left the project (deleted, or another project opened) is a new one again.
+  useEffect(() => {
+    if (draft.modelId && !model && !isLoading && !saving) setDraft((current) => (current.modelId === draft.modelId ? { ...current, modelId: null, saved: null } : current));
+  }, [draft.modelId, isLoading, model, saving]);
+
+  const dirty = !draft.saved || draft.name !== draft.saved.name || !sameRecipe(draft.recipe, draft.saved.recipe);
+
+  const leaveDraft = async (): Promise<boolean> => !dirty || appConfirm(
+    draft.modelId ? 'Leave this character without saving?' : 'Leave this new character without adding it?',
+    { message: draft.modelId ? 'Its changes since it was saved will be lost.' : 'It is not in the project yet, so it will be lost.', acceptLabel: 'Leave it', danger: true },
+  );
+
+  const startNew = async (body: 'female' | 'male') => {
+    if (!(await leaveDraft())) return;
+    setMessage(null);
+    setMovement(null);
+    setDraft(newDraft(body, models));
+  };
+
+  const open = async (character: LoadedModelData) => {
+    if (character.id === draft.modelId || !kit) return;
+    if (!(await leaveDraft())) return;
+    const recipe = recipeOfModel(kit, character.object);
+    if (!recipe) {
+      setMessage(`The settings ${shownName(character)} was made with could not be read.`);
+      return;
+    }
+    setMessage(null);
+    setMovement(null);
+    setDraft({ recipe, modelId: character.id, name: shownName(character), saved: { recipe, name: shownName(character) } });
+  };
+
+  // A new character's model, once its import has put it in the project.
+  const [adopting, setAdopting] = useState<{ fileName: string; before: ReadonlySet<string>; recipe: CharacterRecipe; name: string } | null>(null);
+  useEffect(() => {
+    if (!adopting) return;
+    const added = models.find((candidate) => candidate.name === adopting.fileName && !adopting.before.has(candidate.id));
+    if (added) {
+      setDraft((current) => ({ ...current, modelId: added.id, saved: { recipe: adopting.recipe, name: adopting.name } }));
+    }
+    setAdopting(null);
+  }, [adopting, models]);
+
+  const save = async () => {
+    if (!kit || saving) return;
+    const name = cleanName(draft.name);
+    if (!name) {
+      setMessage('Give the character a name first.');
+      return;
+    }
+    const fileName = `${name}${FILE_ENDING}`;
+    if (models.some((candidate) => candidate.id !== draft.modelId && candidate.name === fileName)) {
+      setMessage(`Another model in the project is already called ${name}.`);
+      return;
+    }
+    const lease = editorSession.captureReady();
+    if (!lease) {
+      setMessage('The project is still opening. Save again in a moment.');
+      return;
+    }
+    // What is saved is the character as it is now, whatever changes while it is being made.
+    const { recipe, modelId } = draft;
+    setSaving(true);
+    setMessage(null);
+    try {
+      const glb = await buildCharacterGlb(kit, recipe, { urlOf: textureUrl });
+      if (!editorSession.isSameSession(lease)) throw new Error('Another project was opened while the character was being made, so it was not saved.');
+      const file = new File([glb], fileName, { type: 'model/gltf-binary' });
+      if (modelId) {
+        const saved = await reimportModel(modelId, file, undefined, [], 'Character');
+        if (!saved) return;
+        // Renamed after its new file is in: the reimport keeps the name the model had.
+        if (models.find((candidate) => candidate.id === modelId)?.name !== fileName) await updateModel(modelId, { name: fileName });
+        setDraft((current) => (current.modelId === modelId ? { ...current, name, saved: { recipe, name } } : current));
+      } else {
+        const before = new Set(models.map((candidate) => candidate.id));
+        await importModelWithOptions(file, CHARACTER_IMPORT, 'Character');
+        setAdopting({ fileName, before, recipe, name });
+      }
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : 'The character could not be saved.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const frame = useCallback(() => setFrameSignal((value) => value + 1), []);
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (isTyping(event.target) || event.ctrlKey || event.metaKey || event.altKey) return;
+      if (event.key.toLowerCase() === 'f') frame();
+      else if (event.key.toLowerCase() === 't') setTurntable((value) => !value);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [frame]);
+
+  const status = saving
+    ? 'Making the model'
+    : draft.modelId
+      ? (dirty ? 'Changes not saved' : 'Saved in the project')
+      : 'Not in the project yet';
+
+  return (
+    <div className="flex h-full w-full overflow-hidden bg-ground text-ink">
+      <aside style={{ width: left.width }} className="flex shrink-0 flex-col bg-panel">
+        <PanelTitle actions={<NewCharacter onStart={(body) => void startNew(body)} />}>Characters</PanelTitle>
+        <div className="min-h-0 flex-1 overflow-y-auto py-1">
+          {!draft.modelId && (
+            <div aria-current className="flex h-9 w-full items-center gap-2 bg-accent/15 px-3 text-ink">
+              <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-sm bg-well"><PersonIcon size={13} className="text-ink-3" /></span>
+              <span className="min-w-0 flex-1 truncate text-xs">{cleanName(draft.name) || 'New character'}</span>
+              <span title="Not in the project yet" className="h-1.5 w-1.5 shrink-0 rounded-full bg-accent" />
+            </div>
+          )}
+          {characters.map((character) => {
+            const current = character.id === draft.modelId;
+            return (
+              <button
+                key={character.id}
+                type="button"
+                aria-current={current || undefined}
+                onClick={() => void open(character)}
+                className={`flex h-9 w-full items-center gap-2 px-3 text-left transition-colors duration-75 ${current ? 'bg-accent/15 text-ink' : 'text-ink-2 hover:bg-white/5 hover:text-ink'}`}
+              >
+                <span className="flex h-7 w-7 shrink-0 items-center justify-center overflow-hidden rounded-sm bg-well">
+                  {character.thumbnail ? <img src={character.thumbnail} alt="" draggable={false} className="h-full w-full object-cover" /> : <PersonIcon size={13} className="text-ink-3" />}
+                </span>
+                <span className="min-w-0 flex-1 truncate text-xs">{shownName(character)}</span>
+                {current && dirty && <span title="Changes not saved" className="h-1.5 w-1.5 shrink-0 rounded-full bg-accent" />}
+              </button>
+            );
+          })}
+          {characters.length === 0 && draft.modelId === null && (
+            <p className="px-3 py-3 text-2xs leading-4 text-ink-3">Characters you add to the project are listed here, to open and change again.</p>
+          )}
+        </div>
+      </aside>
+      <PanelEdge side="left" width={left.width} onResize={left.setWidth} onDone={left.save} label="Resize the characters panel" />
+
+      <main className="flex min-w-0 flex-1 flex-col gap-px">
+        <div className="relative min-h-0 flex-1 overflow-hidden">
+          {figure ? (
+            <>
+              <CharacterStage figure={figure} view={view} lighting={lighting} floor={floor} turntable={turntable} frameSignal={frameSignal} />
+              <div role="toolbar" aria-label="View" className="absolute right-2 top-2 flex items-center gap-0.5 rounded bg-ground/80 p-0.5">
+                <Segmented label="Look at" value={view} onChange={setView} options={VIEWS} className="!bg-transparent" />
+                <span className="mx-0.5 h-4 w-px bg-line" />
+                <Segmented label="Lighting" value={lighting} onChange={setLighting} options={LIGHTING_OPTIONS} className="!bg-transparent" />
+                <span className="mx-0.5 h-4 w-px bg-line" />
+                <IconButton label="Floor" active={floor} onClick={() => setFloor((value) => !value)}><GridIcon size={14} /></IconButton>
+                <IconButton label="Turntable" shortcut="T" active={turntable} onClick={() => setTurntable((value) => !value)}><RotateIcon size={14} /></IconButton>
+                <IconButton label="Frame the character" shortcut="F" onClick={frame}><FrameIcon size={14} /></IconButton>
+              </div>
+            </>
+          ) : (
+            <div className="flex h-full flex-col items-center justify-center gap-2 bg-panel text-ink-3">
+              {kitProblem ? (
+                <>
+                  <WarningIcon size={24} className="text-bad" />
+                  <p className="max-w-sm text-center text-xs">{kitProblem}</p>
+                  <Button size="sm" onClick={() => setKitAttempt((value) => value + 1)}>Try again</Button>
+                </>
+              ) : (
+                <>
+                  <Spinner className="text-accent" />
+                  <p className="text-xs">Loading the character parts</p>
+                </>
+              )}
+            </div>
+          )}
+        </div>
+
+        <div className="shrink-0 bg-panel">
+          {message && (
+            <div role="alert" className="flex items-start gap-2 border-b border-line bg-bad/10 px-3 py-1.5 text-2xs text-ink">
+              <WarningIcon size={13} className="mt-px shrink-0 text-bad" />
+              <span className="selectable min-w-0 flex-1">{message}</span>
+              <button type="button" aria-label="Dismiss" onClick={() => setMessage(null)} className="text-ink-3 hover:text-ink"><CrossIcon size={13} /></button>
+            </div>
+          )}
+          <div className="flex items-center gap-2 p-2">
+            <label htmlFor="character-name" className="shrink-0 pl-1 text-2xs text-ink-3">Name</label>
+            <TextInput
+              id="character-name"
+              value={draft.name}
+              maxLength={64}
+              onChange={(event) => { const name = event.target.value; setDraft((current) => ({ ...current, name })); }}
+              onKeyDown={(event) => { if (event.key === 'Enter') void save(); }}
+              className="!h-7 !w-56"
+            />
+            <span className="flex min-w-0 flex-1 items-center gap-1.5 truncate text-2xs text-ink-3">
+              {saving && <Spinner className="text-accent" />}
+              {status}
+            </span>
+            <Button variant="primary" size="lg" disabled={!kit || saving || (Boolean(draft.modelId) && !dirty)} onClick={() => void save()}>
+              {draft.modelId ? 'Save changes' : 'Add to project'}
+            </Button>
+          </div>
+        </div>
+      </main>
+
+      <PanelEdge side="right" width={right.width} onResize={right.setWidth} onDone={right.save} label="Resize the settings panel" />
+      <aside style={{ width: right.width }} className="flex shrink-0 flex-col bg-panel">
+        <div className="flex h-8 shrink-0 items-center border-b border-line px-2">
+          <Segmented label="Settings" value={page} onChange={choosePage} options={PAGES} />
+        </div>
+        <div className="min-h-0 flex-1 overflow-y-auto">
+          {kit && (
+            <CharacterSettings
+              kit={kit}
+              recipe={draft.recipe}
+              onChange={(recipe) => setDraft((current) => ({ ...current, recipe }))}
+              page={page}
+              heightCm={heightCm}
+              movement={movement}
+              onMovement={setMovement}
+              movementAmount={movementAmount}
+              onMovementAmount={setMovementAmount}
+            />
+          )}
+        </div>
+      </aside>
+    </div>
+  );
+};

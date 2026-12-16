@@ -1,0 +1,426 @@
+/**
+ * The character creator's body kit, data/character/body.kit (made by scripts/character/buildKit.mjs):
+ * the points of one body and its surface, a skeleton placed by those points and how strongly each
+ * bone moves each point, the shapes that change the body, and the add-ons (eyes, teeth, brows, hair,
+ * clothes) fitted over it. A shape is unpacked the first time it is used. loadKit.ts fetches the kit.
+ *
+ * Lengths in the kit are decimetres, Y up, with the body facing +Z and its left at +X.
+ */
+
+const KIT_MAGIC = 'AVCK';
+const KIT_VERSION = 1;
+
+interface Section { at: number; bytes: number }
+
+interface SurfaceManifest {
+  corners: Section;
+  uvs: Section;
+  triangles: Section;
+  cornerCount: number;
+  triangleCount: number;
+  wideIndices: boolean;
+}
+
+interface BoneManifest { name: string; parent: number; head: number[]; tail: number[] }
+interface ShapeManifest { name: string; at: number; bytes: number; relative?: number }
+
+/** The two ends of a slider, as shapes; a one-way slider has only `more`. */
+export interface SliderEnds { less?: number; more?: number }
+
+/** A detail slider: one pair of shapes, or a pair for each side of the body. */
+export interface KitSlider extends SliderEnds {
+  id: string;
+  group: string;
+  left?: SliderEnds;
+  right?: SliderEnds;
+}
+
+/** A movement of the face, as one shape for each of the three ancestries the body blends. */
+export interface KitExpression { id: string; african: number; asian: number; caucasian: number }
+
+export type KitItemKind = 'eyes' | 'teeth' | 'tongue' | 'eyebrows' | 'eyelashes' | 'hair' | 'clothes';
+export type KitItemSlot = 'outfit' | 'shoes' | 'hat';
+
+export interface KitMaterial {
+  /** Picture names (see `textureUrl`). A hair picture holds only its strands' light; brows and lashes have only coverage. */
+  texture?: string;
+  alpha?: string;
+  normal?: string;
+  mode: 'opaque' | 'mask' | 'blend';
+  doubleSided?: boolean;
+  roughness?: number;
+}
+
+interface ItemManifest extends SurfaceManifest {
+  id: string;
+  kind: KitItemKind;
+  label: string;
+  slot?: KitItemSlot;
+  fits?: 'male' | 'female';
+  depth: number;
+  vertexCount: number;
+  anchors: Section;
+  scales: Record<'x' | 'y' | 'z', [number, number, number] | null>;
+  hidden?: Section;
+  offSkin?: Section;
+  offSkinCount?: number;
+  underCloth?: Section;
+  underClothCount?: number;
+  thumb?: Section;
+  material: KitMaterial;
+}
+
+interface EyeColourManifest { id: string; label: string; texture: string; thumb: Section }
+
+interface KitManifest {
+  version: number;
+  shapeStep: number;
+  fitStep: number;
+  uvStep: number;
+  clearStep: number;
+  hairShadeMean: number;
+  vertexCount: number;
+  bodyVertexCount: number;
+  basePositions: Section;
+  body: SurfaceManifest;
+  bones: BoneManifest[];
+  weights: { bones: Section; values: Section };
+  shapes: ShapeManifest[];
+  shapeData: Section;
+  sliders: KitSlider[];
+  expressions: KitExpression[];
+  skins: Record<string, string>;
+  eyeColours: EyeColourManifest[];
+  items: ItemManifest[];
+  textures: Record<string, number>;
+}
+
+/** A surface: its corners (each on one vertex, with a place on its pictures) and its triangles. */
+export interface KitSurface {
+  /** The vertex each corner sits on: a kit vertex for the body, an add-on vertex for an add-on. */
+  corners: Uint16Array;
+  /** Two per corner, with v = 0 at the top of a picture. */
+  uvs: Float32Array;
+  triangles: Uint16Array | Uint32Array;
+}
+
+export interface KitBone {
+  /** As the rig names it ("Hips", "LeftForeArm"). */
+  name: string;
+  parent: number;
+  /** The kit vertices whose middle is the bone's start, and its end. */
+  head: Uint16Array;
+  tail: Uint16Array;
+}
+
+/** How far apart two kit vertices are along one axis now, against `length` when the add-on was made. */
+export interface KitScale { from: number; to: number; length: number }
+
+/**
+ * Pairs that keep cloth outside the skin. Each entry is a vertex, a triangle of three vertices on the other surface
+ * (wound to face the way the skin does), the weights of the place on that triangle the vertex is measured against,
+ * and the least gap between them along the triangle's facing, in decimetres: the gap they had on the body the add-on
+ * was made for, or less.
+ */
+export interface KitClearance {
+  vertices: Uint32Array;
+  corners: Uint32Array;
+  weights: Float32Array;
+  gaps: Float32Array;
+}
+
+/**
+ * Skin kept under the cloth: pairs as KitClearance, from body vertices to add-on triangles, with each gap measured along
+ * the skin's own facing. `skin` holds two body vertices per entry that make with its vertex a triangle of the skin
+ * round it, wound outward.
+ */
+export interface KitSkinClearance extends KitClearance {
+  skin: Uint32Array;
+}
+
+export interface KitItem {
+  id: string;
+  kind: KitItemKind;
+  /** The name people see. */
+  label: string;
+  slot?: KitItemSlot;
+  /** The body an outfit was made for; it fits any. */
+  fits?: 'male' | 'female';
+  /** Draw order among see-through add-ons: higher draws later. */
+  depth: number;
+  vertexCount: number;
+  /** For each add-on vertex, three kit vertices, their weights and an offset in decimetres. */
+  anchorVertices: Uint16Array;
+  anchorWeights: Float32Array;
+  anchorOffsets: Float32Array;
+  /** Per axis, what an offset along it is scaled by. */
+  scales: readonly [KitScale | null, KitScale | null, KitScale | null];
+  surface: KitSurface;
+  /** First and last body vertex of each run the add-on covers, so the body under it is not drawn. */
+  hiddenRuns: Uint16Array | null;
+  /** Add-on vertices, each kept out from the skin triangle nearest it (kit vertices). */
+  offSkin: KitClearance | null;
+  /** Skin vertices (kit vertices), each kept in under the add-on triangle over it (add-on vertices). */
+  underCloth: KitSkinClearance | null;
+  /** A small preview picture, if it has one. */
+  thumbUrl: string | null;
+  material: KitMaterial;
+}
+
+export interface KitEyeColour { id: string; label: string; texture: string; thumbUrl: string }
+
+/** A shape: the kit vertices it moves (in order) and how far, three numbers each, in decimetres. */
+export interface SparseShape {
+  vertices: Uint16Array;
+  offsets: Float32Array;
+}
+
+/** Reads unsigned LEB128 numbers, and signed ones written as their zigzag form. */
+class VarintReader {
+  at = 0;
+  private readonly bytes: Uint8Array;
+
+  constructor(bytes: Uint8Array) {
+    this.bytes = bytes;
+  }
+
+  next(): number {
+    let value = 0;
+    let scale = 1;
+    let byte: number;
+    do {
+      byte = this.bytes[this.at];
+      this.at += 1;
+      value += (byte & 0x7f) * scale;
+      scale *= 128;
+    } while (byte & 0x80);
+    return value;
+  }
+
+  signed(): number {
+    const zigzag = this.next();
+    return zigzag % 2 ? -(zigzag + 1) / 2 : zigzag / 2;
+  }
+}
+
+/** Columns of `count` whole numbers each; a column marked in `deltas` holds changes from the number before. */
+const readColumns = (bytes: Uint8Array, count: number, deltas: readonly boolean[]): Int32Array[] => {
+  const reader = new VarintReader(bytes);
+  return deltas.map((delta) => {
+    const column = new Int32Array(count);
+    let previous = 0;
+    for (let at = 0; at < count; at += 1) {
+      const value = delta ? previous + reader.signed() : reader.signed();
+      column[at] = value;
+      previous = value;
+    }
+    return column;
+  });
+};
+
+/** A shape as written: the vertices it moves and its whole steps along x, y and z for each. */
+const readShapeSteps = (bytes: Uint8Array): { vertices: Uint32Array; steps: Int32Array } => {
+  const reader = new VarintReader(bytes);
+  const count = reader.next();
+  const vertices = new Uint32Array(count);
+  let previous = -1;
+  for (let at = 0; at < count; at += 1) {
+    previous += reader.next() + 1;
+    vertices[at] = previous;
+  }
+  const steps = new Int32Array(count * 3);
+  for (let axis = 0; axis < 3; axis += 1) {
+    for (let at = 0; at < count; at += 1) steps[at * 3 + axis] = reader.signed();
+  }
+  return { vertices, steps };
+};
+
+/** The sum of two shapes' steps; each lists its vertices in order. */
+const addShapeSteps = (a: { vertices: Uint32Array; steps: Int32Array }, b: { vertices: Uint32Array; steps: Int32Array }): { vertices: Uint32Array; steps: Int32Array } => {
+  const vertices: number[] = [];
+  const steps: number[] = [];
+  let i = 0;
+  let j = 0;
+  while (i < a.vertices.length || j < b.vertices.length) {
+    const fromA = j >= b.vertices.length || (i < a.vertices.length && a.vertices[i] <= b.vertices[j]);
+    const fromB = i >= a.vertices.length || (j < b.vertices.length && b.vertices[j] <= a.vertices[i]);
+    const vertex = fromA ? a.vertices[i] : b.vertices[j];
+    let x = 0;
+    let y = 0;
+    let z = 0;
+    if (fromA) {
+      x += a.steps[i * 3];
+      y += a.steps[i * 3 + 1];
+      z += a.steps[i * 3 + 2];
+      i += 1;
+    }
+    if (fromB) {
+      x += b.steps[j * 3];
+      y += b.steps[j * 3 + 1];
+      z += b.steps[j * 3 + 2];
+      j += 1;
+    }
+    if (x || y || z) {
+      vertices.push(vertex);
+      steps.push(x, y, z);
+    }
+  }
+  return { vertices: Uint32Array.from(vertices), steps: Int32Array.from(steps) };
+};
+
+export class CharacterKit {
+  readonly vertexCount: number;
+  /** Kit vertices below this are the body's own; the rest are helpers add-ons and bones are placed by. */
+  readonly bodyVertexCount: number;
+  /** Three per kit vertex, in decimetres. */
+  readonly basePositions: Float32Array;
+  readonly body: KitSurface;
+  readonly bones: readonly KitBone[];
+  /** Four bones and four weights (out of 255) per kit vertex. */
+  readonly weightBones: Uint8Array;
+  readonly weightValues: Uint8Array;
+  readonly sliders: readonly KitSlider[];
+  readonly expressions: readonly KitExpression[];
+  /** Skin picture names by "{light|dark}-{young|old}-{female|male}". */
+  readonly skins: Readonly<Record<string, string>>;
+  readonly eyeColours: readonly KitEyeColour[];
+  readonly items: readonly KitItem[];
+  /** The average light of a hair picture's strands, which a hair colour is scaled against. */
+  readonly hairShadeMean: number;
+  private readonly shapeIndex: Map<string, number>;
+  private readonly shapeSteps: number;
+  private readonly shapeManifests: readonly ShapeManifest[];
+  private readonly shapeBytes: Uint8Array;
+  private readonly shapes = new Map<number, SparseShape>();
+  private readonly itemsById: Map<string, KitItem>;
+
+  constructor(buffer: ArrayBuffer) {
+    const head = new DataView(buffer, 0, 12);
+    const magic = String.fromCharCode(head.getUint8(0), head.getUint8(1), head.getUint8(2), head.getUint8(3));
+    if (magic !== KIT_MAGIC) throw new Error('The character kit is damaged.');
+    if (head.getUint32(4, true) !== KIT_VERSION) throw new Error('The character kit is from another version of Auvra.');
+    const jsonLength = head.getUint32(8, true);
+    const manifest = JSON.parse(new TextDecoder().decode(new Uint8Array(buffer, 12, jsonLength))) as KitManifest;
+    const base = 12 + jsonLength + ((8 - ((12 + jsonLength) % 8)) % 8);
+    const bytes = (section: Section) => new Uint8Array(buffer, base + section.at, section.bytes);
+    const floats = (section: Section) => new Float32Array(buffer, base + section.at, section.bytes / 4);
+    const shorts = (section: Section) => new Uint16Array(buffer, base + section.at, section.bytes / 2);
+    const surface = (part: SurfaceManifest): KitSurface => {
+      const [u, v] = readColumns(bytes(part.uvs), part.cornerCount, [true, true]);
+      const uvs = new Float32Array(part.cornerCount * 2);
+      for (let corner = 0; corner < part.cornerCount; corner += 1) {
+        uvs[corner * 2] = u[corner] * manifest.uvStep;
+        uvs[corner * 2 + 1] = v[corner] * manifest.uvStep;
+      }
+      return {
+        corners: shorts(part.corners),
+        uvs,
+        triangles: part.wideIndices ? new Uint32Array(buffer, base + part.triangles.at, part.triangles.bytes / 4) : shorts(part.triangles),
+      };
+    };
+    const pictureUrl = (section: Section) => URL.createObjectURL(new Blob([bytes(section)], { type: 'image/jpeg' }));
+
+    this.vertexCount = manifest.vertexCount;
+    this.bodyVertexCount = manifest.bodyVertexCount;
+    this.basePositions = floats(manifest.basePositions);
+    this.body = surface(manifest.body);
+    this.bones = manifest.bones.map((bone) => ({
+      name: bone.name.replace(/^mixamorig:/, ''),
+      parent: bone.parent,
+      head: Uint16Array.from(bone.head),
+      tail: Uint16Array.from(bone.tail),
+    }));
+    this.weightBones = bytes(manifest.weights.bones);
+    this.weightValues = bytes(manifest.weights.values);
+    this.sliders = manifest.sliders;
+    this.expressions = manifest.expressions;
+    this.skins = manifest.skins;
+    this.eyeColours = manifest.eyeColours.map((colour) => ({ id: colour.id, label: colour.label, texture: colour.texture, thumbUrl: pictureUrl(colour.thumb) }));
+    this.hairShadeMean = manifest.hairShadeMean;
+    this.shapeSteps = manifest.shapeStep;
+    this.shapeManifests = manifest.shapes;
+    this.shapeBytes = bytes(manifest.shapeData);
+    this.shapeIndex = new Map(manifest.shapes.map((shape, index) => [shape.name, index]));
+    this.items = manifest.items.map((item): KitItem => {
+      const [v0, v1, v2, w0, w1, w2, x, y, z] = readColumns(bytes(item.anchors), item.vertexCount, [true, true, true, false, false, false, false, false, false]);
+      const anchorVertices = new Uint16Array(item.vertexCount * 3);
+      const anchorWeights = new Float32Array(item.vertexCount * 3);
+      const anchorOffsets = new Float32Array(item.vertexCount * 3);
+      for (let vertex = 0; vertex < item.vertexCount; vertex += 1) {
+        anchorVertices.set([v0[vertex], v1[vertex], v2[vertex]], vertex * 3);
+        anchorWeights.set([w0[vertex] * manifest.fitStep, w1[vertex] * manifest.fitStep, w2[vertex] * manifest.fitStep], vertex * 3);
+        anchorOffsets.set([x[vertex] * manifest.fitStep, y[vertex] * manifest.fitStep, z[vertex] * manifest.fitStep], vertex * 3);
+      }
+      const scale = (value: [number, number, number] | null): KitScale | null => (value ? { from: value[0], to: value[1], length: value[2] } : null);
+      /** Pairs as the kit writes them: the vertex, its two skin vertices if `withSkin`, the triangle, the weights and the gap. */
+      const clearance = (section: Section | undefined, count: number | undefined, withSkin: boolean): KitSkinClearance | null => {
+        if (!section || !count) return null;
+        const ids = withSkin ? 6 : 4;
+        const columns = readColumns(bytes(section), count, Array.from({ length: ids + 4 }, (_, at) => at < ids));
+        const [vertex, a, b, c, wa, wb, wc, gap] = [columns[0], ...columns.slice(ids - 3)];
+        const pairs: KitSkinClearance = {
+          vertices: Uint32Array.from(vertex),
+          skin: new Uint32Array(withSkin ? count * 2 : 0),
+          corners: new Uint32Array(count * 3),
+          weights: new Float32Array(count * 3),
+          gaps: new Float32Array(count),
+        };
+        for (let entry = 0; entry < count; entry += 1) {
+          if (withSkin) pairs.skin.set([columns[1][entry], columns[2][entry]], entry * 2);
+          pairs.corners.set([a[entry], b[entry], c[entry]], entry * 3);
+          pairs.weights.set([wa[entry] * manifest.clearStep, wb[entry] * manifest.clearStep, wc[entry] * manifest.clearStep], entry * 3);
+          pairs.gaps[entry] = gap[entry] * manifest.clearStep;
+        }
+        return pairs;
+      };
+      return {
+        id: item.id,
+        kind: item.kind,
+        label: item.label,
+        ...(item.slot ? { slot: item.slot } : {}),
+        ...(item.fits ? { fits: item.fits } : {}),
+        depth: item.depth,
+        vertexCount: item.vertexCount,
+        anchorVertices,
+        anchorWeights,
+        anchorOffsets,
+        scales: [scale(item.scales.x), scale(item.scales.y), scale(item.scales.z)],
+        surface: surface(item),
+        hiddenRuns: item.hidden ? shorts(item.hidden) : null,
+        offSkin: clearance(item.offSkin, item.offSkinCount, false),
+        underCloth: clearance(item.underCloth, item.underClothCount, true),
+        thumbUrl: item.thumb ? pictureUrl(item.thumb) : null,
+        material: item.material,
+      };
+    });
+    this.itemsById = new Map(this.items.map((item) => [item.id, item]));
+  }
+
+  /** The shape with this name ("macrodetails/universal-female-young-averagemuscle-averageweight"), if the kit has it. */
+  shapeNamed(name: string): number | undefined {
+    return this.shapeIndex.get(name);
+  }
+
+  item(id: string | null | undefined): KitItem | null {
+    return id ? this.itemsById.get(id) ?? null : null;
+  }
+
+  /** A shape, unpacked on first use and kept. */
+  shape(index: number): SparseShape {
+    const known = this.shapes.get(index);
+    if (known) return known;
+    const manifest = this.shapeManifests[index];
+    const own = readShapeSteps(this.shapeBytes.subarray(manifest.at, manifest.at + manifest.bytes));
+    // Some shapes are stored as their difference from a close relative, which is stored whole.
+    let whole = own;
+    if (manifest.relative !== undefined) {
+      const relative = this.shapeManifests[manifest.relative];
+      whole = addShapeSteps(own, readShapeSteps(this.shapeBytes.subarray(relative.at, relative.at + relative.bytes)));
+    }
+    const offsets = new Float32Array(whole.steps.length);
+    for (let at = 0; at < offsets.length; at += 1) offsets[at] = whole.steps[at] * this.shapeSteps;
+    const shape: SparseShape = { vertices: Uint16Array.from(whole.vertices), offsets };
+    this.shapes.set(index, shape);
+    return shape;
+  }
+}
