@@ -273,7 +273,7 @@ const turnSideOnBones = (joints: RigJoint[]): void => {
 };
 
 /** Gives each joint its turn: Y along the bone to its first child, Z leaning its bone's way. An end joint turns as its parent does. */
-const turnBones = (joints: RigJoint[]): void => {
+export const turnBones = (joints: RigJoint[]): void => {
   joints.forEach((joint, index) => {
     const child = joints.find((other, at) => at > index && other.parent === index);
     if (!child) {

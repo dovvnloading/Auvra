@@ -1,0 +1,116 @@
+import { DEFAULT_MACROS, isOneWay, type BodyMacros } from './body';
+import type { CharacterKit, KitItemKind, KitItemSlot } from './kit';
+
+/**
+ * Everything the creator knows about one character. A character's model carries its recipe, so the
+ * creator can open the model again and carry on where it left off.
+ */
+export interface CharacterRecipe {
+  version: 1;
+  macros: BodyMacros;
+  /** Detail slider values by slider id; a slider left out is at 0. */
+  details: Record<string, number>;
+  /** 0 the lightest skin, 1 the darkest. */
+  skinTone: number;
+  eyeColour: string;
+  /** As #rrggbb. Brows and lashes take it too. */
+  hairColour: string;
+  hair: string | null;
+  brows: string | null;
+  lashes: string | null;
+  outfit: string | null;
+  shoes: string | null;
+  hat: string | null;
+}
+
+export const RECIPE_VERSION = 1;
+
+/** The add-ons a recipe chooses, by what they are. */
+export type RecipeItemKey = 'hair' | 'brows' | 'lashes' | 'outfit' | 'shoes' | 'hat';
+
+export const RECIPE_ITEM_KINDS: Readonly<Record<RecipeItemKey, { kind: KitItemKind; slot?: KitItemSlot }>> = {
+  hair: { kind: 'hair' },
+  brows: { kind: 'eyebrows' },
+  lashes: { kind: 'eyelashes' },
+  outfit: { kind: 'clothes', slot: 'outfit' },
+  shoes: { kind: 'clothes', slot: 'shoes' },
+  hat: { kind: 'clothes', slot: 'hat' },
+};
+
+/** A starting character of each kind. */
+export const startingRecipe = (body: 'female' | 'male'): CharacterRecipe => ({
+  version: RECIPE_VERSION,
+  macros: { ...DEFAULT_MACROS, gender: body === 'female' ? 0 : 1 },
+  details: {},
+  skinTone: 0.15,
+  eyeColour: 'brown',
+  hairColour: body === 'female' ? '#4a3123' : '#2e2119',
+  hair: body === 'female' ? 'hair-long-straight' : 'hair-short-tousled',
+  brows: body === 'female' ? 'brows-3' : 'brows-1',
+  lashes: body === 'female' ? 'lashes-2' : 'lashes-1',
+  outfit: body === 'female' ? 'clothes-fitted-tee-jeans' : 'clothes-white-tee-jeans',
+  shoes: 'clothes-white-trainers',
+  hat: null,
+});
+
+const clamp = (value: unknown, low: number, high: number, fallback: number): number => (
+  typeof value === 'number' && Number.isFinite(value) ? Math.min(high, Math.max(low, value)) : fallback
+);
+
+const HEX_COLOUR = /^#[0-9a-f]{6}$/i;
+
+/**
+ * A recipe as this kit can make it, from what was stored (perhaps by another version): settings
+ * clamped to their ranges, unknown sliders and add-ons dropped. Throws if it is not a recipe at all.
+ */
+export const readRecipe = (kit: CharacterKit, stored: unknown): CharacterRecipe => {
+  if (!stored || typeof stored !== 'object') throw new Error('This model holds no character recipe.');
+  const source = stored as Partial<Record<keyof CharacterRecipe, unknown>>;
+  const fallback = startingRecipe('male');
+  const storedMacros = (source.macros && typeof source.macros === 'object' ? source.macros : {}) as Partial<Record<keyof BodyMacros, unknown>>;
+  const macros = Object.fromEntries((Object.keys(DEFAULT_MACROS) as (keyof BodyMacros)[]).map((key) => [key, clamp(storedMacros[key], 0, 1, DEFAULT_MACROS[key])])) as unknown as BodyMacros;
+  const details: Record<string, number> = {};
+  const storedDetails = (source.details && typeof source.details === 'object' ? source.details : {}) as Record<string, unknown>;
+  for (const slider of kit.sliders) {
+    const value = clamp(storedDetails[slider.id], isOneWay(slider) ? 0 : -1, 1, 0);
+    if (value) details[slider.id] = value;
+  }
+  const itemOf = (key: RecipeItemKey): string | null => {
+    const id = source[key];
+    if (id === null) return null;
+    const item = typeof id === 'string' ? kit.item(id) : null;
+    const { kind, slot } = RECIPE_ITEM_KINDS[key];
+    return item && item.kind === kind && item.slot === slot ? item.id : fallback[key];
+  };
+  const eyeColour = typeof source.eyeColour === 'string' && kit.eyeColours.some((colour) => colour.id === source.eyeColour) ? source.eyeColour : fallback.eyeColour;
+  return {
+    version: RECIPE_VERSION,
+    macros,
+    details,
+    skinTone: clamp(source.skinTone, 0, 1, fallback.skinTone),
+    eyeColour,
+    hairColour: typeof source.hairColour === 'string' && HEX_COLOUR.test(source.hairColour) ? source.hairColour.toLowerCase() : fallback.hairColour,
+    hair: itemOf('hair'),
+    brows: itemOf('brows'),
+    lashes: itemOf('lashes'),
+    outfit: itemOf('outfit'),
+    shoes: itemOf('shoes'),
+    hat: itemOf('hat'),
+  };
+};
+
+/** The add-ons a recipe wears, eyes, teeth and tongue always among them. */
+export const wornItemIds = (recipe: CharacterRecipe): string[] => [
+  'eyes', 'teeth', 'tongue',
+  ...[recipe.brows, recipe.lashes, recipe.hair, recipe.outfit, recipe.shoes, recipe.hat].filter((id): id is string => !!id),
+];
+
+/** Whether two recipes make the same character. */
+export const sameRecipe = (a: CharacterRecipe, b: CharacterRecipe): boolean => {
+  if ((Object.keys(DEFAULT_MACROS) as (keyof BodyMacros)[]).some((key) => a.macros[key] !== b.macros[key])) return false;
+  for (const id of new Set([...Object.keys(a.details), ...Object.keys(b.details)])) {
+    if ((a.details[id] ?? 0) !== (b.details[id] ?? 0)) return false;
+  }
+  return a.skinTone === b.skinTone && a.eyeColour === b.eyeColour && a.hairColour === b.hairColour
+    && (Object.keys(RECIPE_ITEM_KINDS) as RecipeItemKey[]).every((key) => a[key] === b[key]);
+};
