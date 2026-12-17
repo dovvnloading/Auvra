@@ -566,14 +566,14 @@ export const EnvironmentSidebar: React.FC<EnvironmentSidebarProps> = ({
             <div className="flex border-b border-gray-800 bg-gray-900">
                 <button
                     onClick={() => setActiveTab('assets')}
-                    className={`flex-1 py-2 text-2xs font-bold transition-colors border-b-2 ${activeTab === 'assets' ? 'border-green-500 text-white' : 'border-transparent text-gray-500 hover:text-gray-300'}`}
+                    className={`flex-1 py-2 text-2xs font-bold transition-colors border-b-2 ${activeTab === 'assets' ? 'border-green-500 text-white' : 'border-transparent text-ink-2 hover:text-gray-300'}`}
                     title="Browse models to place"
                 >
                     Browser
                 </button>
                 <button
                     onClick={() => setActiveTab('outliner')}
-                    className={`flex-1 py-2 text-2xs font-bold transition-colors border-b-2 ${activeTab === 'outliner' ? 'border-green-500 text-white' : 'border-transparent text-gray-500 hover:text-gray-300'}`}
+                    className={`flex-1 py-2 text-2xs font-bold transition-colors border-b-2 ${activeTab === 'outliner' ? 'border-green-500 text-white' : 'border-transparent text-ink-2 hover:text-gray-300'}`}
                     title="View hierarchy of placed objects"
                 >
                     Outliner
@@ -589,7 +589,7 @@ export const EnvironmentSidebar: React.FC<EnvironmentSidebarProps> = ({
                         placeholder={activeTab === 'assets' ? "Filter assets..." : "Search hierarchy..."}
                         value={search}
                         onChange={(e) => setSearch(e.target.value)}
-                        className="w-full bg-gray-900 border border-gray-700 rounded-md py-1.5 pl-8 pr-4 text-xs text-gray-300 focus:outline-none focus:border-green-500 transition-colors placeholder-gray-600"
+                        className="w-full bg-gray-900 border border-gray-700 rounded-md py-1.5 pl-8 pr-4 text-xs text-gray-300 focus:outline-none focus:border-green-500 transition-colors placeholder-ink-2"
                     />
                 </div>
             </div>
@@ -622,7 +622,7 @@ export const EnvironmentSidebar: React.FC<EnvironmentSidebarProps> = ({
 
                         {/* Special Actors */}
                         <div className="mt-2">
-                            <div className="text-2xs text-gray-500 font-bold px-1 mb-1">Logic Actors</div>
+                            <div className="text-2xs text-ink-2 font-bold px-1 mb-1">Logic Actors</div>
                             <div
                                 onClick={handleAddPlayerStart}
                                 className="flex items-center gap-3 px-3 py-2.5 rounded-md cursor-pointer transition-all border border-transparent hover:bg-gray-800 hover:text-white text-gray-400 group"
@@ -699,7 +699,7 @@ export const EnvironmentSidebar: React.FC<EnvironmentSidebarProps> = ({
                         <div className="h-px bg-gray-800 my-2 mx-1" />
 
                         {filteredModels.length === 0 && (
-                            <div className="text-center py-8 text-gray-600 text-xs italic px-4">
+                            <div className="text-center py-8 text-ink-2 text-xs italic px-4">
                                 No environment assets found. Import 'Prop' or 'Environment' types.
                             </div>
                         )}
@@ -726,7 +726,7 @@ export const EnvironmentSidebar: React.FC<EnvironmentSidebarProps> = ({
                                 </div>
                                 <div className="min-w-0 flex-1">
                                     <div className={`text-xs font-bold truncate ${selectedModelId === m.id ? 'text-white' : 'text-gray-400'}`}>{m.name}</div>
-                                    <div className="text-2xs text-gray-600 ">{m.category}</div>
+                                    <div className="text-2xs text-ink-2 ">{m.category}</div>
                                 </div>
                             </div>
                         ))}
@@ -736,20 +736,20 @@ export const EnvironmentSidebar: React.FC<EnvironmentSidebarProps> = ({
                 {/* --- OUTLINER TAB --- */}
                 {activeTab === 'outliner' && (
                     <>
-                        <div className="flex items-center gap-2 px-2 py-1 text-2xs font-bold text-gray-500 ">
+                        <div className="flex items-center gap-2 px-2 py-1 text-2xs font-bold text-ink-2 ">
                             <LayersIcon size={10} />
                             <span>{searchTerm ? `${matchCount} of ${levelObjects.length}` : levelObjects.length} Objects</span>
                             {selectedIds.size > 1 && <span className="ml-auto text-blue-400 normal-case">{selectedIds.size} selected</span>}
                         </div>
 
                         {levelObjects.length === 0 && (
-                            <div className="text-center py-8 text-gray-600 text-xs italic px-4">
+                            <div className="text-center py-8 text-ink-2 text-xs italic px-4">
                                 Level is empty. Switch to Browser to paint assets.
                             </div>
                         )}
 
                         {levelObjects.length > 0 && rows.length === 0 && (
-                            <div className="text-center py-8 text-gray-600 text-xs italic px-4">
+                            <div className="text-center py-8 text-ink-2 text-xs italic px-4">
                                 No objects match "{search.trim()}".
                             </div>
                         )}
@@ -868,7 +868,7 @@ export const EnvironmentSidebar: React.FC<EnvironmentSidebarProps> = ({
 
                         {/* Root drop zone: dropping here (or on empty list space) unparents the dragged objects. */}
                         {draggingIds.length > 0 && (
-                            <div className={`mt-1 flex items-center justify-center gap-1.5 rounded border border-dashed py-2 text-2xs ${isRootDropActive ? 'border-green-500/60 text-green-300' : 'border-gray-700 text-gray-500'}`}>
+                            <div className={`mt-1 flex items-center justify-center gap-1.5 rounded border border-dashed py-2 text-2xs ${isRootDropActive ? 'border-green-500/60 text-green-300' : 'border-gray-700 text-ink-2'}`}>
                                 <CornerLeftUpIcon size={10} /> Drop here to move to root
                             </div>
                         )}

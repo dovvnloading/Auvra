@@ -164,3 +164,188 @@ describe('ContentBrowser audio previews', () => {
         expect(screen.queryByText('Playing preview')).not.toBeInTheDocument();
     });
 });
+
+describe('ContentBrowser recovery and keyboard navigation', () => {
+    beforeEach(() => resetScene());
+    afterEach(() => vi.restoreAllMocks());
+
+    const nav = () => within(screen.getByRole('navigation', { name: 'Content folders' }));
+    const search = () => screen.getByPlaceholderText('Search...');
+
+    it('distinguishes first-use library and an empty nested folder with direct creation', () => {
+        resetScene({ models: [], textures: [] });
+        render(<ContentBrowser />);
+        expect(screen.getByText('Your library is empty')).toBeInTheDocument();
+        fireEvent.click(screen.getByRole('button', { name: 'Create folder' }));
+        const input = screen.getByRole('textbox', { name: 'New folder name' });
+        fireEvent.change(input, { target: { value: 'Props' } });
+        fireEvent.keyDown(input, { key: 'Enter' });
+        fireEvent.click(nav().getByRole('button', { name: 'Props' }));
+        expect(screen.getByText('This folder is empty')).toBeInTheDocument();
+        expect(nav().getByRole('button', { name: 'Props' })).toHaveAttribute('aria-current', 'location');
+        fireEvent.click(screen.getByRole('button', { name: 'Create folder' }));
+        expect(screen.getByRole('textbox', { name: 'New folder name' })).toHaveFocus();
+    });
+
+    it('clears search and category without navigating away from the current folder', () => {
+        render(<ContentBrowser />);
+        fireEvent.click(nav().getByRole('button', { name: 'Characters' }));
+        fireEvent.click(screen.getByRole('button', { name: 'Audio' }));
+        expect(screen.getByText('No matching assets')).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'Open folder Enemies' })).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'Audio' })).toHaveAttribute('aria-pressed', 'true');
+        fireEvent.change(search(), { target: { value: 'absent' } });
+        fireEvent.click(screen.getByRole('button', { name: 'Clear search and filters' }));
+        expect(search()).toHaveValue('');
+        expect(search()).toHaveFocus();
+        expect(screen.getByRole('button', { name: 'All' })).toHaveAttribute('aria-pressed', 'true');
+        expect(nav().getByRole('button', { name: 'Characters' })).toHaveAttribute('aria-current', 'location');
+        expect(screen.getByText('Knight.fbx')).toBeInTheDocument();
+        expect(screen.queryByText('Crate.glb')).not.toBeInTheDocument();
+    });
+
+    it('offers independent reset actions for search and category', () => {
+        render(<ContentBrowser />);
+        fireEvent.click(screen.getByRole('button', { name: 'Audio' }));
+        fireEvent.click(screen.getByRole('button', { name: 'Reset category filter' }));
+        expect(screen.getByText('Crate.glb')).toBeInTheDocument();
+        fireEvent.change(search(), { target: { value: 'absent' } });
+        fireEvent.click(screen.getByRole('button', { name: 'Clear search' }));
+        expect(screen.getByText('Crate.glb')).toBeInTheDocument();
+        fireEvent.change(search(), { target: { value: 'crate' } });
+        fireEvent.click(screen.getByRole('button', { name: 'Clear search field' }));
+        expect(search()).toHaveValue('');
+        expect(search()).toHaveFocus();
+    });
+
+    it('offers eligible blueprint creation and distinguishes filtered existing blueprints', () => {
+        const view = render(<ContentBrowser />);
+        fireEvent.click(screen.getByRole('button', { name: 'Blueprints' }));
+        expect(screen.getByText('No blueprints created yet')).toBeInTheDocument();
+        fireEvent.click(screen.getByRole('button', { name: 'Create character blueprint' }));
+        fireEvent.click(screen.getByRole('button', { name: 'Create enemy blueprint' }));
+        expect(scene.addBlueprint).toHaveBeenCalledWith('Player Character');
+        expect(scene.addBlueprint).toHaveBeenCalledWith('Enemy Controller');
+        scene.isCreatingPlayerBlueprint = true;
+        view.rerender(<ContentBrowser />);
+        expect(screen.getByRole('button', { name: 'Create character blueprint' })).toBeDisabled();
+        scene.blueprints = [{ id: 'bp1', name: 'Hero', type: 'Player Character' }];
+        view.rerender(<ContentBrowser />);
+        fireEvent.change(search(), { target: { value: 'absent' } });
+        expect(screen.getByText('No matching blueprints')).toBeInTheDocument();
+        expect(screen.queryByText('No blueprints created yet')).not.toBeInTheDocument();
+        fireEvent.click(screen.getByRole('button', { name: 'Clear search' }));
+        expect(screen.getByText('Hero')).toBeInTheDocument();
+    });
+
+    it('opens native folder buttons and restores focus when collapsing a focused branch', () => {
+        render(<ContentBrowser />);
+        const branch = nav().getByRole('button', { name: 'Collapse Characters' });
+        const nested = nav().getByRole('button', { name: 'Characters/Enemies' });
+        expect(nested.tagName).toBe('BUTTON');
+        nested.focus();
+        fireEvent.click(nested);
+        expect(nested).toHaveAttribute('aria-current', 'location');
+        expect(screen.getByText('Skin.png')).toBeInTheDocument();
+        fireEvent.click(branch);
+        expect(branch).toHaveAttribute('aria-expanded', 'false');
+        expect(branch).toHaveFocus();
+        expect(nav().queryByRole('button', { name: 'Characters/Enemies' })).not.toBeInTheDocument();
+        fireEvent.click(branch);
+        expect(nav().getByRole('button', { name: 'Characters/Enemies' })).toHaveAttribute('aria-current', 'location');
+    });
+
+    it('shows empty-folder deletion on focus and moves focus to the parent before removal', () => {
+        render(<ContentBrowser />);
+        fireEvent.click(nav().getByRole('button', { name: 'Characters' }));
+        fireEvent.click(screen.getByRole('button', { name: 'Folder' }));
+        const input = screen.getByRole('textbox', { name: 'New folder name' });
+        fireEvent.change(input, { target: { value: 'Empty' } });
+        fireEvent.keyDown(input, { key: 'Enter' });
+        fireEvent.click(nav().getByRole('button', { name: 'Characters/Empty' }));
+        const remove = nav().getByRole('button', { name: 'Delete empty folder Empty' });
+        remove.focus();
+        expect(remove).toHaveClass('group-focus-within:opacity-100');
+        fireEvent.click(remove);
+        expect(nav().queryByRole('button', { name: 'Characters/Empty' })).not.toBeInTheDocument();
+        expect(nav().getByRole('button', { name: 'Characters' })).toHaveFocus();
+        expect(nav().getByRole('button', { name: 'Characters' })).toHaveAttribute('aria-current', 'location');
+        expect(nav().queryByRole('button', { name: 'Delete empty folder Characters' })).not.toBeInTheDocument();
+    });
+
+    it('focuses an available import action and restores focus on Escape; no skeletal target is explained', () => {
+        render(<ContentBrowser />);
+        const trigger = screen.getByRole('button', { name: 'Import' });
+        trigger.focus();
+        fireEvent.click(trigger);
+        const group = within(screen.getByRole('group', { name: 'Import asset type' }));
+        expect(trigger).toHaveAttribute('aria-expanded', 'true');
+        expect(group.getByRole('button', { name: 'Character' })).toHaveFocus();
+        expect(group.getByRole('button', { name: /Animation.*Select skeletal model/ })).toBeDisabled();
+        fireEvent.keyDown(group.getByRole('button', { name: 'Character' }), { key: 'Escape' });
+        expect(trigger).toHaveFocus();
+        expect(trigger).toHaveAttribute('aria-expanded', 'false');
+        expect(screen.queryByRole('group', { name: 'Import asset type' })).not.toBeInTheDocument();
+        fireEvent.click(trigger);
+        fireEvent.pointerDown(search());
+        expect(trigger).toHaveAttribute('aria-expanded', 'false');
+    });
+
+    it('keeps native input mounted, handles cancellation, and routes selected files by category', async () => {
+        const clicks: HTMLInputElement[] = [];
+        vi.spyOn(HTMLInputElement.prototype, 'click').mockImplementation(function (this: HTMLInputElement) { clicks.push(this); });
+        render(<ContentBrowser />);
+        const trigger = screen.getByRole('button', { name: 'Import' });
+        const choose = (name: string) => {
+            fireEvent.click(trigger);
+            const action = within(screen.getByRole('group', { name: 'Import asset type' })).getByRole('button', { name });
+            expect(action.tagName).toBe('BUTTON');
+            fireEvent.click(action);
+            expect(trigger).toHaveFocus();
+            expect(trigger).toHaveAttribute('aria-expanded', 'false');
+            const input = clicks.at(-1)!;
+            expect(input).toBeInTheDocument();
+            expect(input.multiple).toBe(true);
+            return input;
+        };
+        const cancelled = choose('Texture');
+        expect(cancelled.accept).toContain('.png');
+        fireEvent.change(cancelled, { target: { files: [] } });
+        expect(scene.addTexture).not.toHaveBeenCalled();
+        const textures = [new File(['a'], 'a.png'), new File(['b'], 'b.png')];
+        const textureInput = choose('Texture');
+        await act(async () => { fireEvent.change(textureInput, { target: { files: textures } }); });
+        expect(scene.addTexture).toHaveBeenCalledTimes(2);
+        expect(scene.addTexture).toHaveBeenCalledWith(textures[0]);
+        expect(scene.addTexture).toHaveBeenCalledWith(textures[1]);
+        const audio = new File(['a'], 'clip.wav');
+        const audioInput = choose('Audio');
+        expect(audioInput.accept).toBe('audio/*');
+        await act(async () => { fireEvent.change(audioInput, { target: { files: [audio] } }); });
+        expect(scene.addAudio).toHaveBeenCalledWith(audio);
+        const characterInput = choose('Character');
+        expect(characterInput.accept).toContain('.fbx');
+        const character = new File(['model'], 'hero.fbx');
+        await act(async () => { fireEvent.change(characterInput, { target: { files: [character] } }); });
+        expect(scene.addModel).toHaveBeenCalledWith(character, 'Character');
+    });
+
+    it('enables animation import for the selected skeletal model and routes clips to that target', async () => {
+        const hero = model('hero', 'Hero.fbx');
+        hero.object.add(new THREE.Bone());
+        resetScene({ models: [hero], selectedModelId: 'hero' });
+        const clicks: HTMLInputElement[] = [];
+        vi.spyOn(HTMLInputElement.prototype, 'click').mockImplementation(function (this: HTMLInputElement) { clicks.push(this); });
+        render(<ContentBrowser />);
+        fireEvent.click(screen.getByRole('button', { name: 'Import' }));
+        const animation = within(screen.getByRole('group', { name: 'Import asset type' })).getByRole('button', { name: /Animation.*Hero.fbx/ });
+        expect(animation).toBeEnabled();
+        fireEvent.click(animation);
+        expect(clicks).toHaveLength(1);
+        expect(clicks[0].accept).toBe('.fbx');
+        const clip = new File(['clip'], 'walk.fbx');
+        await act(async () => { fireEvent.change(clicks[0], { target: { files: [clip] } }); });
+        expect(scene.addAnimations).toHaveBeenCalledWith([clip], 'hero');
+        expect(scene.selectModel).toHaveBeenCalledWith('hero');
+    });
+});
