@@ -179,6 +179,7 @@ export const BlendStateConfig: React.FC<BlendStateConfigProps> = ({
                             value={node.blendParamX}
                             onChange={(val) => updateState({ blendParamX: val })}
                             options={blendParamOptions}
+                            label="X axis"
                         />
                     </div>
                     {!is1D && (
@@ -188,6 +189,7 @@ export const BlendStateConfig: React.FC<BlendStateConfigProps> = ({
                                 value={node.blendParamY}
                                 onChange={(val) => updateState({ blendParamY: val })}
                                 options={blendParamOptions}
+                                label="Y axis"
                             />
                         </div>
                     )}

@@ -849,7 +849,7 @@ const Workspace: React.FC<{
                 {isOutput && (
                     <div className="space-y-1">
                         <span className="text-2xs text-ink-2">Channel</span>
-                        <Select value={String(single.params.channel)} options={OUTPUT_CHANNELS.map((channel) => ({ value: channel, label: OUTPUT_CHANNEL_LABELS[channel] }))}
+                        <Select label="Channel" value={String(single.params.channel)} options={OUTPUT_CHANNELS.map((channel) => ({ value: channel, label: OUTPUT_CHANNEL_LABELS[channel] }))}
                             onChange={(value) => changeNode({ ...single, params: { ...single.params, channel: value } })} className="w-full" />
                     </div>
                 )}
@@ -932,7 +932,7 @@ const Workspace: React.FC<{
                 {!isOutput && (
                     <div className="space-y-1.5 border-t border-line pt-2">
                         <div className="text-2xs font-semibold text-ink-2">Size, bit depth, tiling and seed</div>
-                        <Select value={sizeMode} options={[{ value: 'input', label: 'Follow its input' }, { value: 'graph', label: 'Follow the graph' }, { value: 'absolute', label: 'Fixed size' }]}
+                        <Select label="Size" value={sizeMode} options={[{ value: 'input', label: 'Follow its input' }, { value: 'graph', label: 'Follow the graph' }, { value: 'absolute', label: 'Fixed size' }]}
                             onChange={(mode) => changeNode({ ...single, size: { mode, w: mode === 'absolute' ? graph.size.w : 0, h: mode === 'absolute' ? graph.size.h : 0 } })} className="w-full" />
                         <div className="grid grid-cols-[auto_1fr_auto_1fr] items-center gap-1.5">
                             <span className="text-2xs text-ink-3">Width</span>
@@ -942,7 +942,7 @@ const Workspace: React.FC<{
                         </div>
                         <Segmented value={String(single.precision ?? 'auto')} options={[{ value: 'auto', label: 'Input', hint: 'As its inputs keep it' }, { value: 'graph', label: 'Graph', hint: 'The graph\'s bit depth' }, { value: '8', label: '8-bit', hint: 'Steps of 1/255, as a picture keeps them' }, { value: '16', label: 'Half', hint: '16-bit floating point: fine steps for heights and masks' }, { value: '32', label: 'Full', hint: '32-bit floating point: exact, and four times the memory of 8-bit' }]}
                             onChange={(value) => changeNode({ ...single, precision: value === 'auto' ? undefined : value === 'graph' ? 'graph' : Number(value) as 8 | 16 | 32 })} label="Bit depth" />
-                        <Select value={single.tiling ?? (definition.inputs.length ? 'input' : 'graph')}
+                        <Select label="Tiling" value={single.tiling ?? (definition.inputs.length ? 'input' : 'graph')}
                             options={[
                                 ...(definition.inputs.length ? [{ value: 'input', label: 'Tiles as its input does' }] : []),
                                 { value: 'graph', label: 'Tiles as the graph does' },
@@ -950,7 +950,7 @@ const Workspace: React.FC<{
                             ]}
                             onChange={(value) => { const { tiling: _old, ...rest } = single; changeNode(value === (definition.inputs.length ? 'input' : 'graph') ? rest : { ...rest, tiling: value as NonNullable<TexGraphNode['tiling']> }); }} className="w-full" />
                         {definition.params.some((param) => param.key === 'seed') && (
-                            <Select value={single.seedFrom ?? 'graph'} options={[{ value: 'graph', label: 'Its seed mixed with the graph\'s' }, { value: 'input', label: 'Its seed mixed with its input\'s' }, { value: 'fixed', label: 'Its own seed alone' }]}
+                            <Select label="Seed" value={single.seedFrom ?? 'graph'} options={[{ value: 'graph', label: 'Its seed mixed with the graph\'s' }, { value: 'input', label: 'Its seed mixed with its input\'s' }, { value: 'fixed', label: 'Its own seed alone' }]}
                                 onChange={(value) => { const { seedFrom: _old, ...rest } = single; changeNode(value === 'graph' ? rest : { ...rest, seedFrom: value as 'input' | 'fixed' }); }} className="w-full" />
                         )}
                         {state && <p className="text-2xs text-ink-3">{state.width} × {state.height}{state.tiling ? `, ${state.tiling === 'none' ? 'not tiling' : `tiling ${TILING_MODES.find(([mode]) => mode === state.tiling)?.[1].toLowerCase()}`}` : ''}, drawn in {state.milliseconds < 1 ? 'under 1' : Math.round(state.milliseconds)} ms</p>}
@@ -959,7 +959,7 @@ const Workspace: React.FC<{
                 {shownOptions(definition).length > 1 && (
                     <div className="space-y-1">
                         <span className="text-2xs text-ink-2">Shown in 2D</span>
-                        <Select value={viewedOutput ?? shownOptions(definition)[0].value} options={shownOptions(definition)}
+                        <Select label="Shown in 2D" value={viewedOutput ?? shownOptions(definition)[0].value} options={shownOptions(definition)}
                             onChange={(value) => { setViewed(single.id); setViewedOutput(String(value)); }} className="w-full" />
                     </div>
                 )}
@@ -1043,10 +1043,10 @@ const Workspace: React.FC<{
                     <button aria-label="Another seed" title="Another seed" onClick={() => update({ ...graph, seed: Math.floor(Math.random() * 1000) }, true)} className="rounded p-1 text-ink-2 hover:bg-white/5 hover:text-ink"><DiceIcon size={13} /></button>
                 </div>
                 <span className="text-2xs text-ink-2">Tiling</span>
-                <Select value={graph.tiling ?? 'both'} options={TILING_MODES.map(([value, label]) => ({ value, label }))}
+                <Select label="Graph tiling" value={graph.tiling ?? 'both'} options={TILING_MODES.map(([value, label]) => ({ value, label }))}
                     onChange={(value) => { const { tiling: _old, ...rest } = graph; update(value === 'both' ? rest : { ...rest, tiling: value as TilingMode }, true); }} className="w-[140px]" />
                 <span className="text-2xs text-ink-2">Bit depth (nodes set to the graph's)</span>
-                <Select value={graph.precision ?? 0} options={[{ value: 0, label: 'By kind' }, { value: 8, label: '8-bit' }, { value: 16, label: 'Half float' }, { value: 32, label: 'Full float' }]}
+                <Select label="Graph bit depth" value={graph.precision ?? 0} options={[{ value: 0, label: 'By kind' }, { value: 8, label: '8-bit' }, { value: 16, label: 'Half float' }, { value: 32, label: 'Full float' }]}
                     onChange={(value) => { const { precision: _old, ...rest } = graph; update(value ? { ...rest, precision: Number(value) as 8 | 16 | 32 } : rest, true); }} className="w-[140px]" />
                 <span className="text-2xs text-ink-2" title="The size the picture stands for in the world. Normal from height, Height from normal, Curvature, Ambient occlusion from height and Emboss measure slopes per metre of it, so the same heights make the same bumps at any picture size.">Size in the world (metres)</span>
                 <div className="flex items-center gap-1">
@@ -1070,12 +1070,12 @@ const Workspace: React.FC<{
                             <span className="text-2xs text-ink-2" title="Its time comes round after this long, so the animation meets up with itself: it tiles in time.">Loop (seconds)</span>
                             <DraftNumber label="Loop length in seconds" value={animation.loop} limit={(value) => Math.max(0.1, Math.min(600, value))} onCommit={(loop) => change({ loop })} className="w-16" />
                             <span className="text-2xs text-ink-2">In the game</span>
-                            <Select value={animation.play} options={[{ value: 'flipbook', label: 'Plays a flipbook' }, { value: 'cook', label: 'Cooked as it plays' }]}
+                            <Select label="In the game" value={animation.play} options={[{ value: 'flipbook', label: 'Plays a flipbook' }, { value: 'cook', label: 'Cooked as it plays' }]}
                                 onChange={(play) => change({ play: play as GraphAnimation['play'] })} className="w-[140px]" />
                             {animation.play === 'flipbook' ? (
                                 <>
                                     <span className="text-2xs text-ink-2" title="Update material draws this many frames round the loop and lays them out on each picture, the whole at the pictures' size.">Frames</span>
-                                    <Select value={animation.frames} options={FLIPBOOK_FRAMES.map((frames) => ({ value: frames, label: `${frames} (${flipbookGrid(frames).columns} × ${flipbookGrid(frames).rows})` }))}
+                                    <Select label="Flipbook frames" value={animation.frames} options={FLIPBOOK_FRAMES.map((frames) => ({ value: frames, label: `${frames} (${flipbookGrid(frames).columns} × ${flipbookGrid(frames).rows})` }))}
                                         onChange={(frames) => change({ frames: Number(frames) })} className="w-[140px]" />
                                 </>
                             ) : (
@@ -1164,9 +1164,9 @@ const Workspace: React.FC<{
             {stored.baked && <CompressionBadge asset={materialLibrary.get(asset.id) ?? asset} />}
             <div className="grid grid-cols-[1fr_auto] items-center gap-x-2 gap-y-1.5">
                 <span className="text-2xs text-ink-2">{graph.size.w === graph.size.h ? 'Picture size' : 'Picture size (longest side)'}</span>
-                <Select value={stored.bakeSize} options={PICTURE_SIZES} onChange={(value) => change({ bakeSize: Number(value) })} className="w-32" />
+                <Select label="Picture size" value={stored.bakeSize} options={PICTURE_SIZES} onChange={(value) => change({ bakeSize: Number(value) })} className="w-32" />
                 <span className="text-2xs text-ink-2">Pictures</span>
-                <Select value={stored.layout} options={[{ value: 'engine', label: 'Packed (fewer)' }, { value: 'separate', label: 'One per channel' }]} onChange={(value) => change({ layout: value === 'separate' ? 'separate' : 'engine' })} className="w-32" />
+                <Select label="Pictures" value={stored.layout} options={[{ value: 'engine', label: 'Packed (fewer)' }, { value: 'separate', label: 'One per channel' }]} onChange={(value) => change({ layout: value === 'separate' ? 'separate' : 'engine' })} className="w-32" />
             </div>
             {graph.size.w !== graph.size.h && <p className="text-2xs text-ink-3">The pictures keep the graph's proportions: {2 ** outSize.w} × {2 ** outSize.h}.</p>}
             <p className="text-2xs leading-snug text-ink-3">Packed keeps occlusion, roughness and metallic in one picture's red, green and blue, which the engine reads in one go.</p>

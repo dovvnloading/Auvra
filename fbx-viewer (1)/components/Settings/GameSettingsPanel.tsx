@@ -324,7 +324,7 @@ export const GameSettingsPanel: React.FC<GameSettingsPanelProps> = ({ onClose })
             <Toggle label="Texture compression" checked={draft.quality.textureCompression} disabled={disabled} onChange={(textureCompression) => update((current) => ({ ...current, quality: { ...current.quality, textureCompression } }))} />
             <div className="block text-2xs text-gray-500" title="Materials made by texture graphs can draw with pictures the game makes from the graph, each object with its own seed and values; otherwise they draw with the pictures baked into the project.">
               Texture graph pictures
-              <Select value={draft.quality.textureGraphCooking} disabled={disabled} className="mt-1 w-full"
+              <Select label="Texture graph pictures" value={draft.quality.textureGraphCooking} disabled={disabled} className="mt-1 w-full"
                 options={[
                   { value: 'capable', label: 'Cook when the device can' },
                   { value: 'always', label: 'Always cook' },

@@ -56,7 +56,7 @@ export const PathPanel: React.FC<{
                     {path.style === 'text' && (
                         <>
                             <DraftText label="Text" value={path.text ?? ''} maxLength={500} allowEmpty placeholder="Text" onCommit={(text) => onChange({ ...path, text }, 'Change path text')} className="w-full" />
-                            <Select value={path.font ?? 'sans-serif'} options={PATH_FONTS.map((font) => ({ value: font, label: font }))} onChange={(font) => onChange({ ...path, font: String(font) }, 'Change path font')} className="w-full" />
+                            <Select label="Font" value={path.font ?? 'sans-serif'} options={PATH_FONTS.map((font) => ({ value: font, label: font }))} onChange={(font) => onChange({ ...path, font: String(font) }, 'Change path font')} className="w-full" />
                         </>
                     )}
                     {path.style === 'stitches' && (

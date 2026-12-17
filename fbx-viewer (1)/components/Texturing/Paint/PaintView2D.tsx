@@ -502,7 +502,7 @@ export const PaintView2D: React.FC<{
                 </label>
                 {session.part.tiles.length > 1 && (
                     <div className="w-28">
-                        <Select value={tile} options={session.part.tiles.map((each) => ({ value: each, label: `Tile ${each}` }))} onChange={(value) => setTile(Number(value))} className="w-full" />
+                        <Select label="UV tile" value={tile} options={session.part.tiles.map((each) => ({ value: each, label: `Tile ${each}` }))} onChange={(value) => setTile(Number(value))} className="w-full" />
                     </div>
                 )}
             </div>

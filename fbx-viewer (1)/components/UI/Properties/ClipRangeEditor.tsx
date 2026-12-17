@@ -663,6 +663,7 @@ export const ClipRangeEditor: React.FC<ClipRangeEditorProps> = ({ name, load, ra
                   value={take.id}
                   onChange={(value: string) => { setTakeId(value); setSelected(null); scrub(0); }}
                   options={source.takes.map((candidate) => ({ value: candidate.id, label: `${candidate.label} (${seconds(candidate.clip.duration)} s)` }))}
+                  label="Take"
                 />
               </div>
             )}

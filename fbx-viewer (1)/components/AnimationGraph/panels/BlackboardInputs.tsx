@@ -1,7 +1,7 @@
 import React from 'react';
 import { ArrowRightIcon, GamepadIcon, KeyboardIcon, PlusIcon, TrashIcon } from '../../UI/Icons';
 import { AnimationGraphData, InputBinding } from '../../../types';
-import { KeyRecorder } from '../KeyRecorder';
+import { KeyRecorder, formatKeyCode } from '../KeyRecorder';
 import { Select } from '../../UI/Select';
 import { appAlert } from '../../../utils/appDialogs';
 
@@ -82,6 +82,7 @@ export const BlackboardInputs: React.FC<BlackboardInputsProps> = ({ graph, model
                                     }}
                                     options={inputTypeOptions}
                                     className="w-24"
+                                    label={`${formatKeyCode(inp.key)} key trigger`}
                                 />
                                 
                                 <button 
@@ -106,6 +107,7 @@ export const BlackboardInputs: React.FC<BlackboardInputsProps> = ({ graph, model
                                             }}
                                             options={variableOptions}
                                             className="w-28"
+                                            label={`${formatKeyCode(inp.key)} key sets variable`}
                                         />
                                         <span className="text-2xs text-gray-500">=</span>
                                         <input 

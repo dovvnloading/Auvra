@@ -147,6 +147,7 @@ export const SkinPaintSection: React.FC<{ model: LoadedModelData; playback: Clip
               options={clipOptions}
               onChange={(name: string) => onAnimationSelect(model.animations.find((clip) => clip.name === name) ?? null)}
               className="min-w-0 flex-1"
+              label="Pose"
             />
             <IconButton label={isPlaying ? 'Pause' : 'Play'} disabled={!activeClip} onClick={onPlayPause}>
               {isPlaying ? <PauseIcon size={12} /> : <PlayIcon size={12} />}
