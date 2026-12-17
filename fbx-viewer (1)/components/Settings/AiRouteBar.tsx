@@ -33,6 +33,9 @@ export const AiRouteBar: React.FC<AiRouteBarProps> = ({ capability, label, onMod
   const [providerId, setProviderId] = useState('fal');
   const [message, setMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // The model being switched to, while the host saves it.
+  const [switching, setSwitching] = useState<ProviderModel | null>(null);
+  const choosing = useRef(false);
   const trigger = useRef<HTMLButtonElement>(null);
   const latestLoad = useRef(0);
 
@@ -92,15 +95,23 @@ export const AiRouteBar: React.FC<AiRouteBarProps> = ({ capability, label, onMod
     } finally { setBusy(false); }
   };
 
+  // One change at a time: the list is locked until the host has saved it. A failed change keeps the
+  // list open with the reason, and the bar shows what the host really has.
   const choose = async (model: ProviderModel) => {
-    setBusy(true); setMessage(null);
+    if (choosing.current) return;
+    choosing.current = true;
+    setBusy(true); setSwitching(model); setMessage(null);
     try {
       await hostProviderService.routeCapability(providerId, capability, model.id);
       setRoute({ providerId, modelId: model.id, model });
       setOpen(false);
     } catch (cause) {
       setMessage(cause instanceof Error ? cause.message : 'The model could not be chosen.');
-    } finally { setBusy(false); }
+      await loadRoute();
+    } finally {
+      choosing.current = false;
+      setBusy(false); setSwitching(null);
+    }
   };
 
   const close = useCallback(() => setOpen(false), []);
@@ -125,14 +136,15 @@ export const AiRouteBar: React.FC<AiRouteBarProps> = ({ capability, label, onMod
       <Popover anchor={trigger} open={open} onClose={close} placement={placement} width={380} label={label}>
         <div className="flex shrink-0 items-center gap-2 border-b border-line px-3 py-2">
           <span className="shrink-0 text-2xs text-ink-3">Provider</span>
-          <Select className="min-w-0 flex-1" placeholder="Provider" value={providerId} onChange={setProviderId} options={providers.map((item) => ({ value: item.id, label: item.name || item.id }))} />
+          <Select className="min-w-0 flex-1" placeholder="Provider" disabled={busy} value={providerId} onChange={setProviderId} options={providers.map((item) => ({ value: item.id, label: item.name || item.id }))} />
           {needsKey && (
             <Button variant="primary" size="sm" disabled={busy} onClick={() => void addKey()} icon={<KeyIcon size={11} />}>Add key</Button>
           )}
         </div>
+        {switching && <div role="status" className="shrink-0 px-3 pt-2 text-2xs text-ink-3">Switching to {switching.name || switching.id}…</div>}
         {message && <div role="alert" className="shrink-0 px-3 pt-2 text-2xs text-bad">{message}</div>}
         <div className="flex h-[360px] min-h-0 flex-col">
-          <ModelPicker providerId={providerId} capability={capability} value={route?.providerId === providerId ? route.modelId : undefined} onChoose={(model) => void choose(model)} />
+          <ModelPicker providerId={providerId} capability={capability} value={route?.providerId === providerId ? route.modelId : undefined} disabled={busy} onChoose={(model) => void choose(model)} />
         </div>
       </Popover>
     </>

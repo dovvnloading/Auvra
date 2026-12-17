@@ -292,11 +292,27 @@ export class HostProviderService {
     return this.getConfiguredRoute(capability);
   }
 
+  /** The route change in progress for each capability; a later one waits for it. */
+  private readonly routeChanges = new Map<ProviderCapability, Promise<void>>();
+
   /**
    * Puts a capability on one model of one provider, enabling it. A capability goes to one provider at a time, so any
-   * other that has it gives it up, and keeps its other routes.
+   * other that has it gives it up, and keeps its other routes. Changes for one capability run one after another, so a
+   * quick second choice cannot overtake the first. Nothing changes when the provider is not there, and if the new
+   * provider refuses its route, the routes taken off the others are put back, so the capability keeps the model it had.
    */
   async routeCapability(providerId: string, capability: ProviderCapability, modelId: string): Promise<void> {
+    const before = this.routeChanges.get(capability) ?? Promise.resolve();
+    const change = before.catch(() => undefined).then(() => this.changeRoute(providerId, capability, modelId));
+    this.routeChanges.set(capability, change);
+    try {
+      await change;
+    } finally {
+      if (this.routeChanges.get(capability) === change) this.routeChanges.delete(capability);
+    }
+  }
+
+  private async changeRoute(providerId: string, capability: ProviderCapability, modelId: string): Promise<void> {
     const providers = await this.listProviders();
     const statuses = await Promise.all(providers.map((provider) => this.getProviderStatus(provider.id)));
     const settingsOf = (status: ProviderDescriptor, routes: ProviderSettings['routes'], enabled: boolean): ProviderSettings => ({
@@ -307,15 +323,39 @@ export class HostProviderService {
       budgets: status.settings?.budgets ?? { perJobMicroUsd: 0, dailyMicroUsd: 0, monthlyMicroUsd: 0 },
     });
     const routesOf = (status: ProviderDescriptor) => (Array.isArray(status.settings?.routes) ? status.settings.routes : []);
-    for (const status of statuses) {
-      if (status.id === providerId || !status.settings?.enabled || !routesOf(status).some((route) => route.capability === capability)) continue;
-      await this.configure(status.id, settingsOf(status, routesOf(status).filter((route) => route.capability !== capability), true), status.settingsRevision ?? 0);
-    }
+    // Checked before anything changes.
     const target = statuses.find((status) => status.id === providerId);
     if (!target) throw new HostProviderError('The provider is not available.', 'provider_unavailable');
     const routes = [...routesOf(target).filter((route) => route.capability !== capability), { capability, modelId }];
-    // Whatever else this provider routes stays on, as turning it on is what was asked.
-    await this.configure(providerId, settingsOf(target, routes, true), target.settingsRevision ?? 0);
+    const movedOff: ProviderDescriptor[] = [];
+    try {
+      for (const status of statuses) {
+        if (status.id === providerId || !status.settings?.enabled || !routesOf(status).some((route) => route.capability === capability)) continue;
+        await this.configure(status.id, settingsOf(status, routesOf(status).filter((route) => route.capability !== capability), true), status.settingsRevision ?? 0);
+        movedOff.push(status);
+      }
+      // Whatever else this provider routes stays on, as turning it on is what was asked.
+      await this.configure(providerId, settingsOf(target, routes, true), target.settingsRevision ?? 0);
+    } catch (error) {
+      // Put the capability back where it was. Only the routes are restored, over the provider's settings as they
+      // are now, so a change made to them meanwhile (budgets, confirmation) stays.
+      const notRestored: string[] = [];
+      for (const status of movedOff) {
+        try {
+          const now = await this.getProviderStatus(status.id);
+          await this.configure(status.id, settingsOf(now, routesOf(status), true), now.settingsRevision ?? 0);
+        } catch (restoreError) {
+          frontendDiagnostics.failure('provider_route_restore_failed', restoreError);
+          notRestored.push(providers.find((provider) => provider.id === status.id)?.name || status.id);
+        }
+        this.notifyProviderChanged(status.id);
+      }
+      if (notRestored.length) {
+        const reason = error instanceof Error ? error.message : 'The model could not be chosen.';
+        throw new HostProviderError(`${reason} The model used before could not be put back on ${notRestored.join(', ')}, so nothing is chosen now: pick a model again.`, error instanceof HostProviderError ? error.code : undefined);
+      }
+      throw error;
+    }
     routes.forEach((route) => { this.configuredModels[route.capability] = { providerId, modelId: route.modelId, route: target.route }; });
     this.notifyProviderChanged(providerId);
   }

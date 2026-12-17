@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { CrossIcon, LanguagesIcon, PlusIcon, ResetIcon, SaveIcon, SearchIcon, StarIcon, TrashIcon } from '../UI/Icons';
 import { useScene } from '../../context/SceneContext';
 import { useNativeProjectDocument } from '../../utils/useNativeProjectDocument';
+import { useDraftClose } from './DraftCloseBar';
 import {
   LOCALIZATION_DOCUMENT_ID,
   LocalizationDocument,
@@ -147,8 +148,8 @@ export const LocalizationPanel: React.FC<LocalizationPanelProps> = ({ onClose })
     setNewLocale('');
   };
 
-  const save = async () => {
-    if (disabled || !dirty || !writable) return;
+  const save = async (): Promise<boolean> => {
+    if (disabled || !dirty || !writable) return false;
     setSaving(true); setMessage(null); setFocusedRowKey(null);
     try {
       const settings = normalizeLocalizationSettings(draft);
@@ -157,17 +158,20 @@ export const LocalizationPanel: React.FC<LocalizationPanelProps> = ({ onClose })
       // Editor previews (HUD text keys) read the shared runtime store.
       localization.load(settings);
       setMessage('Localization saved to the project.');
+      return true;
     } catch (cause) {
       setMessage(cause instanceof Error ? cause.message : 'Localization could not be saved.');
+      return false;
     } finally { setSaving(false); }
   };
+  const { requestClose, bar: closeBar, closeTitle } = useDraftClose({ dirty, saving, save, canSave: writable && hydrated, onClose });
 
   return (
     <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/55 p-4" role="dialog" aria-modal="true" aria-label="Localization">
       <div className="flex w-full max-w-5xl max-h-[90vh] flex-col overflow-hidden rounded-xl border border-gray-700 bg-gray-900 shadow-2xl">
         <div className="flex items-center justify-between border-b border-gray-800 bg-gray-950 px-5 py-4">
           <div className="flex items-center gap-3"><LanguagesIcon size={18} className="text-blue-400" /><div><h2 className="text-sm font-bold text-white">Localization</h2><p className="text-2xs text-gray-500">String tables stored in the project · used by HUD text keys and t()</p></div></div>
-          <button type="button" onClick={onClose} className="rounded p-1 text-gray-500 hover:bg-gray-800 hover:text-white" aria-label="Close localization"><CrossIcon size={16} /></button>
+          <button type="button" onClick={requestClose} disabled={saving} title={closeTitle} className="rounded p-1 text-gray-500 hover:bg-gray-800 hover:text-white disabled:opacity-50" aria-label="Close localization"><CrossIcon size={16} /></button>
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto p-5 space-y-4">
           {!hydrated && (error ? (
@@ -291,10 +295,11 @@ export const LocalizationPanel: React.FC<LocalizationPanelProps> = ({ onClose })
 
           {hydrated && (message || error) && <div className="rounded border border-gray-700 bg-gray-950 p-3 text-xs text-gray-300">{message || error?.message}</div>}
         </div>
+        {closeBar}
         <div className="flex items-center justify-between gap-2 border-t border-gray-800 bg-gray-950 px-5 py-3">
           <button type="button" disabled={disabled || !dirty} onClick={() => { setMessage(null); setFocusedRowKey(null); baselineRef.current = JSON.stringify(stored); setDraft(stored); }} className="flex items-center gap-2 rounded border border-gray-700 px-3 py-1.5 text-xs text-gray-300 hover:bg-gray-800 disabled:opacity-50"><ResetIcon size={13} /> Revert</button>
           <div className="flex items-center gap-2">
-            <button type="button" onClick={onClose} className="rounded px-3 py-1.5 text-xs text-gray-400 hover:bg-gray-800 hover:text-white">Close</button>
+            <button type="button" onClick={requestClose} disabled={saving} title={closeTitle} className="rounded px-3 py-1.5 text-xs text-gray-400 hover:bg-gray-800 hover:text-white disabled:opacity-50">Close</button>
             <button type="button" disabled={disabled || !dirty || !writable} onClick={() => void save()} className="flex items-center gap-2 rounded bg-blue-600 px-3 py-1.5 text-xs font-bold text-accent-ink hover:bg-blue-500 disabled:opacity-50" title={writable ? 'Save localization' : 'Open a writable project to save'}><SaveIcon size={13} /> {saving ? 'Saving…' : 'Save'}</button>
           </div>
         </div>

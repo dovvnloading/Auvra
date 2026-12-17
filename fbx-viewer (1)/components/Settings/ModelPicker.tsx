@@ -31,16 +31,17 @@ export const filterModels = (models: readonly ProviderModel[], search: string): 
   });
 };
 
-const ModelRow: React.FC<{ model: ProviderModel; note?: string; sample?: string; chosen: boolean; onChoose: (model: ProviderModel) => void }> = ({ model, note, sample, chosen, onChoose }) => {
+const ModelRow: React.FC<{ model: ProviderModel; note?: string; sample?: string; chosen: boolean; disabled?: boolean; onChoose: (model: ProviderModel) => void }> = ({ model, note, sample, chosen, disabled, onChoose }) => {
   const price = formatModelPrice(model);
   return (
     <li>
       <button
         type="button"
         onClick={() => onChoose(model)}
+        disabled={disabled}
         title={[model.id, model.description].filter(Boolean).join('\n')}
         aria-pressed={chosen}
-        className={`flex min-h-[28px] w-full items-center gap-2 px-3 py-1 text-left transition-colors duration-75 ${chosen ? 'bg-accent/15' : 'hover:bg-white/5'}`}
+        className={`flex min-h-[28px] w-full items-center gap-2 px-3 py-1 text-left transition-colors duration-75 disabled:cursor-wait disabled:opacity-60 ${chosen ? 'bg-accent/15' : 'hover:bg-white/5'}`}
       >
         {sample && <img src={sample} alt="" draggable={false} className="h-8 w-8 shrink-0 rounded-sm object-cover" />}
         <span className="min-w-0 flex-1">
@@ -58,11 +59,13 @@ interface ModelPickerProps {
   providerId: string;
   capability: ProviderCapability;
   value?: string;
+  /** While a choice is being saved: the rows cannot be chosen. */
+  disabled?: boolean;
   onChoose: (model: ProviderModel) => void;
 }
 
 /** A provider's models for a capability: a short list by purpose where there is one, and all of them to search and sort by price. */
-export const ModelPicker: React.FC<ModelPickerProps> = ({ providerId, capability, value, onChoose }) => {
+export const ModelPicker: React.FC<ModelPickerProps> = ({ providerId, capability, value, disabled = false, onChoose }) => {
   const [models, setModels] = useState<ProviderModel[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [search, setSearch] = useState('');
@@ -126,7 +129,7 @@ export const ModelPicker: React.FC<ModelPickerProps> = ({ providerId, capability
             return (
               <React.Fragment key={tier}>
                 <li role="presentation" className="px-3 pb-0.5 pt-1.5 text-2xs text-ink-3">{tier}</li>
-                {rows.map((pick) => <ModelRow key={pick.id} model={pick.model} note={pick.note} sample={modelSample(pick.id)} chosen={pick.id === value} onChoose={onChoose} />)}
+                {rows.map((pick) => <ModelRow key={pick.id} model={pick.model} note={pick.note} sample={modelSample(pick.id)} chosen={pick.id === value} disabled={disabled} onChoose={onChoose} />)}
               </React.Fragment>
             );
           })}
@@ -143,7 +146,7 @@ export const ModelPicker: React.FC<ModelPickerProps> = ({ providerId, capability
             )}
           </div>
           <ul className="min-h-0 flex-1 overflow-y-auto pb-1" aria-label="Models">
-            {matching.slice(0, ROWS_SHOWN).map((model) => <ModelRow key={model.id} model={model} chosen={model.id === value} onChoose={onChoose} />)}
+            {matching.slice(0, ROWS_SHOWN).map((model) => <ModelRow key={model.id} model={model} chosen={model.id === value} disabled={disabled} onChoose={onChoose} />)}
             {matching.length === 0 && <li className="px-3 py-3 text-center text-2xs text-ink-3">No model matches.</li>}
             {matching.length > ROWS_SHOWN && <li className="px-3 py-1.5 text-center text-2xs text-ink-3">{matching.length - ROWS_SHOWN} more: keep typing to narrow them down.</li>}
           </ul>

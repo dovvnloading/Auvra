@@ -361,3 +361,64 @@ describe('Game settings read failure', () => {
         expect(screen.getByRole('button', { name: /^Save/ })).toBeEnabled();
     });
 });
+
+describe('closing Game settings with unsaved changes', () => {
+    const closeButton = () => screen.getByRole('button', { name: 'Close' });
+
+    it('closes at once when nothing was changed', () => {
+        project.document = documentWith({ name: 'Arena' });
+        const onClose = vi.fn();
+        render(<GameSettingsPanel onClose={onClose} />);
+        fireEvent.click(screen.getByRole('button', { name: 'Close game settings' }));
+        expect(onClose).toHaveBeenCalledTimes(1);
+    });
+
+    it('asks before closing a changed draft, from X and from Close, and keeps editing on request', () => {
+        project.document = documentWith({ name: 'Arena' });
+        const onClose = vi.fn();
+        render(<GameSettingsPanel onClose={onClose} />);
+        typeName('Arena Deluxe');
+        fireEvent.click(screen.getByRole('button', { name: 'Close game settings' }));
+        expect(onClose).not.toHaveBeenCalled();
+        const keep = screen.getByRole('button', { name: 'Keep editing' });
+        expect(keep).toHaveFocus();
+        fireEvent.click(keep);
+        expect(screen.queryByRole('alertdialog', { name: 'Unsaved changes' })).not.toBeInTheDocument();
+        expect(nameField()).toHaveValue('Arena Deluxe');
+
+        fireEvent.click(closeButton());
+        expect(screen.getByRole('alertdialog', { name: 'Unsaved changes' })).toBeInTheDocument();
+        expect(onClose).not.toHaveBeenCalled();
+    });
+
+    it('discards the draft only when asked to', () => {
+        project.document = documentWith({ name: 'Arena' });
+        const onClose = vi.fn();
+        render(<GameSettingsPanel onClose={onClose} />);
+        typeName('Arena Deluxe');
+        fireEvent.click(closeButton());
+        fireEvent.click(screen.getByRole('button', { name: 'Discard changes' }));
+        expect(onClose).toHaveBeenCalledTimes(1);
+        expect(project.writes).toEqual([]);
+    });
+
+    it('saves and closes, and stays open with the draft when that save fails', async () => {
+        project.document = documentWith({ name: 'Arena' });
+        const onClose = vi.fn();
+        render(<GameSettingsPanel onClose={onClose} />);
+        typeName('Arena Deluxe');
+        fireEvent.click(closeButton());
+        act(() => { fireEvent.click(screen.getByRole('button', { name: 'Save and close' })); });
+        // Nothing closes while the save is under way.
+        expect(closeButton()).toBeDisabled();
+        await act(async () => { project.settle?.reject(new Error('Revision conflict')); });
+        expect(onClose).not.toHaveBeenCalled();
+        expect(nameField()).toHaveValue('Arena Deluxe');
+        expect(screen.getByText('Revision conflict')).toBeInTheDocument();
+
+        act(() => { fireEvent.click(screen.getByRole('button', { name: 'Save and close' })); });
+        await act(async () => { project.settle?.resolve(); });
+        expect(onClose).toHaveBeenCalledTimes(1);
+        expect((project.writes[0] as GameSettingsDocument).settings.name).toBe('Arena Deluxe');
+    });
+});
