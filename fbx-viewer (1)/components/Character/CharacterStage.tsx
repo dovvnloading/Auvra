@@ -1,0 +1,187 @@
+import React, { useEffect, useRef } from 'react';
+import { useFrame, useThree } from '@react-three/fiber';
+import { Grid, OrbitControls } from '@react-three/drei';
+import * as THREE from 'three';
+import { AuvraCanvas } from '../../renderer/AuvraCanvas';
+import { LocalEnvironment } from '../Scene/LocalEnvironment';
+import { LIGHTING, StageLight, type StageLighting } from '../Tools/Retexture/RetextureStage';
+import type { CharacterFigure } from '../../utils/character/figure';
+
+export type CharacterView = 'body' | 'face';
+
+/** Where each view looks from: the body from a little to the side and above, the face nearly straight on. */
+const VIEW_FROM: Record<CharacterView, THREE.Vector3> = {
+  body: new THREE.Vector3(0.38, 0.16, 1).normalize(),
+  face: new THREE.Vector3(0.32, 0.05, 1).normalize(),
+};
+
+/** The floor and lights are sized for this: a tall person with room around them. */
+const STAGE_UNIT = 2;
+
+interface CameraGoal { target: THREE.Vector3; position: THREE.Vector3 }
+
+/** The point a view keeps in sight: the middle of the head, or of the body. */
+const focusOf = (figure: CharacterFigure, view: CharacterView): THREE.Vector3 => {
+  const { head, box } = figure.frame();
+  return view === 'face' ? head : box.getCenter(new THREE.Vector3());
+};
+
+/** The camera place and the point it looks at that frame `view` of the character. */
+const goalFor = (figure: CharacterFigure, view: CharacterView, fov: number, aspect: number): CameraGoal => {
+  const { head, headSize, box } = figure.frame();
+  const halfTan = Math.tan(THREE.MathUtils.degToRad(fov) / 2);
+  if (view === 'face') {
+    // The head and a little of the neck below it.
+    const span = Math.max(headSize, 0.05) * 3.4;
+    const distance = span / 2 / halfTan / Math.min(1, aspect);
+    return { target: head.clone(), position: head.clone().addScaledVector(VIEW_FROM.face, distance) };
+  }
+  const size = box.getSize(new THREE.Vector3());
+  const centre = box.getCenter(new THREE.Vector3());
+  const depth = Math.max(size.x, size.z);
+  const distance = Math.max(size.y * 1.1 / 2 / halfTan, depth * 1.1 / 2 / halfTan / aspect) + depth / 2;
+  return { target: centre, position: centre.clone().addScaledVector(VIEW_FROM.body, distance) };
+};
+
+type Controls = THREE.EventDispatcher<{ start: object }> & { target: THREE.Vector3; update: () => void };
+
+/**
+ * Moves the camera to frame the view asked for, on a new view and whenever `frameSignal` changes, and
+ * keeps what it looks at in sight as the character changes shape, at the angle and distance it was left.
+ */
+const CameraRig: React.FC<{ figure: CharacterFigure; view: CharacterView; frameSignal: number }> = ({ figure, view, frameSignal }) => {
+  const camera = useThree((state) => state.camera) as THREE.PerspectiveCamera;
+  const controls = useThree((state) => state.controls) as unknown as Controls | null;
+  const invalidate = useThree((state) => state.invalidate);
+  const aspect = useThree((state) => state.viewport.aspect);
+  const aspectNow = useRef(aspect);
+  aspectNow.current = aspect;
+  const goal = useRef<CameraGoal | null>(null);
+  const focus = useRef<THREE.Vector3 | null>(null);
+  const seen = useRef(-1);
+  const viewNow = useRef(view);
+  viewNow.current = view;
+  const framedOnce = useRef(false);
+
+  useEffect(() => {
+    if (!controls) return;
+    goal.current = goalFor(figure, view, camera.fov, aspectNow.current);
+    focus.current = goal.current.target.clone();
+    seen.current = figure.revision;
+    // The first framing is a cut, not a move from wherever the camera began.
+    if (!framedOnce.current) {
+      framedOnce.current = true;
+      controls.target.copy(goal.current.target);
+      camera.position.copy(goal.current.position);
+      goal.current = null;
+      controls.update();
+    }
+    invalidate();
+  }, [camera, controls, figure, frameSignal, invalidate, view]);
+
+  // Taking hold of the view stops a move under way.
+  useEffect(() => {
+    if (!controls) return undefined;
+    const stop = () => { goal.current = null; };
+    controls.addEventListener('start', stop);
+    return () => controls.removeEventListener('start', stop);
+  }, [controls]);
+
+  useFrame((_, delta) => {
+    if (!controls || !framedOnce.current) return;
+    if (figure.revision !== seen.current) {
+      seen.current = figure.revision;
+      const next = focusOf(figure, viewNow.current);
+      if (focus.current) {
+        const shift = next.clone().sub(focus.current);
+        if (goal.current) {
+          goal.current.target.add(shift);
+          goal.current.position.add(shift);
+        } else {
+          controls.target.add(shift);
+          camera.position.add(shift);
+          controls.update();
+        }
+      }
+      focus.current = next;
+    }
+    const wanted = goal.current;
+    if (!wanted) return;
+    // The stage draws on demand, so the first frame of a move can come long after the one before: no jump.
+    const step = 1 - Math.exp(-Math.min(delta, 1 / 30) * 9);
+    controls.target.lerp(wanted.target, step);
+    camera.position.lerp(wanted.position, step);
+    if (camera.position.distanceToSquared(wanted.position) < 1e-8 && controls.target.distanceToSquared(wanted.target) < 1e-8) goal.current = null;
+    else invalidate();
+    controls.update();
+  });
+  return null;
+};
+
+/**
+ * The stage draws only when something changes, not every frame: the character says when it has changed
+ * (a new shape, a picture arrived), and so does each stage setting.
+ */
+const DrawOnChange: React.FC<{ figure: CharacterFigure; lighting: StageLighting; floor: boolean; turntable: boolean }> = ({ figure, lighting, floor, turntable }) => {
+  const invalidate = useThree((state) => state.invalidate);
+  useEffect(() => {
+    figure.onChange = () => invalidate();
+    invalidate();
+    return () => { figure.onChange = () => undefined; };
+  }, [figure, invalidate]);
+  // The environment light's strength is set outside React's own updates, so a new lighting asks for a picture itself.
+  useEffect(() => { invalidate(); }, [invalidate, lighting, floor, turntable]);
+  // The turntable eases in from a standstill, too little at first to count as the view changing, so while it is on every frame asks for the next.
+  useFrame(() => { if (turntable) invalidate(); });
+  return null;
+};
+
+export interface CharacterStageProps {
+  figure: CharacterFigure;
+  view: CharacterView;
+  lighting: StageLighting;
+  floor: boolean;
+  turntable: boolean;
+  frameSignal: number;
+}
+
+/** The character on a lit stage with a floor. */
+export const CharacterStage: React.FC<CharacterStageProps> = ({ figure, view, lighting, floor, turntable, frameSignal }) => {
+  const rig = LIGHTING[lighting];
+  return (
+    <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_50%_62%,#6d6f74_0%,#505257_42%,#2b2c30_100%)]">
+      <AuvraCanvas surfaceId="preview-character-creator" role="preview" frameloop="demand" shadows="soft" camera={{ position: [0.8, 1.3, 4], fov: 30, near: 0.01, far: 200 }} className="absolute inset-0">
+        <LocalEnvironment intensity={rig.environment} />
+        <ambientLight intensity={rig.ambient} />
+        {rig.lights.map((light, index) => <StageLight key={light.from.join()} from={light.from} intensity={light.intensity} color={light.color} unit={STAGE_UNIT} casts={floor && index === 0} />)}
+
+        <primitive object={figure.root} />
+
+        {floor && (
+          <>
+            <Grid
+              args={[STAGE_UNIT * 24, STAGE_UNIT * 24]}
+              cellSize={STAGE_UNIT / 12}
+              cellThickness={0.6}
+              cellColor="#5d5f64"
+              sectionSize={STAGE_UNIT / 3}
+              sectionThickness={0.9}
+              sectionColor="#74767c"
+              fadeDistance={STAGE_UNIT * 6}
+              fadeStrength={1.8}
+              side={THREE.DoubleSide}
+            />
+            <mesh rotation-x={-Math.PI / 2} position-y={0.002} receiveShadow>
+              <planeGeometry args={[STAGE_UNIT * 12, STAGE_UNIT * 12]} />
+              <shadowMaterial transparent opacity={0.42} />
+            </mesh>
+          </>
+        )}
+
+        <OrbitControls makeDefault enableDamping autoRotate={turntable} autoRotateSpeed={1.1} minDistance={0.15} maxDistance={40} minPolarAngle={0} maxPolarAngle={Math.PI / 2.02} />
+        <CameraRig figure={figure} view={view} frameSignal={frameSignal} />
+        <DrawOnChange figure={figure} lighting={lighting} floor={floor} turntable={turntable} />
+      </AuvraCanvas>
+    </div>
+  );
+};
