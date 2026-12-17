@@ -3,6 +3,10 @@ import { projectService } from './projectService';
 import { frontendDiagnostics } from '../diagnostics/runtime';
 import { editorSession, type EditorSessionLease } from './editorSession';
 
+// A plain Error named AbortError: a DOMException is not an Error in every runtime, and the
+// caller must see why its edit was dropped rather than a generic save failure.
+const superseded = () => Object.assign(new Error('Project document write was superseded.'), { name: 'AbortError' });
+
 /**
  * A small React adapter for one authored project document.
  *
@@ -10,6 +14,7 @@ import { editorSession, type EditorSessionLease } from './editorSession';
  * persistence fallback: an unopened project has an in-memory editing value,
  * while every mutation requires the native project to be writable.
  */
+
 export interface NativeProjectDocumentState<T extends { id: string }> {
   document: T;
   /** True only after a confirmed read, or for the non-persistable no-project preview. */
@@ -293,7 +298,7 @@ export function useNativeProjectDocument<T extends { id: string }>(
       const write = writeQueue.current.then(async () => {
         // Only content made against the host's current copy may be written:
         // an edit queued before someone else's change is refused, never rebased.
-        if (!isCurrent()) throw new DOMException('Project document write was superseded.', 'AbortError');
+        if (!isCurrent()) throw superseded();
         const before = projectService.getStatus().revision;
         scope.inFlight = before;
         try {
@@ -303,7 +308,7 @@ export function useNativeProjectDocument<T extends { id: string }>(
           );
           const afterWrite = projectService.getStatus();
           if (afterWrite.projectId !== lease.projectId || !editorSession.isSameSession(lease)) {
-            throw new DOMException('Project document write was superseded.', 'AbortError');
+            throw superseded();
           }
           const after = result && typeof result.revision === 'number' ? result.revision : afterWrite.revision;
           if (after !== before) scope.advances.set(before, after);
