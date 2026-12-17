@@ -1,13 +1,13 @@
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { URL } from 'node:url';
+import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 type RGB = readonly [number, number, number];
-const require = createRequire(import.meta.url);
+const require = createRequire(__filename);
 const config = require('../../tailwind.config.cjs') as { theme: { extend: { colors: { ink: Record<string, string>; gray: Record<string, string> } } } };
 const tailwindColors = require('tailwindcss/colors') as { green: Record<string, string> };
-const css = readFileSync(new URL('../../styles.css', import.meta.url), 'utf8');
+const css = readFileSync(resolve(__dirname, '../../styles.css'), 'utf8');
 const token = (name: string): RGB => {
     const match = css.match(new RegExp('--' + name + ':\\s*(\\d+)\\s+(\\d+)\\s+(\\d+)\\s*;'));
     if (!match) throw new Error('Missing theme token: ' + name);
