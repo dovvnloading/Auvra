@@ -1,4 +1,3 @@
-import React from 'react';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MAX_NOTIFICATIONS, NOTIFICATION_DURATION, NotificationProvider, useNotification } from '../../context/NotificationContext';
