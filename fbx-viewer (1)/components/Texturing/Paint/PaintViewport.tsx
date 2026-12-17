@@ -15,7 +15,7 @@ import type { PaintChannel } from '../../../texturing/paint/paintTypes';
 import { PICK_LABELS, type PickMode } from '../../../texturing/paint/selection';
 import { COMPARED_CHANNELS, type ComparedChannel, type PaintSession } from './paintSession';
 import type { UvSession } from './uvSession';
-import { layPathAlong } from './pathLaying';
+import { layPathAgain, layPathAlong } from './pathLaying';
 import { brushAlpha } from './brushAlpha';
 
 /**
@@ -943,15 +943,16 @@ export const PaintViewport: React.FC<{
         session.pointerGesture.cancelStroke();
         const laidKey = `${path.id}:${how}`;
         const replaces = laidPaths.current.get(laidKey);
-        if (replaces && session.latest === replaces) session.undo();
-        else if (replaces) onMessage('Laid on as a new copy: other changes came after the last one, so it was left as it is.');
-        const keep = (entry: HistoryEntry) => {
-            session.record(entry);
-            laidPaths.current.set(laidKey, entry);
-        };
+        // Everything that can refuse is checked before the last copy is touched.
         if (!session.usable || session.locked) { onMessage(session.locked ?? 'The graphics card was reset: wait until the set has opened again.'); return; }
         if (!target) { onMessage('Pick a paint layer or a painted mask to lay the path on.'); return; }
         if (path.points.length < (how === 'fill' ? 3 : 1)) { onMessage(how === 'fill' ? 'A path needs three points or more to fill inside it.' : 'Click the model to give the path points first.'); return; }
+        if (replaces && session.latest !== replaces) onMessage('Laid on as a new copy: other changes came after the last one, so it was left as it is.');
+        const keep = (entry: HistoryEntry | null) => {
+            if (!entry) return;
+            session.record(entry);
+            laidPaths.current.set(laidKey, entry);
+        };
         placeCamera();
         const depth = renderDepth(gpu, world.root, world.camera, size.width, size.height);
         const perspective = (size.height / 2) / Math.tan(THREE.MathUtils.degToRad(world.camera.fov / 2));
@@ -968,38 +969,40 @@ export const PaintViewport: React.FC<{
         const plain: BrushSettings = { ...brush, mode: 'paint', buildUp: false, symmetry: { x: false, y: false, z: false }, radial: { count: 1, axis: 'y' } };
         const disposables: THREE.Texture[] = [];
         try {
-            if (how === 'fill') {
-                const outline = document.createElement('canvas');
-                outline.width = size.width;
-                outline.height = size.height;
-                const context = outline.getContext('2d')!;
-                context.fillStyle = 'black';
-                context.fillRect(0, 0, size.width, size.height);
-                context.fillStyle = 'white';
-                context.beginPath();
-                const samples = samplePath(path.points, Math.max(pathLength(path.points, true) / 400, 1e-6), true);
-                samples.forEach((sample, i) => {
-                    const v = new THREE.Vector3(...sample.position).applyMatrix4(view.viewProjection);
-                    const px = (v.x * 0.5 + 0.5) * size.width, py = (0.5 - v.y * 0.5) * size.height;
-                    if (i === 0) context.moveTo(px, py);
-                    else context.lineTo(px, py);
+            keep(await layPathAgain(session, replaces, async () => {
+                if (how === 'fill') {
+                    const outline = document.createElement('canvas');
+                    outline.width = size.width;
+                    outline.height = size.height;
+                    const context = outline.getContext('2d')!;
+                    context.fillStyle = 'black';
+                    context.fillRect(0, 0, size.width, size.height);
+                    context.fillStyle = 'white';
+                    context.beginPath();
+                    const samples = samplePath(path.points, Math.max(pathLength(path.points, true) / 400, 1e-6), true);
+                    samples.forEach((sample, i) => {
+                        const v = new THREE.Vector3(...sample.position).applyMatrix4(view.viewProjection);
+                        const px = (v.x * 0.5 + 0.5) * size.width, py = (0.5 - v.y * 0.5) * size.height;
+                        if (i === 0) context.moveTo(px, py);
+                        else context.lineTo(px, py);
+                    });
+                    context.closePath();
+                    context.fill();
+                    const stencil = new THREE.CanvasTexture(outline);
+                    stencil.colorSpace = THREE.NoColorSpace;
+                    disposables.push(stencil);
+                    const fill: BrushSettings = { ...plain, projection: 'screen', shape: 'square', hardness: 1, stencil: { enabled: true, textureId: 'path', scale: 1, rotation: 0, offsetX: 0, offsetY: 0, opacity: 1 } };
+                    const stroke = new Stroke(stack, target, 'paint', fill, view, null, stencil);
+                    stroke.stamp([{ x: size.width / 2, y: size.height / 2, radius: Math.hypot(size.width, size.height) / 2 + 2, angle: 0, flow: 1 }], null);
+                    return stroke.finish(`Fill inside ${path.name}`);
+                }
+                return layPathAlong({
+                    session, target, brush, path, view, onMessage,
+                    pixelsAt: (point, worldRadius) => (worldRadius * perspective) / Math.max(1e-6, world.camera.position.distanceTo(point)),
                 });
-                context.closePath();
-                context.fill();
-                const stencil = new THREE.CanvasTexture(outline);
-                stencil.colorSpace = THREE.NoColorSpace;
-                disposables.push(stencil);
-                const fill: BrushSettings = { ...plain, projection: 'screen', shape: 'square', hardness: 1, stencil: { enabled: true, textureId: 'path', scale: 1, rotation: 0, offsetX: 0, offsetY: 0, opacity: 1 } };
-                const stroke = new Stroke(stack, target, 'paint', fill, view, null, stencil);
-                stroke.stamp([{ x: size.width / 2, y: size.height / 2, radius: Math.hypot(size.width, size.height) / 2 + 2, angle: 0, flow: 1 }], null);
-                keep(stroke.finish(`Fill inside ${path.name}`));
-                return;
-            }
-            const laid = await layPathAlong({
-                session, target, brush, path, view, onMessage,
-                pixelsAt: (point, worldRadius) => (worldRadius * perspective) / Math.max(1e-6, world.camera.position.distanceTo(point)),
-            });
-            if (laid) keep(laid);
+            }));
+        } catch (error) {
+            onMessage(`The path could not be laid on${replaces && session.latest === replaces ? ', so its last copy was kept' : ''}: ${error instanceof Error ? error.message : 'the painting failed'}.`);
         } finally {
             gpu.release(depth);
             for (const texture of disposables) texture.dispose();

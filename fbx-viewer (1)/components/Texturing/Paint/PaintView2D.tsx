@@ -6,7 +6,7 @@ import { pictureAspect, stencilPlace, Stroke, type BrushSettings, type HistoryEn
 import { pathLength, samplePath, type SurfacePath } from '../../../texturing/paint/paths';
 import { PICK_LABELS, type PickMode } from '../../../texturing/paint/selection';
 import { UvSurfaceLookup, layoutPlaceOf } from '../../../texturing/paint/uvSurface';
-import { layPathAlong } from './pathLaying';
+import { layPathAgain, layPathAlong } from './pathLaying';
 import { brushAlpha } from './brushAlpha';
 import { strokeLabel } from '../../../texturing/paint/history';
 import { Select } from '../../UI/Select';
@@ -328,23 +328,25 @@ export const PaintView2D: React.FC<{
         session.pointerGesture.cancelStroke();
         const laidKey = `${path.id}:${how}`;
         const replaces = laidPaths.current.get(laidKey);
-        if (replaces && session.latest === replaces) session.undo();
+        // Everything that can refuse is checked before the last copy is touched.
         if (!session.usable || session.locked) { onMessage(session.locked ?? 'The graphics card was reset: wait until the set has opened again.'); return; }
         if (!target) { onMessage('Pick a paint layer or a painted mask to lay the path on.'); return; }
         if (path.points.length < (how === 'fill' ? 3 : 1)) { onMessage(how === 'fill' ? 'A path needs three points or more to fill inside it.' : 'Click the layout to give the path points first.'); return; }
-        const keep = (entry: HistoryEntry) => { session.record(entry); laidPaths.current.set(laidKey, entry); };
+        const keep = (entry: HistoryEntry | null) => { if (!entry) return; session.record(entry); laidPaths.current.set(laidKey, entry); };
+        const failed = (error: unknown) => onMessage(`The path could not be laid on${replaces && session.latest === replaces ? ', so its last copy was kept' : ''}: ${error instanceof Error ? error.message : 'the painting failed'}.`);
         const flatView = { viewProjection: new THREE.Matrix4(), cameraPosition: new THREE.Vector3(), width: size.width, height: size.height, depth: null, perspective: 1 };
         if (how === 'along') {
             // A dab's pixels on this view: its radius in model units over how many model units a UV unit spans there.
-            const laid = await layPathAlong({
-                session, target, brush, path, view: flatView, onMessage,
-                pixelsAt: (point, worldRadius) => {
-                    const place = layoutPlaceOf(session.part, session.picker, point, modelSize * 0.02);
-                    const hit = place ? new UvSurfaceLookup(session.part, place.tile).at(place.u, place.v) : null;
-                    return Math.max(0.5, (worldRadius / Math.max(1e-9, hit?.scale ?? 1)) * scale);
-                },
-            });
-            if (laid) keep(laid);
+            try {
+                keep(await layPathAgain(session, replaces, () => layPathAlong({
+                    session, target, brush, path, view: flatView, onMessage,
+                    pixelsAt: (point, worldRadius) => {
+                        const place = layoutPlaceOf(session.part, session.picker, point, modelSize * 0.02);
+                        const hit = place ? new UvSurfaceLookup(session.part, place.tile).at(place.u, place.v) : null;
+                        return Math.max(0.5, (worldRadius / Math.max(1e-9, hit?.scale ?? 1)) * scale);
+                    },
+                })));
+            } catch (error) { failed(error); }
             return;
         }
         // Filling inside: the path's outline on the layout, which works where it lies on one island of this tile.
@@ -373,10 +375,14 @@ export const PaintView2D: React.FC<{
         const stencil = new THREE.CanvasTexture(canvas);
         stencil.colorSpace = THREE.NoColorSpace;
         try {
-            const fill: BrushSettings = { ...brush, mode: 'paint', buildUp: false, shape: 'square', hardness: 1, symmetry: { x: false, y: false, z: false }, radial: { count: 1, axis: 'y' }, stencil: { enabled: true, textureId: 'path', scale: 1, rotation: 0, offsetX: 0, offsetY: 0, opacity: 1 } };
-            const stroke = new Stroke(session.stack, target, 'paint', fill, { ...flatView, uvView: { tile: first.tile, toUv, pixelsPerUv: scale } }, null, stencil);
-            stroke.stamp([{ x: view.x + scale / 2, y: view.y + scale / 2, radius: scale * 0.75, angle: 0, flow: 1 }]);
-            keep(stroke.finish(`Fill inside ${path.name}`));
+            keep(await layPathAgain(session, replaces, () => {
+                const fill: BrushSettings = { ...brush, mode: 'paint', buildUp: false, shape: 'square', hardness: 1, symmetry: { x: false, y: false, z: false }, radial: { count: 1, axis: 'y' }, stencil: { enabled: true, textureId: 'path', scale: 1, rotation: 0, offsetX: 0, offsetY: 0, opacity: 1 } };
+                const stroke = new Stroke(session.stack, target, 'paint', fill, { ...flatView, uvView: { tile: first.tile, toUv, pixelsPerUv: scale } }, null, stencil);
+                stroke.stamp([{ x: view.x + scale / 2, y: view.y + scale / 2, radius: scale * 0.75, angle: 0, flow: 1 }]);
+                return stroke.finish(`Fill inside ${path.name}`);
+            }));
+        } catch (error) {
+            failed(error);
         } finally {
             stencil.dispose();
         }

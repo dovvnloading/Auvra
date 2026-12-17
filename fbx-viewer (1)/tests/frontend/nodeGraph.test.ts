@@ -3,7 +3,7 @@ import { alignRects, distributeRects, snapPoint, snapToGrid } from '../../compon
 import { FRAME_PAD, FRAME_TITLE, fitFrame, frameContents, frameMembers, refitFrames } from '../../components/NodeGraph/frames';
 import { fitsWire, pushRecent, rankEntries, scoreEntry, toggleFavourite, type FinderEntry } from '../../components/NodeGraph/finder';
 import { HEADER, ROW, cardLayout } from '../../components/NodeGraph/layout';
-import { connect, freeSpot, insertReroute, pasteNodes, rectsOverlap, setLook, spliceNode, wouldCycle, type EditableFrame, type EditableGraph, type EditableNode, type Rect } from '../../components/NodeGraph/model';
+import { connect, freeSpot, reconnect, insertReroute, pasteNodes, rectsOverlap, setLook, spliceNode, wouldCycle, type EditableFrame, type EditableGraph, type EditableNode, type Rect } from '../../components/NodeGraph/model';
 import type { NodeView } from '../../components/NodeGraph/types';
 import { nearestWire, wireDistance } from '../../components/NodeGraph/wires';
 
@@ -244,5 +244,46 @@ describe('node graph free space', () => {
         expect(Math.abs(snapped.x % 20)).toBe(0);
         expect(Math.abs(snapped.y % 20)).toBe(0);
         expect(clear(snapped, taken)).toBe(true);
+    });
+});
+
+describe('moving a wire picked up off an input', () => {
+    const graph = (): EditableGraph<null> => ({
+        nodes: [node('noise'), node('blur'), node('out'), node('other')],
+        links: [{ from: 'noise', fromPin: 'out', to: 'blur', toPin: 'in' }, { from: 'blur', fromPin: 'out', to: 'out', toPin: 'in' }],
+        frames: [],
+    } as unknown as EditableGraph<null>);
+    const lifted = { from: 'noise', fromPin: 'out', to: 'blur', toPin: 'in' };
+
+    it('changes nothing when the wire goes back where it was', () => {
+        const before = graph();
+        expect(reconnect(before, lifted, lifted)).toBe(before);
+    });
+
+    it('moves the wire in one edit', () => {
+        const before = graph();
+        const after = reconnect(before, { from: 'noise', fromPin: 'out', to: 'other', toPin: 'in' }, lifted)!;
+        expect(after.links).toEqual([
+            { from: 'blur', fromPin: 'out', to: 'out', toPin: 'in' },
+            { from: 'noise', fromPin: 'out', to: 'other', toPin: 'in' },
+        ]);
+        // The graph it came from is untouched until the edit is committed.
+        expect(before.links).toHaveLength(2);
+        expect(before.links[0]).toEqual(lifted);
+    });
+
+    it('leaves the graph as it was when the new link would loop', () => {
+        const before = graph();
+        // out -> blur would loop through blur -> out.
+        expect(reconnect(before, { from: 'out', fromPin: 'out', to: 'blur', toPin: 'in' }, { from: 'noise', fromPin: 'out', to: 'blur', toPin: 'in' })).toBeNull();
+        expect(before.links[0]).toEqual(lifted);
+    });
+
+    it('treats the lifted wire as gone when checking for loops', () => {
+        const before = graph();
+        // Moving blur -> out to blur -> other.
+        const moved = reconnect(before, { from: 'blur', fromPin: 'out', to: 'other', toPin: 'in' }, { from: 'blur', fromPin: 'out', to: 'out', toPin: 'in' })!;
+        expect(moved.links).toContainEqual({ from: 'blur', fromPin: 'out', to: 'other', toPin: 'in' });
+        expect(moved.links).not.toContainEqual({ from: 'blur', fromPin: 'out', to: 'out', toPin: 'in' });
     });
 });

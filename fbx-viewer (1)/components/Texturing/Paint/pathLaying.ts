@@ -32,6 +32,28 @@ export const glyphTexture = (character: string, font: string): { texture: THREE.
  * step to keep; null (with `onMessage` told why) when nothing could be laid. `pixelsAt` is how many
  * pixels a dab of a model-space radius spans where it lies.
  */
+/**
+ * Lays a path on again in place of its last copy, as one step. The last copy is taken back only
+ * when it is still the latest step; if the new copy then fails or lays nothing, the old one is
+ * brought back exactly as it was (pixels and history), so asking again never loses the result
+ * already there. Check everything that can refuse before calling this.
+ */
+export const layPathAgain = async (
+    session: Pick<PaintSession, 'latest' | 'undo' | 'redoStep'>,
+    replaces: HistoryEntry | undefined,
+    lay: () => Promise<HistoryEntry | null> | HistoryEntry | null,
+): Promise<HistoryEntry | null> => {
+    const undone = replaces !== undefined && session.latest === replaces;
+    if (undone) session.undo();
+    let entry: HistoryEntry | null = null;
+    try {
+        entry = await lay();
+    } finally {
+        if (undone && !entry) session.redoStep(replaces);
+    }
+    return entry;
+};
+
 export const layPathAlong = async (options: {
     session: PaintSession;
     target: StrokeTarget;

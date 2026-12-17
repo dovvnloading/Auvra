@@ -631,6 +631,13 @@ export class PaintSession {
         this.emit();
     }
 
+    /** Redoes `entry` when it is the step redo would bring back now; true when it is back. */
+    redoStep(entry: HistoryEntry): boolean {
+        if (this.future[this.future.length - 1] !== entry) return false;
+        this.redo();
+        return this.past[this.past.length - 1] === entry;
+    }
+
     redo(): void {
         this.pointerGesture.cancelStroke();
         if (!this.usable || this.lockReason) return;
