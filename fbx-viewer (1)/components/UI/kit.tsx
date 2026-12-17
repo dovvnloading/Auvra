@@ -302,6 +302,7 @@ export const Popover: React.FC<{
       id={id}
       role="dialog"
       aria-label={label}
+      data-modal-portal=""
       style={position}
       className="z-[9000] flex flex-col overflow-hidden rounded-lg border border-line bg-panel shadow-[0_12px_32px_rgb(0_0_0/0.55)]"
     >

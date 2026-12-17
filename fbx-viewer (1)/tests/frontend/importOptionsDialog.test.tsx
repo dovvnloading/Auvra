@@ -2,10 +2,21 @@ import React from 'react';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { ImportOptionsDialog, type ImportChoice } from '../../components/UI/Browser/ImportOptionsDialog';
+import { layerControls } from '../../components/UI/modalLayer';
 import type { ModelFileReport } from '../../utils/fbxImport/nativeImporter';
 import { convertOptionsFor, resolveImportSettings, suggestedImportSettings } from '../../utils/processing/ModelTransforms';
 
-vi.mock('../../components/UI/Properties/ClipRangeEditor', () => ({ ClipRangeEditor: () => <div data-testid="cutting" /> }));
+// The cutting window stands in as what it is to this dialog: a modal layer of its own on top.
+vi.mock('../../components/UI/Properties/ClipRangeEditor', async () => {
+  const { useRef } = await import('react');
+  const { useModalLayer } = await import('../../components/UI/modalLayer');
+  const ClipRangeEditor = ({ onCancel }: { onCancel: () => void }) => {
+    const ref = useRef<HTMLDivElement>(null);
+    const keys = useModalLayer(ref, { onEscape: onCancel });
+    return <div ref={ref} {...keys} data-testid="cutting"><button type="button">Done</button></div>;
+  };
+  return { ClipRangeEditor };
+});
 
 const report = (fields: Partial<ModelFileReport> = {}): ModelFileReport => ({
   format: 'fbx', version: 7700, ascii: false, creator: '', application: 'Maker', upAxis: '+Y', frontAxis: '+Z', metresPerUnit: 0.01, framesPerSecond: 30,
@@ -196,10 +207,44 @@ describe('the import dialog', () => {
   it('leaves Escape to the cutting window while it is open', async () => {
     const clips = [{ name: 'Take 001', duration: 60, start: 0, layers: 1 }];
     const { onCancel } = await open(report({ clips }));
-    fireEvent.click(screen.getByRole('button', { name: 'Cut Take 001 into clips' }));
+    const cut = screen.getByRole('button', { name: 'Cut Take 001 into clips' });
+    cut.focus();
+    fireEvent.click(cut);
     expect(screen.getByTestId('cutting')).toBeTruthy();
     fireEvent.keyDown(document.body, { key: 'Escape' });
     expect(onCancel).not.toHaveBeenCalled();
+    // Escape closed the cutting window alone, and focus went back to the button that opened it.
+    expect(screen.queryByTestId('cutting')).toBeNull();
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Cut Take 001 into clips' }));
+  });
+
+  it('keeps Tab inside the cutting window while it is open, and inside the dialog after', async () => {
+    const clips = [{ name: 'Take 001', duration: 60, start: 0, layers: 1 }];
+    await open(report({ clips }));
+    expect(screen.getByRole('dialog', { name: 'Import options' }).contains(document.activeElement)).toBe(true);
+    fireEvent.click(screen.getByRole('button', { name: 'Cut Take 001 into clips' }));
+    const done = screen.getByRole('button', { name: 'Done' });
+    expect(document.activeElement).toBe(done);
+    // One control: Tab and Shift+Tab both stay on it, never reaching Import or Cancel behind.
+    fireEvent.keyDown(done, { key: 'Tab' });
+    expect(document.activeElement).toBe(done);
+    fireEvent.keyDown(done, { key: 'Tab', shiftKey: true });
+    expect(document.activeElement).toBe(done);
+    // A key aimed behind the cutting window is swallowed and focus goes back into it.
+    const importButton = screen.getByRole('button', { name: 'Import' });
+    expect(fireEvent.keyDown(importButton, { key: 'Enter' })).toBe(false);
+    expect(document.activeElement).toBe(done);
+
+    fireEvent.keyDown(done, { key: 'Escape' });
+    const dialog = screen.getByRole('dialog', { name: 'Import options' });
+    // Round the dialog's own controls: Shift+Tab from the first lands on the last.
+    const controls = layerControls(dialog);
+    expect(controls.length).toBeGreaterThan(2);
+    controls[0].focus();
+    fireEvent.keyDown(controls[0], { key: 'Tab', shiftKey: true });
+    expect(document.activeElement).toBe(controls[controls.length - 1]);
+    fireEvent.keyDown(controls[controls.length - 1], { key: 'Tab' });
+    expect(document.activeElement).toBe(controls[0]);
   });
 
   it('chooses how many animation keys to keep', async () => {
@@ -301,5 +346,84 @@ describe('the import dialog', () => {
     await waitFor(() => expect(screen.getByText('paint.png')).toBeTruthy());
     fireEvent.click(screen.getByRole('button', { name: 'Import' }));
     expect(onConfirm.mock.calls[0][0].images.map((file) => file.name).sort()).toEqual(['paint.png', 'parts.mtl']);
+  });
+});
+
+describe('reading an OBJ\'s material file before importing', () => {
+  const obj = (beside?: readonly File[]) => (beside?.length
+    ? report({ format: 'obj', materialFile: 'parts.mtl', images: [{ file: 'paint.png', embedded: false }] })
+    : report({ format: 'obj', materialFile: 'parts.mtl', images: [{ file: 'parts.mtl', embedded: false }] }));
+
+  const deferred = () => {
+    let settle!: { resolve: (value: ModelFileReport | null) => void; reject: (error: unknown) => void };
+    const promise = new Promise<ModelFileReport | null>((resolve, reject) => { settle = { resolve, reject }; });
+    return { promise, ...settle };
+  };
+
+  const openObj = async (reads: Array<ReturnType<typeof deferred>>) => {
+    const inspect = vi.fn((beside?: readonly File[]) => (beside?.length ? reads.shift()!.promise : Promise.resolve(obj())));
+    const onConfirm = vi.fn<(choice: ImportChoice) => void>();
+    const { container } = render(<ImportOptionsDialog readFile={async () => new File([], 'thing.obj')} name="thing.obj" inspect={inspect} onConfirm={onConfirm} onCancel={vi.fn()} />);
+    await waitFor(() => expect(screen.getByText('parts.mtl')).toBeTruthy());
+    const pick = (...files: File[]) => fireEvent.change(container.querySelector('input[type="file"][multiple]') as HTMLInputElement, { target: { files } });
+    return { inspect, onConfirm, pick };
+  };
+
+  it('holds Import until the material file has been read', async () => {
+    const read = deferred();
+    const { onConfirm, pick } = await openObj([read]);
+    pick(new File(['newmtl Paint'], 'parts.mtl'));
+    await waitFor(() => expect(screen.getByText('Reading…')).toBeTruthy());
+    expect(screen.getByRole('button', { name: 'Import' })).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Import' }));
+    expect(onConfirm).not.toHaveBeenCalled();
+
+    read.resolve(obj([new File([], 'parts.mtl')]));
+    await waitFor(() => expect(screen.getByText('paint.png')).toBeTruthy());
+    expect(screen.getByRole('button', { name: 'Import' })).toBeEnabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Import' }));
+    expect(onConfirm.mock.calls[0][0].images.map((file) => file.name)).toEqual(['parts.mtl']);
+  });
+
+  it('never marks a material file that could not be read as found, and imports without it', async () => {
+    const read = deferred();
+    const { onConfirm, pick } = await openObj([read]);
+    pick(new File(['broken'], 'parts.mtl'));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Import' })).toBeDisabled());
+    read.reject(new Error('bad line 3'));
+    await waitFor(() => expect(screen.getByRole('alert').textContent).toMatch(/parts\.mtl could not be read.*Pick another copy, or import without its materials/));
+    // Still counted as missing: no check mark, no "Files found".
+    expect(screen.getByText('Files beside the model: 1')).toBeTruthy();
+    expect(screen.queryByText('Files found')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Import' }));
+    expect(onConfirm.mock.calls[0][0].images).toEqual([]);
+  });
+
+  it('treats a material file the reader returns nothing for as unread', async () => {
+    const read = deferred();
+    const { pick } = await openObj([read]);
+    pick(new File([''], 'parts.mtl'));
+    read.resolve(null);
+    await waitFor(() => expect(screen.getByRole('alert').textContent).toMatch(/parts\.mtl could not be read\./));
+    expect(screen.getByText('Files beside the model: 1')).toBeTruthy();
+  });
+
+  it('keeps the newest copy picked when an older read answers late', async () => {
+    const older = deferred();
+    const newer = deferred();
+    const { onConfirm, pick } = await openObj([older, newer]);
+    const first = new File(['old'], 'parts.mtl');
+    const second = new File(['new'], 'parts.mtl');
+    pick(first);
+    await waitFor(() => expect(screen.getByText('Reading…')).toBeTruthy());
+    pick(second);
+    older.resolve(report({ format: 'obj', materialFile: 'parts.mtl', images: [{ file: 'stale.png', embedded: false }] }));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(screen.queryByText('stale.png')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Import' })).toBeDisabled();
+    newer.resolve(obj([second]));
+    await waitFor(() => expect(screen.getByText('paint.png')).toBeTruthy());
+    fireEvent.click(screen.getByRole('button', { name: 'Import' }));
+    expect(onConfirm.mock.calls[0][0].images).toEqual([second]);
   });
 });
