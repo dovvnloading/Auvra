@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { projectService } from './projectService';
 import { frontendDiagnostics } from '../diagnostics/runtime';
 import { editorSession, type EditorSessionLease } from './editorSession';
@@ -30,10 +30,52 @@ interface DocumentReadAttempt {
   refreshToken: number;
 }
 
-interface ConfirmedDocumentRead {
+/**
+ * Everything this hook knows about one document between project, session and
+ * refresh changes. The host's stored copy is always the last confirmed read
+ * plus this queue's own successful writes: `advances` records the revision
+ * steps those writes made, so a queued edit is not mistaken for a conflict
+ * with its own predecessor. Any other revision change means someone else
+ * wrote, and queued edits made against the old content are refused.
+ */
+interface WriteScope<T> {
+  /** Revision of the last confirmed read, or null before one succeeds. */
+  confirmedRevision: number | null;
+  /** Counts confirmed reads; a write is only valid against the read it was made after. */
+  reads: number;
+  /** Revision steps made by this queue's own writes: from -> to. */
+  advances: Map<number, number>;
+  /** Revision a write was sent at, while the host has it. */
+  inFlight: number | null;
+  /** A revision change arrived while a write was in flight and still needs checking. */
+  deferred: boolean;
+  /** Writes queued or in flight. */
+  pending: number;
+  /** The content the host is known to hold. */
+  persisted: T | null;
+}
+
+interface ConfirmedDocumentRead<T> {
   attempt: DocumentReadAttempt;
   kind: 'loaded' | 'absent' | 'unopened';
+  scope: WriteScope<T>;
 }
+
+const createScope = <T,>(): WriteScope<T> => ({
+  confirmedRevision: null, reads: 0, advances: new Map(), inFlight: null, deferred: false, pending: 0, persisted: null,
+});
+
+/** True when the host reached `revision` from the last confirmed read through this queue's own writes only. */
+const ownedThrough = <T,>(scope: WriteScope<T>, revision: number): boolean => {
+  let at = scope.confirmedRevision;
+  if (at === null) return false;
+  for (let steps = 0; at !== revision && steps <= scope.advances.size; steps += 1) {
+    const next = scope.advances.get(at);
+    if (next === undefined) return false;
+    at = next;
+  }
+  return at === revision;
+};
 
 const sameContent = (left: unknown, right: unknown): boolean => {
   if (left === right) return true;
@@ -47,20 +89,36 @@ export function useNativeProjectDocument<T extends { id: string }>(
 ): NativeProjectDocumentState<T> {
   const [document, setDocument] = useState<T>(() => createDefault());
   const [projectId, setProjectId] = useState<string | null>(() => projectService.getStatus().projectId);
-  const [confirmedRead, setConfirmedRead] = useState<ConfirmedDocumentRead | null>(null);
+  const [confirmedRead, setConfirmedReadState] = useState<ConfirmedDocumentRead<T> | null>(null);
+  // Mirrors confirmedRead synchronously, for writes that run before React renders.
+  const confirmedRef = useRef<ConfirmedDocumentRead<T> | null>(null);
+  const setConfirmedRead = useCallback((value: ConfirmedDocumentRead<T> | null) => {
+    confirmedRef.current = value;
+    setConfirmedReadState(value);
+  }, []);
   const activeRead = useRef<DocumentReadAttempt | null>(null);
   const [error, setError] = useState<Error | null>(null);
   const [refreshToken, setRefreshToken] = useState(0);
+  // Bumped when an in-flight write settles after a revision change it delayed checking.
+  const [settleToken, setSettleToken] = useState(0);
   const sessionSnapshot = useSyncExternalStore(
     editorSession.subscribe,
     editorSession.getSnapshot,
     editorSession.getSnapshot,
   );
   const identity = documentIdentity(domain, documentId, projectId);
+  // A new scope for each document, session generation and explicit refresh;
+  // revision changes keep it, so the queue can recognise its own writes.
+  const scope = useMemo(() => createScope<T>(), [identity, sessionSnapshot.generation, refreshToken]);
+  // The scope writes may use. Set at commit; refresh() revokes it at once.
+  const scopeRef = useRef<WriteScope<T> | null>(null);
   const hydrated = confirmedRead !== null
+    && confirmedRead.scope === scope
     && confirmedRead.attempt.identity === identity
-    && confirmedRead.attempt.session === sessionSnapshot
-    && confirmedRead.attempt.refreshToken === refreshToken;
+    && confirmedRead.attempt.refreshToken === refreshToken
+    && (confirmedRead.kind === 'unopened'
+      || (sessionSnapshot.phase === 'ready'
+        && (ownedThrough(scope, sessionSnapshot.revision) || scope.inFlight !== null)));
   const writeQueue = useRef<Promise<void>>(Promise.resolve());
   const writeSequence = useRef(0);
   // The identity `document` currently describes. A revision bump, session
@@ -76,8 +134,20 @@ export function useNativeProjectDocument<T extends { id: string }>(
 
   // Invalidate old callbacks at commit, before the newly selected editor can accept input.
   useLayoutEffect(() => {
+    if (scopeRef.current !== scope) scopeRef.current = scope;
     const attempt: DocumentReadAttempt = { identity, session: sessionSnapshot, refreshToken };
     activeRead.current = attempt;
+    // This queue's own writes moved the revision: the confirmed read still
+    // describes the host's copy, so keep it and keep accepting edits. A
+    // change seen while a write is in flight is checked once it settles.
+    if (projectId && confirmedRef.current?.scope === scope && sessionSnapshot.phase === 'ready'
+      && sessionSnapshot.projectId === projectId) {
+      if (ownedThrough(scope, sessionSnapshot.revision)) return undefined;
+      if (scope.inFlight !== null) {
+        scope.deferred = true;
+        return undefined;
+      }
+    }
     const controller = new AbortController();
     const invalidate = () => {
       if (activeRead.current === attempt) activeRead.current = null;
@@ -119,7 +189,7 @@ export function useNativeProjectDocument<T extends { id: string }>(
     }
 
     if (!projectId) {
-      setConfirmedRead({ attempt, kind: 'unopened' });
+      setConfirmedRead({ attempt, kind: 'unopened', scope });
       finish('success');
       return () => { invalidate(); unsubscribeSession(); unsubscribeProject(); };
     }
@@ -154,10 +224,15 @@ export function useNativeProjectDocument<T extends { id: string }>(
       ));
       if (controller.signal.aborted || !isCurrent()) return;
       const value = loaded ? loaded : createDefault();
-      // Equal content keeps the current object, so the re-hydrate after every
-      // write does not hand consumers a new document they would re-sync to.
-      setDocument((current) => (sameContent(current, value) ? current : value));
-      setConfirmedRead({ attempt, kind: loaded ? 'loaded' : 'absent' });
+      scope.confirmedRevision = lease.revision;
+      scope.reads += 1;
+      scope.advances.clear();
+      scope.persisted = value;
+      // Equal content keeps the current object, so a re-hydrate does not hand
+      // consumers a new document they would re-sync to. While edits are still
+      // queued the shown document is ahead of the host; they settle it.
+      if (scope.pending === 0) setDocument((current) => (sameContent(current, value) ? current : value));
+      setConfirmedRead({ attempt, kind: loaded ? 'loaded' : 'absent', scope });
       finish('success');
     }).catch((cause: unknown) => {
       if (controller.signal.aborted || !isCurrent()) return;
@@ -174,7 +249,7 @@ export function useNativeProjectDocument<T extends { id: string }>(
       unsubscribeProject();
       finish('cancelled');
     };
-  }, [domain, documentId, projectId, identity, createDefault, refreshToken, sessionSnapshot]);
+  }, [domain, documentId, projectId, identity, createDefault, refreshToken, sessionSnapshot, scope, settleToken, setConfirmedRead]);
 
   const replace = useCallback(async (next: T): Promise<void> => {
     const span = frontendDiagnostics.startSpan('project_document', 'replace', { category: 'project_write' });
@@ -187,64 +262,94 @@ export function useNativeProjectDocument<T extends { id: string }>(
         throw new Error('A native project document requires a current ready editor session.');
       }
       editorSession.requireWritable(lease, statusAtStart);
-      // A stale callback must not borrow permission from a newer document or retry.
-      if (!hydrated || !confirmedRead || confirmedRead.kind === 'unopened'
-        || activeRead.current !== confirmedRead.attempt || !editorSession.isCurrent(confirmedRead.attempt.session)
-        || statusAtStart.projectId !== projectId || statusAtStart.revision !== lease.revision) {
+      // A stale callback must not borrow permission from a newer document or
+      // retry, and nothing may be written before a confirmed read. Revision
+      // changes made by this queue's own writes keep that read valid.
+      const confirmed = confirmedRef.current;
+      if (scopeRef.current !== scope || !confirmed || confirmed.scope !== scope || confirmed.kind === 'unopened'
+        || statusAtStart.projectId !== projectId || statusAtStart.revision !== lease.revision
+        || !(ownedThrough(scope, statusAtStart.revision) || scope.inFlight !== null)) {
         throw new Error('The project document must be loaded successfully before it can be saved. Reload and try again.');
       }
       setError(null);
       // Update in place so the editor remains responsive while the host commits.
-      const previous = document;
+      const fallback = document;
       const sequence = ++writeSequence.current;
-      const generation = editorSession.getSnapshot().generation;
+      const reads = scope.reads;
       const isCurrent = () => {
         const status = projectService.getStatus();
         const session = editorSession.getSnapshot();
-        return activeRead.current === confirmedRead.attempt
+        return scopeRef.current === scope
+          && scope.reads === reads
           && status.projectId === projectId
           && status.projectId === lease.projectId
-          && status.revision === lease.revision
-          && session.generation === generation
-          && editorSession.isCurrent(lease);
+          && editorSession.isSameSession(lease)
+          && session.phase === 'ready'
+          && session.revision === status.revision
+          && ownedThrough(scope, status.revision);
       };
       setDocument(next);
+      scope.pending += 1;
       const write = writeQueue.current.then(async () => {
+        // Only content made against the host's current copy may be written:
+        // an edit queued before someone else's change is refused, never rebased.
         if (!isCurrent()) throw new DOMException('Project document write was superseded.', 'AbortError');
-        await projectService.applyChanges(
-          [{ domain, operation: 'upsert', id: documentId, value: next }],
-          span.context,
-        );
-        const afterWrite = projectService.getStatus();
-        if (afterWrite.projectId !== lease.projectId || !editorSession.isSameSession(lease)) {
-          throw new DOMException('Project document write was superseded.', 'AbortError');
+        const before = projectService.getStatus().revision;
+        scope.inFlight = before;
+        try {
+          const result = await projectService.applyChanges(
+            [{ domain, operation: 'upsert', id: documentId, value: next }],
+            span.context,
+          );
+          const afterWrite = projectService.getStatus();
+          if (afterWrite.projectId !== lease.projectId || !editorSession.isSameSession(lease)) {
+            throw new DOMException('Project document write was superseded.', 'AbortError');
+          }
+          const after = result && typeof result.revision === 'number' ? result.revision : afterWrite.revision;
+          if (after !== before) scope.advances.set(before, after);
+          scope.persisted = next;
+        } finally {
+          scope.inFlight = null;
         }
       });
       // Keep the queue alive after a failed write so a later user edit can
       // recover instead of inheriting a rejected promise forever.
       writeQueue.current = write.catch(() => undefined);
+      const settle = () => {
+        scope.pending -= 1;
+        if (scope.deferred && scope.inFlight === null) {
+          scope.deferred = false;
+          if (scopeRef.current === scope) setSettleToken((value) => value + 1);
+        }
+      };
       try { await write; }
       catch (cause: unknown) {
+        settle();
         const failure = cause instanceof Error ? cause : new Error('Project document could not be saved');
-        if (isCurrent() && sequence === writeSequence.current) {
-          setDocument(previous);
+        // The latest edit failed: show what the host really holds, not an
+        // older screen value, and say why.
+        if (scopeRef.current === scope && sequence === writeSequence.current
+          && projectService.getStatus().projectId === projectId) {
+          setDocument(scope.persisted ?? fallback);
           setError(failure);
         }
         throw failure;
       }
+      settle();
       span.finish('success');
     } catch (cause) {
       span.fail(cause);
       span.finish('failure');
       throw cause;
     }
-  }, [document, domain, documentId, projectId, hydrated, confirmedRead]);
+  }, [document, domain, documentId, projectId, scope]);
 
   const refresh = useCallback(() => {
     // Revocation is synchronous, including calls made before React renders.
     activeRead.current = null;
+    scopeRef.current = null;
     setConfirmedRead(null);
     setRefreshToken((value) => value + 1);
-  }, []);
+  }, [setConfirmedRead]);
   return { document, hydrated, error, replace, refresh };
 }

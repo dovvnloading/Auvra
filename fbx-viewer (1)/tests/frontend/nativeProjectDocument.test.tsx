@@ -16,6 +16,19 @@ const { host } = vi.hoisted(() => {
         snapshotOverride: undefined as unknown,
         writes: [] as Array<{ domain: string; id: string; value: unknown }>,
         held: [] as Array<() => void>,
+        /** While true, each write advances the project revision, like the native host. */
+        advanceOnWrite: false,
+        /** Called after a write advances the revision (the project manager's status hook). */
+        onAdvance: null as null | (() => void),
+        /** While true, writes wait for releaseWrites(). */
+        holdWrites: false,
+        heldWrites: [] as Array<() => void>,
+        /** The next write fails with this error. */
+        failNextWrite: null as Error | null,
+        releaseWrites() {
+            const pending = host.heldWrites.splice(0);
+            pending.forEach(resolve => resolve());
+        },
         listeners: new Set<(status: Status) => void>(),
         /** Every read decodes fresh objects, like documents arriving from the native host. */
         snapshot(domain: string) {
@@ -51,6 +64,12 @@ vi.mock('../../utils/projectService', () => ({
         },
         assertWritable: () => undefined,
         applyChanges: async (changes: Array<{ domain: string; id: string; value: unknown }>) => {
+            if (host.holdWrites) await new Promise<void>(resolve => { host.heldWrites.push(resolve); });
+            if (host.failNextWrite) {
+                const failure = host.failNextWrite;
+                host.failNextWrite = null;
+                throw failure;
+            }
             for (const change of changes) {
                 host.writes.push(change);
                 host.documents[change.domain] = [
@@ -58,6 +77,11 @@ vi.mock('../../utils/projectService', () => ({
                     change.value,
                 ];
             }
+            if (!host.advanceOnWrite) return null;
+            host.status = { ...host.status, revision: host.status.revision + 1 };
+            host.onAdvance?.();
+            host.publish();
+            return { projectId: host.status.projectId ?? undefined, revision: host.status.revision };
         },
     },
 }));
@@ -99,6 +123,11 @@ beforeEach(() => {
     host.snapshotOverride = undefined;
     host.writes = [];
     host.held = [];
+    host.advanceOnWrite = false;
+    host.onAdvance = () => editorSession.advanceRevision(host.status.projectId, host.status.revision);
+    host.holdWrites = false;
+    host.heldWrites = [];
+    host.failNextWrite = null;
     host.listeners.clear();
     openSession();
 });
@@ -329,5 +358,117 @@ describe('native project document read authorization', () => {
         const { result } = mount();
         await waitFor(() => expect(result.current.hydrated).toBe(true));
         expect(result.current.document.value).toBe('saved');
+    });
+});
+
+describe('rapid edits through one document queue', () => {
+    const stored = () => (host.documents.hud.find(doc => (doc as TestDocument).id === 'doc') as TestDocument).value;
+
+    it('saves the last of several quick edits instead of refusing the queue\'s own successors', async () => {
+        host.advanceOnWrite = true;
+        host.holdWrites = true;
+        const { result } = mount();
+        await waitFor(() => expect(result.current.hydrated).toBe(true));
+        let first!: Promise<void>;
+        let second!: Promise<void>;
+        let third!: Promise<void>;
+        act(() => {
+            first = result.current.replace({ id: 'doc', value: 'a' });
+            second = result.current.replace({ id: 'doc', value: 'ab' });
+        });
+        // The first write is at the host; the second waits behind it.
+        await waitFor(() => expect(host.heldWrites).toHaveLength(1));
+        await act(async () => { host.releaseWrites(); await first; });
+        // The queue's own write moved the revision: the document stays editable.
+        expect(result.current.hydrated).toBe(true);
+        act(() => { third = result.current.replace({ id: 'doc', value: 'abc' }); });
+        await waitFor(() => expect(host.heldWrites).toHaveLength(1));
+        await act(async () => { host.releaseWrites(); await second; });
+        await waitFor(() => expect(host.heldWrites).toHaveLength(1));
+        await act(async () => { host.releaseWrites(); await third; });
+        expect(host.writes.map(write => (write.value as TestDocument).value)).toEqual(['a', 'ab', 'abc']);
+        expect(stored()).toBe('abc');
+        expect(result.current.document.value).toBe('abc');
+        expect(result.current.error).toBeNull();
+        expect(host.status.revision).toBe(4);
+    });
+
+    it('refuses a queued edit made before someone else changed the document, and shows the host copy', async () => {
+        host.advanceOnWrite = true;
+        host.holdWrites = true;
+        const { result } = mount();
+        await waitFor(() => expect(result.current.hydrated).toBe(true));
+        let first!: Promise<void>;
+        let second!: Promise<void>;
+        act(() => {
+            first = result.current.replace({ id: 'doc', value: 'mine' });
+            second = result.current.replace({ id: 'doc', value: 'mine too' });
+        });
+        await waitFor(() => expect(host.heldWrites).toHaveLength(1));
+        // Another editor writes the document while the first edit is at the host,
+        // so the host refuses that edit as a conflict.
+        bumpRevision([{ id: 'doc', value: 'theirs' }]);
+        host.failNextWrite = new Error('The project changed. Reload and try again.');
+        await act(async () => {
+            host.releaseWrites();
+            await expect(first).rejects.toThrow(/project changed/);
+            await expect(second).rejects.toThrow(/superseded/);
+        });
+        await waitFor(() => expect(result.current.document.value).toBe('theirs'));
+        await waitFor(() => expect(result.current.hydrated).toBe(true));
+        expect(host.writes).toEqual([]);
+        expect(stored()).toBe('theirs');
+    });
+
+    it('still saves a later edit after an earlier one fails, and shows the host copy when the last one fails', async () => {
+        host.advanceOnWrite = true;
+        const { result } = mount();
+        await waitFor(() => expect(result.current.hydrated).toBe(true));
+        host.failNextWrite = new Error('Disk busy');
+        let first!: Promise<void>;
+        let second!: Promise<void>;
+        act(() => {
+            first = result.current.replace({ id: 'doc', value: 'lost' });
+            second = result.current.replace({ id: 'doc', value: 'kept' });
+        });
+        await act(async () => {
+            await expect(first).rejects.toThrow('Disk busy');
+            await second;
+        });
+        expect(stored()).toBe('kept');
+        expect(result.current.document.value).toBe('kept');
+
+        host.failNextWrite = new Error('Disk full');
+        await act(async () => {
+            await expect(result.current.replace({ id: 'doc', value: 'refused' })).rejects.toThrow('Disk full');
+        });
+        expect(result.current.document.value).toBe('kept');
+        expect(result.current.error?.message).toBe('Disk full');
+        expect(stored()).toBe('kept');
+    });
+
+    it('does not let a queued edit write into a project opened meanwhile', async () => {
+        host.advanceOnWrite = true;
+        const { result } = mount();
+        await waitFor(() => expect(result.current.hydrated).toBe(true));
+        // Right after the first save lands, another project opens.
+        host.onAdvance = () => {
+            host.onAdvance = null;
+            host.status = { projectId: 'project-2', revision: 1, readOnly: false };
+            host.documents = { hud: [{ id: 'doc', value: 'project two' }] };
+            openSession();
+        };
+        let first!: Promise<void>;
+        let second!: Promise<void>;
+        act(() => {
+            first = result.current.replace({ id: 'doc', value: 'one' });
+            second = result.current.replace({ id: 'doc', value: 'two' });
+        });
+        await act(async () => {
+            await expect(first).rejects.toThrow(/superseded/);
+            await expect(second).rejects.toThrow(/superseded/);
+        });
+        expect(host.writes.map(write => (write.value as TestDocument).value)).toEqual(['one']);
+        expect(host.documents.hud).toEqual([{ id: 'doc', value: 'project two' }]);
     });
 });
