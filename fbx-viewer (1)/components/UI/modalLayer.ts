@@ -99,7 +99,7 @@ const recapture = (event: FocusEvent) => {
 
 // A key sent to the window itself has no element at all: it is not for the background either.
 const guardWindow = (event: KeyboardEvent) => {
-  if (event.target === window) guard(event);
+  if (!(event.target instanceof Node)) guard(event);
 };
 
 const listen = (on: boolean) => {

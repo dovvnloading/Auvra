@@ -104,6 +104,7 @@ describe('a modal layer', () => {
         render(<Editor popup />);
         openSettings();
         const item = button('Settings menu item');
+        button('Settings last').focus();
         press(button('Settings last'), 'Tab');
         expect(focused()).toBe(item);
         press(item, 'Tab');
@@ -123,6 +124,7 @@ describe('a modal layer', () => {
         // The layer underneath is out of reach while the picker is open.
         expect(press(button('Settings first'), 'Enter')).toBe(false);
         expect(focused()).toBe(button('Picker first'));
+        button('Picker last').focus();
         press(button('Picker last'), 'Tab');
         expect(focused()).toBe(button('Picker first'));
 
