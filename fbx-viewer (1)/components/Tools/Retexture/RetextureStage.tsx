@@ -9,7 +9,7 @@ import type { SessionPart } from './retextureSession';
 
 export type StageLighting = 'studio' | 'daylight' | 'flat';
 
-const LIGHTING: Record<StageLighting, { environment: number; ambient: number; lights: { from: [number, number, number]; intensity: number; color: string }[] }> = {
+export const LIGHTING: Record<StageLighting, { environment: number; ambient: number; lights: { from: [number, number, number]; intensity: number; color: string }[] }> = {
   studio: {
     environment: 0.55,
     ambient: 0.4,
@@ -96,7 +96,7 @@ const PartHover: React.FC<{ object: THREE.Object3D; parts: readonly SessionPart[
 };
 
 /** A light aimed at the stage, sized to the model. The first of a rig casts the shadow on the floor. */
-const StageLight: React.FC<{ from: readonly [number, number, number]; intensity: number; color: string; unit: number; casts: boolean }> = ({ from, intensity, color, unit, casts }) => {
+export const StageLight: React.FC<{ from: readonly [number, number, number]; intensity: number; color: string; unit: number; casts: boolean }> = ({ from, intensity, color, unit, casts }) => {
   const light = useRef<THREE.DirectionalLight>(null);
   useLayoutEffect(() => {
     const shadow = light.current?.shadow;

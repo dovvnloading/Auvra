@@ -1,0 +1,479 @@
+import * as THREE from 'three';
+import { encodePng } from '../../texturing/png';
+import { writeGlb } from '../gltfContainer';
+import { BodyShaper, addExpression } from './body';
+import { faceMovementName } from './faceMovements';
+import { coveredBodyVertices, fitItem, itemSkinWeights } from './fit';
+import type { CharacterKit, KitItem, KitSurface } from './kit';
+import { readRecipe, wornItemIds, type CharacterRecipe } from './recipe';
+import { KIT_METRES, characterSkeleton } from './skeleton';
+import { SkinPicture, skinLayers } from './skin';
+import { vertexNormals } from './surface';
+
+/**
+ * Writes a character as one rigged GLB: its body and everything it wears skinned to a 65-joint
+ * humanoid skeleton named as most rigs name theirs, its face movements as morph targets named alike
+ * on every mesh they move, and its pictures baked (the mixed skin, hair in its colour). The model is
+ * in metres, standing on y = 0 and facing +Z, and carries its recipe so the creator can open it again.
+ */
+
+/** Where the recipe is kept: in the scene's extras, which the model loader puts on the model's root. */
+export const RECIPE_KEY = 'auvraCharacter';
+
+const FLOAT = 5126;
+const UNSIGNED_SHORT = 5123;
+const UNSIGNED_INT = 5125;
+const ARRAY_BUFFER = 34962;
+const ELEMENT_ARRAY_BUFFER = 34963;
+const LINEAR = 9729;
+const LINEAR_MIPMAP_LINEAR = 9987;
+const REPEAT = 10497;
+
+type AccessorType = 'SCALAR' | 'VEC2' | 'VEC3' | 'VEC4' | 'MAT4';
+const SIZES: Record<AccessorType, number> = { SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4, MAT4: 16 };
+
+/** The binary chunk and the views and accessors into it. */
+class Chunk {
+  readonly views: Record<string, unknown>[] = [];
+  readonly accessors: Record<string, unknown>[] = [];
+  private readonly parts: Uint8Array[] = [];
+  private length = 0;
+
+  view(bytes: Uint8Array, target?: number): number {
+    const pad = (4 - (this.length % 4)) % 4;
+    if (pad) {
+      this.parts.push(new Uint8Array(pad));
+      this.length += pad;
+    }
+    this.views.push({ buffer: 0, byteOffset: this.length, byteLength: bytes.byteLength, ...(target ? { target } : {}) });
+    this.parts.push(bytes);
+    this.length += bytes.byteLength;
+    return this.views.length - 1;
+  }
+
+  accessor(array: Float32Array | Uint16Array | Uint32Array, componentType: number, type: AccessorType, target?: number, extra: Record<string, unknown> = {}): number {
+    const view = this.view(new Uint8Array(array.buffer, array.byteOffset, array.byteLength), target);
+    this.accessors.push({ bufferView: view, componentType, count: array.length / SIZES[type], type, ...extra });
+    return this.accessors.length - 1;
+  }
+
+  /** A VEC3 accessor of `count` items, zero except at `indices`, which take `values` in turn. */
+  sparse(count: number, indices: Uint32Array, values: Float32Array, bounds: boolean): number {
+    const extra: Record<string, unknown> = {};
+    if (bounds) {
+      const min = [0, 0, 0];
+      const max = [0, 0, 0];
+      for (let at = 0; at < values.length; at += 3) {
+        for (let axis = 0; axis < 3; axis += 1) {
+          min[axis] = Math.min(min[axis], values[at + axis]);
+          max[axis] = Math.max(max[axis], values[at + axis]);
+        }
+      }
+      Object.assign(extra, { min, max });
+    }
+    this.accessors.push({
+      componentType: FLOAT,
+      count,
+      type: 'VEC3',
+      ...extra,
+      sparse: {
+        count: indices.length,
+        indices: { bufferView: this.view(new Uint8Array(indices.buffer, indices.byteOffset, indices.byteLength)), componentType: UNSIGNED_INT },
+        values: { bufferView: this.view(new Uint8Array(values.buffer, values.byteOffset, values.byteLength)) },
+      },
+    });
+    return this.accessors.length - 1;
+  }
+
+  bytes(): Uint8Array {
+    const out = new Uint8Array((this.length + 3) & ~3);
+    let at = 0;
+    for (const part of this.parts) {
+      out.set(part, at);
+      at += part.byteLength;
+    }
+    return out;
+  }
+}
+
+const boundsOf = (positions: Float32Array): { min: number[]; max: number[] } => {
+  const min = [Infinity, Infinity, Infinity];
+  const max = [-Infinity, -Infinity, -Infinity];
+  for (let at = 0; at < positions.length; at += 3) {
+    for (let axis = 0; axis < 3; axis += 1) {
+      min[axis] = Math.min(min[axis], positions[at + axis]);
+      max[axis] = Math.max(max[axis], positions[at + axis]);
+    }
+  }
+  return { min, max };
+};
+
+/** A mesh to write: a kit surface, its vertices' places (kit decimetres) and skinning, and its face movements. */
+interface MeshSource {
+  name: string;
+  surface: KitSurface;
+  vertexCount: number;
+  positions: Float32Array;
+  /** Four joints and four weights per vertex. */
+  joints: Uint16Array;
+  weights: Float32Array;
+  /** Vertices whose triangles are left out. */
+  hidden: Uint8Array | null;
+  /** The vertices' places with each face movement made, by morph name. */
+  moved: { name: string; positions: Float32Array }[];
+  material: number;
+}
+
+/** Below these a vertex is not moved by a face movement (metres, and normal length). */
+const STILL = 1e-6;
+const UNTURNED = 1e-4;
+
+const writeMesh = (chunk: Chunk, source: MeshSource, lift: number): Record<string, unknown> => {
+  const { surface, vertexCount } = source;
+  // The triangles drawn, and the corners they use, numbered afresh.
+  const cornerOf = new Int32Array(surface.corners.length).fill(-1);
+  const used: number[] = [];
+  const triangles: number[] = [];
+  for (let at = 0; at < surface.triangles.length; at += 3) {
+    const triangle = [surface.triangles[at], surface.triangles[at + 1], surface.triangles[at + 2]];
+    if (source.hidden && triangle.some((corner) => source.hidden![surface.corners[corner]])) continue;
+    for (const corner of triangle) {
+      if (cornerOf[corner] < 0) {
+        cornerOf[corner] = used.length;
+        used.push(corner);
+      }
+      triangles.push(cornerOf[corner]);
+    }
+  }
+  const count = used.length;
+  const normals = vertexNormals(surface, source.positions, vertexCount);
+  const positions = new Float32Array(count * 3);
+  const cornerNormals = new Float32Array(count * 3);
+  const uvs = new Float32Array(count * 2);
+  const joints = new Uint16Array(count * 4);
+  const weights = new Float32Array(count * 4);
+  used.forEach((corner, at) => {
+    const vertex = surface.corners[corner];
+    positions[at * 3] = source.positions[vertex * 3] * KIT_METRES;
+    positions[at * 3 + 1] = source.positions[vertex * 3 + 1] * KIT_METRES + lift;
+    positions[at * 3 + 2] = source.positions[vertex * 3 + 2] * KIT_METRES;
+    cornerNormals.set(normals.subarray(vertex * 3, vertex * 3 + 3), at * 3);
+    uvs[at * 2] = surface.uvs[corner * 2];
+    uvs[at * 2 + 1] = surface.uvs[corner * 2 + 1];
+    joints.set(source.joints.subarray(vertex * 4, vertex * 4 + 4), at * 4);
+    weights.set(source.weights.subarray(vertex * 4, vertex * 4 + 4), at * 4);
+  });
+  const attributes: Record<string, number> = {
+    POSITION: chunk.accessor(positions, FLOAT, 'VEC3', ARRAY_BUFFER, boundsOf(positions)),
+    NORMAL: chunk.accessor(cornerNormals, FLOAT, 'VEC3', ARRAY_BUFFER),
+    TEXCOORD_0: chunk.accessor(uvs, FLOAT, 'VEC2', ARRAY_BUFFER),
+    JOINTS_0: chunk.accessor(joints, UNSIGNED_SHORT, 'VEC4', ARRAY_BUFFER),
+    WEIGHTS_0: chunk.accessor(weights, FLOAT, 'VEC4', ARRAY_BUFFER),
+  };
+  const primitive: Record<string, unknown> = {
+    attributes,
+    indices: chunk.accessor(count > 65535 ? Uint32Array.from(triangles) : new Uint16Array(triangles), count > 65535 ? UNSIGNED_INT : UNSIGNED_SHORT, 'SCALAR', ELEMENT_ARRAY_BUFFER),
+    material: source.material,
+  };
+  // Face movements: only the corners each moves are written.
+  const targets: Record<string, number>[] = [];
+  const targetNames: string[] = [];
+  for (const { name, positions: moved } of source.moved) {
+    const movedNormals = vertexNormals(surface, moved, vertexCount);
+    const placeAt: number[] = [];
+    const placeBy: number[] = [];
+    const turnAt: number[] = [];
+    const turnBy: number[] = [];
+    used.forEach((corner, at) => {
+      const vertex = surface.corners[corner] * 3;
+      const dx = (moved[vertex] - source.positions[vertex]) * KIT_METRES;
+      const dy = (moved[vertex + 1] - source.positions[vertex + 1]) * KIT_METRES;
+      const dz = (moved[vertex + 2] - source.positions[vertex + 2]) * KIT_METRES;
+      if (Math.abs(dx) > STILL || Math.abs(dy) > STILL || Math.abs(dz) > STILL) {
+        placeAt.push(at);
+        placeBy.push(dx, dy, dz);
+      }
+      const nx = movedNormals[vertex] - normals[vertex];
+      const ny = movedNormals[vertex + 1] - normals[vertex + 1];
+      const nz = movedNormals[vertex + 2] - normals[vertex + 2];
+      if (Math.abs(nx) > UNTURNED || Math.abs(ny) > UNTURNED || Math.abs(nz) > UNTURNED) {
+        turnAt.push(at);
+        turnBy.push(nx, ny, nz);
+      }
+    });
+    if (!placeAt.length) continue;
+    targets.push({
+      POSITION: chunk.sparse(count, Uint32Array.from(placeAt), Float32Array.from(placeBy), true),
+      ...(turnAt.length ? { NORMAL: chunk.sparse(count, Uint32Array.from(turnAt), Float32Array.from(turnBy), false) } : {}),
+    });
+    targetNames.push(name);
+  }
+  if (targets.length) primitive.targets = targets;
+  return {
+    name: source.name,
+    primitives: [primitive],
+    ...(targets.length ? { weights: targets.map(() => 0), extras: { targetNames } } : {}),
+  };
+};
+
+interface GltfNode {
+  name: string;
+  mesh?: number;
+  skin?: number;
+  translation?: number[];
+  rotation?: number[];
+  children?: number[];
+}
+
+/** sRGB and linear light, 0 to 1. */
+const toLinear = (value: number): number => (value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4);
+const toSrgb = (value: number): number => (value <= 0.0031308 ? value * 12.92 : 1.055 * value ** (1 / 2.4) - 0.055);
+
+const hexColour = (hex: string): [number, number, number] => [1, 3, 5].map((at) => Number.parseInt(hex.slice(at, at + 2), 16) / 255) as [number, number, number];
+
+/** A picture's pixels, as RGBA bytes. */
+const pixelsOf = async (blob: Blob): Promise<{ width: number; height: number; data: Uint8ClampedArray }> => {
+  const bitmap = await createImageBitmap(blob, { colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
+  try {
+    const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
+    const context = canvas.getContext('2d', { willReadFrequently: true });
+    if (!context) throw new Error('This computer offers no canvas to read pictures with.');
+    context.drawImage(bitmap, 0, 0);
+    return { width: bitmap.width, height: bitmap.height, data: context.getImageData(0, 0, bitmap.width, bitmap.height).data };
+  } finally {
+    bitmap.close();
+  }
+};
+
+interface Picture { bytes: Uint8Array; mimeType: string }
+
+const fetchBlob = async (url: string): Promise<Blob> => {
+  const response = await fetch(url);
+  if (!response.ok) throw new Error('A picture of the character kit could not be loaded.');
+  return response.blob();
+};
+
+/** A kit picture as it is stored. */
+const storedPicture = async (urlOf: (name: string) => string, name: string): Promise<Picture> => ({
+  bytes: new Uint8Array(await (await fetchBlob(urlOf(name))).arrayBuffer()),
+  mimeType: name.endsWith('.png') ? 'image/png' : 'image/jpeg',
+});
+
+/**
+ * Hair, brows or lashes in the character's hair colour: a hair picture's light and shade times the
+ * colour (scaled so the strands average it), with the coverage as alpha.
+ */
+const colouredPicture = async (urlOf: (name: string) => string, item: KitItem, hex: string, shadeMean: number): Promise<Picture> => {
+  const colour = hexColour(hex);
+  const alpha = item.material.alpha ? await pixelsOf(await fetchBlob(urlOf(item.material.alpha))) : null;
+  const shade = item.material.texture ? await pixelsOf(await fetchBlob(urlOf(item.material.texture))) : null;
+  const size = shade ?? alpha;
+  if (!size) throw new Error(`${item.label} has no picture to colour.`);
+  const { width, height } = size;
+  if (alpha && shade && (alpha.width !== shade.width || alpha.height !== shade.height)) throw new Error(`${item.label}'s pictures differ in size.`);
+  const out = new Uint8Array(width * height * 4);
+  const linear = colour.map(toLinear);
+  const flat = colour.map((value) => Math.round(value * 255));
+  for (let pixel = 0; pixel < width * height; pixel += 1) {
+    if (shade) {
+      const light = toLinear(shade.data[pixel * 4] / 255) / shadeMean;
+      for (let channel = 0; channel < 3; channel += 1) out[pixel * 4 + channel] = Math.round(255 * toSrgb(Math.min(1, light * linear[channel])));
+    } else {
+      out.set(flat, pixel * 4);
+    }
+    out[pixel * 4 + 3] = alpha ? alpha.data[pixel * 4] : 255;
+  }
+  if (!alpha) {
+    // Solid hair: a JPEG is far smaller.
+    const canvas = new OffscreenCanvas(width, height);
+    const context = canvas.getContext('2d');
+    if (!context) throw new Error('This computer offers no canvas to write pictures with.');
+    context.putImageData(new ImageData(new Uint8ClampedArray(out.buffer), width, height), 0, 0);
+    const blob = await canvas.convertToBlob({ type: 'image/jpeg', quality: 0.9 });
+    return { bytes: new Uint8Array(await blob.arrayBuffer()), mimeType: 'image/jpeg' };
+  }
+  const blob = await encodePng(out, width, height, 4);
+  return { bytes: new Uint8Array(await blob.arrayBuffer()), mimeType: 'image/png' };
+};
+
+/** The name of each kind of add-on's mesh in the model. */
+const MESH_NAMES: Record<string, string> = {
+  eyes: 'Eyes', teeth: 'Teeth', tongue: 'Tongue', eyebrows: 'Brows', eyelashes: 'Lashes', hair: 'Hair',
+  outfit: 'Outfit', shoes: 'Shoes', hat: 'Hat',
+};
+
+const ROUGHNESS = { skin: 0.55, hair: 0.5, eyebrows: 0.8, eyelashes: 0.8, clothes: 0.85 } as const;
+
+export interface CharacterGlbOptions {
+  /** Where the kit's pictures are served from. */
+  urlOf: (name: string) => string;
+}
+
+/** The rigged GLB of a character. */
+export const buildCharacterGlb = async (kit: CharacterKit, recipe: CharacterRecipe, options: CharacterGlbOptions): Promise<ArrayBuffer> => {
+  const { urlOf } = options;
+  const shaper = new BodyShaper(kit);
+  shaper.shape(recipe.macros, recipe.details);
+  const positions = new Float32Array(shaper.positions);
+  const items = wornItemIds(recipe).map((id) => kit.item(id)).filter((item): item is KitItem => !!item);
+  const fitted = items.map((item) => fitItem(item, positions));
+
+  // Stand the lowest point of the body or anything worn on the floor.
+  let lowest = Infinity;
+  for (let vertex = 0; vertex < kit.bodyVertexCount; vertex += 1) lowest = Math.min(lowest, positions[vertex * 3 + 1]);
+  for (const places of fitted) for (let at = 1; at < places.length; at += 3) lowest = Math.min(lowest, places[at]);
+  const lift = -lowest * KIT_METRES;
+
+  const { joints, jointOfBone } = characterSkeleton(kit, positions);
+  for (const joint of joints) joint.position = [joint.position[0], joint.position[1] + lift, joint.position[2]];
+
+  // Each face movement, made on the body and on what it carries along (lashes, brows, teeth, tongue).
+  const expressed = kit.expressions.map((expression) => {
+    const moved = new Float32Array(positions);
+    addExpression(kit, recipe.macros, positions, expression.id, 1, moved);
+    return { name: faceMovementName(expression.id), body: moved, items: items.map((item) => fitItem(item, moved, undefined, positions)) };
+  });
+
+  const chunk = new Chunk();
+  const images: Record<string, unknown>[] = [];
+  const textures: Record<string, unknown>[] = [];
+  const materials: Record<string, unknown>[] = [];
+  const addTexture = (picture: Picture): number => {
+    images.push({ bufferView: chunk.view(picture.bytes), mimeType: picture.mimeType });
+    textures.push({ source: images.length - 1, sampler: 0 });
+    return textures.length - 1;
+  };
+
+  // The body, in its mixed skin: a picture of its own, so a preview mixing its next skin meanwhile cannot change it.
+  const skin = new SkinPicture(urlOf);
+  try {
+    await skin.paint(skinLayers(kit, recipe));
+    const skinJpeg = await skin.jpeg();
+    materials.push({
+      name: 'Skin',
+      pbrMetallicRoughness: { baseColorTexture: { index: addTexture({ bytes: new Uint8Array(await skinJpeg.arrayBuffer()), mimeType: 'image/jpeg' }) }, metallicFactor: 0, roughnessFactor: ROUGHNESS.skin },
+    });
+  } finally {
+    skin.dispose();
+  }
+  const skinJoints = (bones: Uint8Array, count: number): Uint16Array => {
+    const out = new Uint16Array(count * 4);
+    for (let at = 0; at < count * 4; at += 1) out[at] = jointOfBone[bones[at]];
+    return out;
+  };
+  const bodyWeights = new Float32Array(kit.bodyVertexCount * 4);
+  for (let at = 0; at < bodyWeights.length; at += 1) bodyWeights[at] = kit.weightValues[at] / 255;
+  const covering = items.filter((item) => item.hiddenRuns);
+  const meshSources: MeshSource[] = [{
+    name: 'Body',
+    surface: kit.body,
+    vertexCount: kit.bodyVertexCount,
+    positions,
+    joints: skinJoints(kit.weightBones, kit.bodyVertexCount),
+    weights: bodyWeights,
+    hidden: covering.length ? coveredBodyVertices(kit, covering) : null,
+    moved: expressed.map(({ name, body }) => ({ name, positions: body })),
+    material: 0,
+  }];
+
+  for (const [index, item] of items.entries()) {
+    const look = item.material;
+    let texture: number | undefined;
+    if (item.kind === 'eyes') {
+      const colour = kit.eyeColours.find((entry) => entry.id === recipe.eyeColour) ?? kit.eyeColours[0];
+      texture = addTexture(await storedPicture(urlOf, colour.texture));
+    } else if (item.kind === 'hair' || item.kind === 'eyebrows' || item.kind === 'eyelashes') {
+      texture = addTexture(await colouredPicture(urlOf, item, recipe.hairColour, kit.hairShadeMean));
+    } else if (look.texture) {
+      texture = addTexture(await storedPicture(urlOf, look.texture));
+    }
+    const normal = look.normal ? addTexture(await storedPicture(urlOf, look.normal)) : undefined;
+    const seeThrough = look.mode !== 'opaque' && (item.kind === 'hair' || item.kind === 'eyebrows' || item.kind === 'eyelashes');
+    materials.push({
+      name: item.label,
+      pbrMetallicRoughness: {
+        ...(texture !== undefined ? { baseColorTexture: { index: texture } } : {}),
+        metallicFactor: 0,
+        roughnessFactor: look.roughness ?? ROUGHNESS[item.kind as keyof typeof ROUGHNESS] ?? 0.6,
+      },
+      ...(normal !== undefined ? { normalTexture: { index: normal } } : {}),
+      // Hair, brows and lashes are cards: blended, which the model loader draws as a solid middle and a soft edge.
+      ...(seeThrough ? { alphaMode: 'BLEND' } : {}),
+      ...(look.doubleSided ? { doubleSided: true } : {}),
+    });
+    const { bones, weights } = itemSkinWeights(kit, item);
+    meshSources.push({
+      name: MESH_NAMES[item.slot ?? item.kind] ?? item.label,
+      surface: item.surface,
+      vertexCount: item.vertexCount,
+      positions: fitted[index],
+      joints: skinJoints(bones, item.vertexCount),
+      weights,
+      hidden: null,
+      moved: expressed.map(({ name, items: movedItems }) => ({ name, positions: movedItems[index] })),
+      material: materials.length - 1,
+    });
+  }
+
+  const meshes = meshSources.map((source) => writeMesh(chunk, source, lift));
+  const nodes: GltfNode[] = meshSources.map((source, index) => ({ name: source.name, mesh: index, skin: 0 }));
+  const jointStart = nodes.length;
+  const worldTurns = joints.map((joint) => new THREE.Quaternion(...joint.rotation));
+  const worldPlaces = joints.map((joint) => new THREE.Vector3(...joint.position));
+  joints.forEach((joint, index) => {
+    if (joint.parent >= 0) {
+      const parentTurn = worldTurns[joint.parent].clone().invert();
+      const local = parentTurn.clone().multiply(worldTurns[index]);
+      nodes.push({
+        name: joint.name,
+        translation: worldPlaces[index].clone().sub(worldPlaces[joint.parent]).applyQuaternion(parentTurn).toArray(),
+        rotation: [local.x, local.y, local.z, local.w],
+      });
+    } else {
+      nodes.push({ name: joint.name, translation: worldPlaces[index].toArray(), rotation: worldTurns[index].toArray() });
+    }
+  });
+  const sceneNodes = meshes.map((_, index) => index);
+  joints.forEach((joint, index) => {
+    if (joint.parent >= 0) (nodes[jointStart + joint.parent].children ??= []).push(jointStart + index);
+    else sceneNodes.push(jointStart + index);
+  });
+  const inverseBinds = new Float32Array(joints.length * 16);
+  const bind = new THREE.Matrix4();
+  const one = new THREE.Vector3(1, 1, 1);
+  joints.forEach((_, index) => bind.compose(worldPlaces[index], worldTurns[index], one).invert().toArray(inverseBinds, index * 16));
+  const hips = joints.findIndex((joint) => joint.parent < 0);
+
+  const json = {
+    asset: { version: '2.0', generator: 'Auvra character creator' },
+    scene: 0,
+    scenes: [{ name: 'Character', nodes: sceneNodes, extras: { [RECIPE_KEY]: recipe } }],
+    nodes,
+    meshes,
+    skins: [{ name: 'Armature', joints: joints.map((_, index) => jointStart + index), inverseBindMatrices: chunk.accessor(inverseBinds, FLOAT, 'MAT4'), skeleton: jointStart + Math.max(0, hips) }],
+    materials,
+    textures,
+    images,
+    samplers: [{ magFilter: LINEAR, minFilter: LINEAR_MIPMAP_LINEAR, wrapS: REPEAT, wrapT: REPEAT }],
+    accessors: chunk.accessors,
+    bufferViews: chunk.views,
+    buffers: [{ byteLength: 0 }],
+  };
+  const binary = chunk.bytes();
+  json.buffers[0].byteLength = binary.byteLength;
+  return writeGlb(json, binary);
+};
+
+/** The recipe a loaded character model carries, as this kit can make it; null for a model the creator did not make. */
+export const recipeOfModel = (kit: CharacterKit, root: THREE.Object3D): CharacterRecipe | null => {
+  const stored: unknown = root.userData?.[RECIPE_KEY];
+  if (!stored) return null;
+  try {
+    return readRecipe(kit, stored);
+  } catch {
+    return null;
+  }
+};
+
+/** Whether a loaded model was made in the character creator. */
+export const isCharacterModel = (root: THREE.Object3D): boolean => Boolean(root.userData?.[RECIPE_KEY]);
