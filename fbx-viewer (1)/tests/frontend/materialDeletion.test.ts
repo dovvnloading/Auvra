@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import * as THREE from 'three';
-import { deleteMaterialQuestion, materialUses } from '../../components/Materials/materialDeletion';
+import { deleteMaterialQuestion, materialUses, overridesToRestore } from '../../components/Materials/materialDeletion';
 import { OUTPUT_NODE_TYPE, defaultParams, normalizeMaterialGraph } from '../../runtime/materials/materialGraph';
 import { boundMaterialGraph } from '../../runtime/materials/graphMaterial';
 import { materialLibrary } from '../../runtime/materials/materialLibrary';
@@ -52,5 +52,43 @@ describe('deleting a material asset', () => {
         materialLibrary.upsert(asset);
         materialLibrary.assign(material, 'bricks');
         expect(boundMaterialGraph(material)).not.toBeNull();
+    });
+});
+
+describe('undoing a material deletion', () => {
+    it('puts back only the parts that named the material, keeping changes made since', () => {
+        const captured = {
+            Body: { materialId: 'bricks', parameters: [{ name: 'Tint', value: [1, 0, 0] as [number, number, number] }] },
+            Lid: { materialId: 'bricks' },
+            Trim: { roughness: 0.3 },
+        };
+        // Since the deletion: Body lost its material and got a new roughness, Lid was given
+        // another material, Trim changed, and a new part was set.
+        const now = {
+            Body: { roughness: 0.8 },
+            Lid: { materialId: 'rust' },
+            Trim: { roughness: 0.5 },
+            Handle: { color: '#ff0000' },
+        };
+        const plan = overridesToRestore('bricks', captured, now);
+        expect(plan?.skipped).toEqual(['Lid']);
+        expect(plan?.overrides).toEqual({
+            Body: { materialId: 'bricks', parameters: [{ name: 'Tint', value: [1, 0, 0] }], roughness: 0.8 },
+            Lid: { materialId: 'rust' },
+            Trim: { roughness: 0.5 },
+            Handle: { color: '#ff0000' },
+        });
+    });
+
+    it('writes nothing when the parts already name the material again', () => {
+        expect(overridesToRestore('bricks', { Body: { materialId: 'bricks' } }, { Body: { materialId: 'bricks' } })).toBeNull();
+        expect(overridesToRestore('bricks', { Trim: { roughness: 1 } }, {})).toBeNull();
+    });
+
+    it('reports parts given another material without writing anything else', () => {
+        const now = { Body: { materialId: 'rust' } };
+        const plan = overridesToRestore('bricks', { Body: { materialId: 'bricks' } }, now);
+        expect(plan).toEqual({ overrides: now, skipped: ['Body'] });
+        expect(plan?.overrides).toBe(now);
     });
 });

@@ -47,6 +47,7 @@ import { TextureView2D } from './TextureView2D';
 import type { Histogram } from './view2d';
 import { TextureView3D } from './TextureView3D';
 import { useTextureStore } from './useTextureStore';
+import { publishBakedPictures } from './bakePublication';
 import { RefineWithAi } from './Paint/RefineWithAi';
 import type { GpuImage } from '../../texturing/gpu/textureGpu';
 
@@ -524,6 +525,12 @@ const Workspace: React.FC<{
         setBaking('Drawing at full size…');
         setMessage(null);
         let done = () => undefined as void;
+        // What these pictures are made from, fixed now: edits made while they are drawn and saved
+        // change the graph, not what the pictures say they show.
+        const bakedFrom = { signature: bakeSignature(stored, resolve), size: stored.bakeSize };
+        const projectAtStart = projectService.getStatus().projectId;
+        const ids: ChannelTextureIds = {};
+        let published = false;
         const size = pictureSize(graph, stored.bakeSize);
         let width = 2 ** size.w;
         let height = 2 ** size.h;
@@ -563,32 +570,38 @@ const Workspace: React.FC<{
             setBaking('Saving pictures…');
             const rendered = { images };
             const pictures = await encodeChannels(session.gpu, rendered.images, width, height, stored.layout, true);
-            const ids: ChannelTextureIds = {};
             for (const picture of pictures) {
                 ids[picture.role] = await textureStore.store(picture.blob, `${asset.name} ${ROLE_LABELS[picture.role]}`, { width: picture.width, height: picture.height }, `Texture graphs/${asset.name}`);
             }
-            const current = materialLibrary.get(asset.id) ?? asset;
-            const latestStored = readStoredGraph(current.textureGraph);
-            const previous = Object.values(latestStored.baked?.textures ?? {}).filter((id): id is string => Boolean(id));
-            const next: MaterialAsset = {
-                ...current,
-                // Only the material's pictures change; a surface graph edited by hand keeps its edits.
-                ...rewriteMaterialPictures(current, ids, { opacityMode: rendered.images.opacity ? 'masked' : undefined, flipbook }),
-                textureGraph: { ...latestStored, baked: { textures: ids, signature: bakeSignature(latestStored, resolve), size: latestStored.bakeSize, at: Date.now() } } as unknown as Record<string, unknown>,
-            };
-            materialLibrary.upsert(next);
-            // The old pictures go once the project has the material without them, or their removal
-            // reads the material as it was and clashes with its save. Not saved, it still draws with them.
-            const saved = await onSave(next, true);
-            if (saved !== false) void textureStore.discard(previous);
+            const { behind } = await publishBakedPictures({
+                assetId: asset.id,
+                ids,
+                bakedFrom,
+                projectAtStart,
+                currentProjectId: () => projectService.getStatus().projectId,
+                library: materialLibrary,
+                rewrite: (current) => rewriteMaterialPictures(current, ids, { opacityMode: rendered.images.opacity ? 'masked' : undefined, flipbook }),
+                signatureOf: (latest) => bakeSignature(latest, resolve),
+                onSave,
+                discard: (unused) => textureStore.discard(unused),
+            });
+            published = true;
             const drawn = pictures.filter((picture) => materialReadsPicture(picture.role)).length;
+            const made = flipbook
+                ? `The material now plays a flipbook of ${flipbook.frames} frames round ${Number(flipbook.loop.toFixed(2))} seconds, on ${drawn} new picture${drawn === 1 ? '' : 's'} at ${width} × ${height}.`
+                : `The material now draws with ${drawn} new picture${drawn === 1 ? '' : 's'} at ${width} × ${height}.`;
             setMessage({
-                text: flipbook
-                    ? `The material now plays a flipbook of ${flipbook.frames} frames round ${Number(flipbook.loop.toFixed(2))} seconds, on ${drawn} new picture${drawn === 1 ? '' : 's'} at ${width} × ${height}.`
-                    : `The material now draws with ${drawn} new picture${drawn === 1 ? '' : 's'} at ${width} × ${height}.`,
+                text: behind
+                    ? `${made} They show the graph as it was when you pressed Update material; it has changed since, so update again to catch up.`
+                    : made,
                 tone: 'info',
             });
         } catch (error) {
+            // Pictures that no saved material uses are removed again.
+            if (!published) {
+                const unused = Object.values(ids).filter((id): id is string => Boolean(id));
+                if (unused.length) void textureStore.discard(unused);
+            }
             if (!(error instanceof AbortedError)) {
                 frontendDiagnostics.failure('texture_graph_bake_failed', error);
                 setMessage({ text: error instanceof Error ? error.message : 'The pictures could not be made.', tone: 'error' });

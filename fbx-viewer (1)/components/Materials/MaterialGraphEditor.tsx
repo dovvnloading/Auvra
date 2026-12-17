@@ -26,7 +26,7 @@ import { MaterialGraphCanvas } from './MaterialGraphCanvas';
 import { MaterialPreview, clearMaterialShaderError, useMaterialNodeErrors, useMaterialShaderError } from './MaterialPreview';
 import { NodeInspector } from './MaterialNodeInspector';
 import { TextureMemoryDialog } from './TextureMemoryDialog';
-import { deleteMaterialQuestion, materialUses, type MaterialUses } from './materialDeletion';
+import { deleteMaterialQuestion, materialUses, overridesToRestore, type MaterialUses } from './materialDeletion';
 import { appConfirm } from '../../utils/appDialogs';
 import { useScene } from '../../context/SceneContext';
 import { GraphHistory, createComment, nodeRect, removeNodes, showsPreview, withComments } from './materialGraphEditing';
@@ -92,7 +92,10 @@ export const MaterialGraphEditor: React.FC = () => {
     const { textures, removeMaterialAsset, updateModelMaterialOverrides } = useAssets();
     const { models, levelObjects, projectStatus } = useScene();
     // The last material deleted, and what used it, until it is undone or another goes.
-    const [deleted, setDeleted] = useState<{ asset: MaterialAsset; uses: MaterialUses } | null>(null);
+    // What Undo puts back. It stays until the material and the models that named it are saved again,
+    // so a refused restore can be tried again; `restored` marks the material itself as back.
+    const [deleted, setDeleted] = useState<{ asset: MaterialAsset; uses: MaterialUses; restored?: boolean } | null>(null);
+    const [restoring, setRestoring] = useState(false);
     const [selectedId, setSelectedId] = useState<string | null>(null);
     const [selection, setSelection] = useState<string[]>([]);
     const [selectedComment, setSelectedComment] = useState<string | null>(null);
@@ -266,19 +269,55 @@ export const MaterialGraphEditor: React.FC = () => {
         });
     };
 
-    /** Puts the last deleted material back, with the models' overrides that named it. */
+    /**
+     * Puts the last deleted material back, then the models' overrides that named it. Nothing is
+     * reported as back until the project has it; whatever fails stays on the Undo bar to try again.
+     */
     const undoDelete = async () => {
-        if (!deleted) return;
+        if (!deleted || restoring) return;
         const { asset: restored, uses } = deleted;
-        setDeleted(null);
-        materialLibrary.upsert(restored);
-        save(restored, true);
+        setRestoring(true);
         try {
-            for (const model of uses.models) await updateModelMaterialOverrides(model.id, model.overrides);
-            setSelectedId(restored.id);
-        } catch (failure) {
-            frontendDiagnostics.failure('material_undo_delete_failed', failure);
-            setError('The material is back, but some models could not take it again.');
+            if (!deleted.restored) {
+                const existed = materialLibrary.get(restored.id) !== undefined;
+                materialLibrary.upsert(restored);
+                if (!await save(restored, true)) {
+                    // Not saved: it must not look back while the project does not have it.
+                    if (!existed) materialLibrary.remove(restored.id);
+                    setError(`"${restored.name}" could not be put back: the project refused it. Undo is still there to try again.`);
+                    return;
+                }
+                setSelectedId(restored.id);
+            }
+            const failed: MaterialUses['models'] = [];
+            const gone: string[] = [];
+            const changed: string[] = [];
+            for (const model of uses.models) {
+                const now = models.find((candidate) => candidate.id === model.id);
+                if (!now) { gone.push(model.name); continue; }
+                const plan = overridesToRestore(restored.id, model.overrides, now.materialOverrides ?? {});
+                if (!plan) continue;
+                if (plan.skipped.length) changed.push(model.name);
+                if (plan.overrides === (now.materialOverrides ?? {})) continue;
+                try {
+                    await updateModelMaterialOverrides(model.id, plan.overrides);
+                } catch (failure) {
+                    frontendDiagnostics.failure('material_undo_delete_failed', failure);
+                    failed.push(model);
+                }
+            }
+            const notes: string[] = [];
+            if (gone.length) notes.push(`${gone.join(', ')} ${gone.length === 1 ? 'is' : 'are'} no longer in the project.`);
+            if (changed.length) notes.push(`${changed.join(', ')} kept the materials given to ${changed.length === 1 ? 'it' : 'them'} since.`);
+            if (failed.length) {
+                setDeleted({ asset: restored, uses: { ...uses, models: failed }, restored: true });
+                setError(`"${restored.name}" is back, but ${failed.map((model) => model.name).join(', ')} could not take it again. Undo is still there to try again.${notes.length ? ` ${notes.join(' ')}` : ''}`);
+                return;
+            }
+            setDeleted(null);
+            setError(notes.length ? `"${restored.name}" is back. ${notes.join(' ')}` : null);
+        } finally {
+            setRestoring(false);
         }
     };
 
@@ -377,9 +416,9 @@ export const MaterialGraphEditor: React.FC = () => {
                 </div>
                 {deleted && (
                     <div className="flex items-center gap-2 border-b border-gray-800 px-3 py-1.5 text-2xs text-gray-300" role="status">
-                        <span className="min-w-0 flex-1 truncate">Deleted "{deleted.asset.name}"</span>
-                        <button onClick={() => void undoDelete()} className="rounded bg-gray-800 px-2 py-0.5 text-gray-100 hover:bg-gray-700">Undo</button>
-                        <button onClick={() => setDeleted(null)} aria-label="Dismiss" className="text-gray-500 hover:text-gray-300"><CrossIcon size={11} /></button>
+                        <span className="min-w-0 flex-1 truncate">{deleted.restored ? `"${deleted.asset.name}" is back; some models still need it` : `Deleted "${deleted.asset.name}"`}</span>
+                        <button onClick={() => void undoDelete()} disabled={restoring} className="rounded bg-gray-800 px-2 py-0.5 text-gray-100 hover:bg-gray-700 disabled:opacity-50">{restoring ? 'Putting back…' : 'Undo'}</button>
+                        <button onClick={() => setDeleted(null)} disabled={restoring} aria-label="Dismiss" className="text-gray-500 hover:text-gray-300 disabled:opacity-50"><CrossIcon size={11} /></button>
                     </div>
                 )}
                 <div
