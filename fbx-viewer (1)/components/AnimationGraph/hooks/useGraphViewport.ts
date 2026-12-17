@@ -42,6 +42,7 @@ export const useGraphViewport = () => {
 
     return {
         viewport,
+        setViewport,
         isPanning,
         handleWheel,
         beginPan,

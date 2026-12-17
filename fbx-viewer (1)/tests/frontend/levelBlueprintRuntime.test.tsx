@@ -1,8 +1,11 @@
-import { StrictMode } from 'react';
+import { StrictMode, useState } from 'react';
 import { act, fireEvent, render, renderHook, screen } from '@testing-library/react';
 import * as THREE from 'three';
 import { describe, expect, it, vi } from 'vitest';
 import { LevelBlueprintEditor } from '../../components/LevelBlueprint/LevelBlueprintEditor';
+import { LogicCanvas } from '../../components/LevelBlueprint/LogicCanvas';
+import { getLogicNodeLayout } from '../../components/LevelBlueprint/LogicNode';
+import { WORLD_NODE_DEFINITIONS } from '../../hooks/levelBlueprintNodes/world';
 import { LevelBlueprintInspector } from '../../components/LevelBlueprint/LevelBlueprintInspector';
 import type { SandboxEntityHandle } from '../../components/Sandbox/SandboxEntity';
 import { useLevelBlueprintRuntime, UseLevelBlueprintRuntimeProps } from '../../hooks/useLevelBlueprintRuntime';
@@ -335,4 +338,107 @@ describe('level blueprint level actions inspector', () => {
 
     expect(onUpdate).toHaveBeenCalledWith({ data: { action: 'SaveGame', slot: 'slot-2' } });
   });
+});
+
+
+const makeAuthoringNode = (id: string, inputs: LogicPin[], outputs: LogicPin[]): LogicNode => ({
+    id, type: 'Event', name: id, position: { x: 0, y: 0 }, inputs, outputs,
+});
+const authoringFloatOut = pin('out', 'Number out', 'Float', 'Output');
+const authoringBoolIn = pin('bool', 'Bool in', 'Boolean', 'Input');
+const authoringIntIn = pin('int', 'Integer in', 'Integer', 'Input');
+const authoringOtherOut = pin('other', 'Other out', 'Float', 'Output');
+const authoringSelfIn = pin('self', 'Self in', 'Float', 'Input');
+
+describe('level blueprint authoring integration', () => {
+    it('shows compatible destinations, rejects without history, and replaces only the occupied input on success', () => {
+        const updateBlueprint = vi.fn();
+        const recordHistory = vi.fn();
+        const old = { id: 'old', fromNodeId: 'third', fromPinId: authoringOtherOut.id, toNodeId: 'target', toPinId: authoringIntIn.id };
+        const unrelated = { id: 'keep', fromNodeId: 'third', fromPinId: authoringOtherOut.id, toNodeId: 'source', toPinId: authoringSelfIn.id };
+        const blueprint: LevelBlueprintData = {
+            nodes: [makeAuthoringNode('source', [authoringSelfIn], [authoringFloatOut]), makeAuthoringNode('target', [authoringBoolIn, authoringIntIn], []), makeAuthoringNode('third', [], [authoringOtherOut])],
+            connections: [old, unrelated], variables: [],
+        };
+        render(<LogicCanvas blueprint={blueprint} updateBlueprint={updateBlueprint} onSelectNode={vi.fn()}
+            selectedNodeId={null} levelObjects={[]} recordHistory={recordHistory} />);
+        const start = () => fireEvent.pointerDown(screen.getByRole('img', { name: /^Number out/ }));
+        start();
+        expect(screen.getByRole('img', { name: /Integer in.*compatible destination/ }).closest('[data-wire-target]')).toHaveAttribute('data-wire-target', 'compatible');
+        expect(screen.getByRole('img', { name: /Bool in.*Incompatible pin types/ }).closest('[data-wire-target]')).toHaveAttribute('data-wire-target', 'incompatible');
+        fireEvent.pointerUp(screen.getByRole('img', { name: /^Bool in/ }));
+        expect(screen.getByRole('status')).toHaveTextContent('Incompatible pin types: Float and Boolean');
+        expect(updateBlueprint).not.toHaveBeenCalled();
+        expect(recordHistory).not.toHaveBeenCalled();
+        start();
+        fireEvent.pointerUp(screen.getByRole('img', { name: /^Self in/ }));
+        expect(screen.getByRole('status')).toHaveTextContent('same node');
+        start();
+        fireEvent.pointerUp(screen.getByRole('img', { name: /^Other out/ }));
+        expect(screen.getByRole('status')).toHaveTextContent('output to an input');
+        expect(updateBlueprint).not.toHaveBeenCalled();
+        start();
+        fireEvent.pointerUp(screen.getByRole('img', { name: /^Integer in/ }));
+        expect(recordHistory).toHaveBeenCalledTimes(1);
+        expect(updateBlueprint).toHaveBeenCalledWith({ connections: [unrelated, expect.objectContaining({
+            fromNodeId: 'source', fromPinId: authoringFloatOut.id, toNodeId: 'target', toPinId: authoringIntIn.id,
+        })] });
+        expect(screen.getByRole('status')).toBeEmptyDOMElement();
+    });
+
+    it('creates actual registry and contextual nodes via search, selects each addition, and undoes once per node', () => {
+        const initial: LevelBlueprintData = { nodes: [], connections: [], variables: [] };
+        let latest = initial;
+        const updates = vi.fn();
+        function Harness() {
+            const [blueprint, setBlueprint] = useState(initial);
+            latest = blueprint;
+            scene.current = {
+                activeLevelBlueprint: blueprint,
+                updateLevelBlueprint: (patch: Partial<LevelBlueprintData>) => {
+                    updates(patch);
+                    setBlueprint(previous => ({ ...previous, ...patch }));
+                },
+                blueprints: [{ id: 'hero', type: 'Player Character', name: 'Hero', variables: [{ id: 'health', name: 'Health', type: 'Float' }] }],
+                levelObjects: [], levels: [], models: [], audioAssets: [], currentLevelId: 'authoring-test',
+            };
+            return <LevelBlueprintEditor onClose={() => undefined} />;
+        }
+        const { container } = render(<Harness />);
+        const search = screen.getByRole('searchbox', { name: 'Find logic nodes' });
+        fireEvent.change(search, { target: { value: 'raycast' } });
+        const definition = WORLD_NODE_DEFINITIONS.find(candidate => candidate.type === 'Raycast')!;
+        fireEvent.keyDown(search, { key: 'Enter' });
+        expect(latest.nodes).toHaveLength(1);
+        expect(latest.nodes[0]).toMatchObject({ type: 'Raycast', name: definition.title, data: definition.data });
+        expect(latest.nodes[0].inputs.map(({ id, ...pin }) => pin)).toEqual(definition.inputs);
+        expect(container.querySelector('[data-selected="true"]')).toHaveAttribute('data-logic-node-id', latest.nodes[0].id);
+        fireEvent.keyDown(search, { key: 'Enter' });
+        fireEvent.change(search, { target: { value: 'hero setter' } });
+        fireEvent.keyDown(search, { key: 'ArrowDown' });
+        const setter = screen.getByRole('button', { name: /Set Health.*Hero/ });
+        expect(setter).toHaveFocus();
+        fireEvent.click(setter);
+        expect(latest.nodes).toHaveLength(3);
+        expect(updates).toHaveBeenCalledTimes(3);
+        expect(latest.nodes[2]).toMatchObject({ type: 'VariableSet', name: 'Set Health', data: { variableName: 'Health', targetBlueprintType: 'Player' } });
+        expect(container.querySelector('[data-selected="true"]')).toHaveAttribute('data-logic-node-id', latest.nodes[2].id);
+        const rectangles = latest.nodes.map(item => {
+            const dimensions = getLogicNodeLayout(item);
+            return { ...item.position, width: dimensions.width, height: dimensions.totalHeight };
+        });
+        for (let i = 0; i < rectangles.length; i++) for (let j = i + 1; j < rectangles.length; j++) {
+            const a = rectangles[i], b = rectangles[j];
+            expect(a.x + a.width <= b.x || b.x + b.width <= a.x || a.y + a.height <= b.y || b.y + b.height <= a.y).toBe(true);
+        }
+        const pinIds = latest.nodes.flatMap(item => [...item.inputs, ...item.outputs].map(pin => pin.id));
+        expect(new Set(pinIds).size).toBe(pinIds.length);
+        fireEvent.click(screen.getByRole('button', { name: 'Undo' }));
+        expect(latest.nodes).toHaveLength(2);
+        fireEvent.click(screen.getByRole('button', { name: 'Undo' }));
+        expect(latest.nodes).toHaveLength(1);
+        fireEvent.click(screen.getByRole('button', { name: 'Undo' }));
+        expect(latest.nodes).toHaveLength(0);
+        expect(screen.getByRole('button', { name: 'Undo' })).toBeDisabled();
+    });
 });
