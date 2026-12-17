@@ -241,7 +241,8 @@ export const ImportOptionsDialog: React.FC<ImportOptionsDialogProps> = ({ name, 
         ...(clipRanges.length ? { clipRanges: [...clipRanges] } : {}),
         ...(canTune && threshold !== undefined ? { keyThreshold: threshold } : {}),
       }),
-      images: [...(materialsRead ? [materialsRead] : []), ...found.values()],
+      // The material file goes in only once it has been read; a failed one stays out.
+      images: [...(materialsRead ? [materialsRead] : []), ...[...found].filter(([key]) => key !== report?.materialFile?.toLowerCase()).map(([, file]) => file)],
       applyToRest,
     });
   };
