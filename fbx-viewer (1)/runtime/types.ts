@@ -191,7 +191,8 @@ export interface GamePackManifest {
     /** Domain names present under game/content/<domain>.json ({ schemaVersion, documents }). */
     domains: string[];
     /** Every shipped asset: id is the project asset id, file is relative to game/assets/. */
-    assets: { id: string; file: string; mime: string; size: number }[];
+    /** sha256: the file's checksum, checked as it downloads; packs built before it was recorded have none. */
+    assets: { id: string; file: string; mime: string; size: number; sha256?: string }[];
     /**
      * Models prepared when the game was built (utils/preparedModels), each an ordinary entry of
      * `assets` standing in for its source. Left out of a pack that has none.

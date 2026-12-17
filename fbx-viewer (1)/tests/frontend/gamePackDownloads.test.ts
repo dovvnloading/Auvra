@@ -1,11 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createHash } from 'node:crypto';
+import { StreamingSha256 } from '../../utils/streamingSha256';
 import {
   loadGamePack,
   MAX_GAME_PACK_ASSET_BYTES,
   MAX_GAME_PACK_IN_FLIGHT_BYTES,
 } from '../../player/gamePack';
 
-type Asset = { id: string; file: string; mime: string; size: number };
+type Asset = { id: string; file: string; mime: string; size: number; sha256?: string };
 const asset = (id: string, size: number, mime = 'image/png'): Asset => ({ id, file: `${id}.bin`, mime, size });
 const base = 'https://game.example/player/';
 
@@ -303,5 +305,51 @@ describe('game-pack asset download budgets', () => {
     expect(pendingSignals[0].aborted).toBe(true);
     expect(revoked).toEqual([url]);
     await expect(source.resolveAssetUrl('broken')).rejects.toMatchObject({ name: 'AbortError' });
+  });
+});
+
+describe('checking a downloaded asset against its recorded checksum', () => {
+  const sha = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
+
+  it('hashes bytes that arrive in pieces the same as all at once', () => {
+    for (const length of [0, 1, 55, 56, 63, 64, 65, 119, 120, 1000, 70_000]) {
+      const bytes = Uint8Array.from({ length }, (_, index) => (index * 31 + 7) & 255);
+      const whole = new StreamingSha256().update(bytes).hex();
+      const pieces = new StreamingSha256();
+      for (let start = 0; start < length; start += 37) pieces.update(bytes.subarray(start, start + 37));
+      expect(whole).toBe(sha(bytes));
+      expect(pieces.hex()).toBe(whole);
+    }
+  });
+
+  it('accepts the file the game was built with', async () => {
+    const bytes = Uint8Array.from([5, 4, 3, 2, 1, 0, 9]);
+    assets = [{ ...asset('good', bytes.length), sha256: sha(bytes) }];
+    downloads.set('good.bin', () => bodyResponse([bytes.subarray(0, 3), bytes.subarray(3)]));
+    const source = await load();
+    await expect(source.resolveAssetUrl('good')).resolves.toMatch(/^blob:test-/);
+    source.dispose();
+  });
+
+  it('refuses a file changed after the build, of the same size, and makes no URL for it', async () => {
+    const built = Uint8Array.from([5, 4, 3, 2, 1, 0, 9]);
+    const served = Uint8Array.from([5, 4, 3, 2, 1, 0, 8]);
+    assets = [{ ...asset('swapped', built.length), sha256: sha(built) }];
+    downloads.set('swapped.bin', () => bodyResponse([served]));
+    const source = await load();
+    await expect(source.resolveAssetUrl('swapped')).rejects.toThrow(/not the file this game was built with/);
+    expect(objectUrls).toEqual([]);
+    // A later try fetches again rather than reusing the refusal.
+    downloads.set('swapped.bin', () => bodyResponse([built]));
+    await expect(source.resolveAssetUrl('swapped')).resolves.toMatch(/^blob:/);
+    source.dispose();
+  });
+
+  it('refuses a malformed recorded checksum before downloading', async () => {
+    assets = [{ ...asset('odd', 2), sha256: 'not-a-checksum' }];
+    const source = await load();
+    await expect(source.resolveAssetUrl('odd')).rejects.toThrow(/Invalid game-pack asset checksum/);
+    expect(requested).toEqual([]);
+    source.dispose();
   });
 });
