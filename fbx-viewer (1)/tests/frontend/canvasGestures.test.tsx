@@ -42,7 +42,7 @@ describe('resizing a HUD element from a corner', () => {
 });
 
 const hudElement = (overrides: Partial<HUDElement> = {}): HUDElement => ({
-  id: 'e1', name: 'Score', type: 'text', position: { x: 100, y: 100 }, size: { width: 200, height: 100 },
+  id: 'e1', name: 'Score', type: 'Text', position: { x: 100, y: 100 }, size: { width: 200, height: 100 },
   zIndex: 1, isVisible: true, isLocked: false, props: { text: 'Score' },
   ...overrides,
 } as HUDElement);
