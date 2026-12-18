@@ -5,7 +5,6 @@ import { EffectComposer } from '@react-three/postprocessing';
 import { Effect, EffectAttribute, EffectPass, Pass, type EffectComposer as PostComposer } from 'postprocessing';
 import { canDrawFloat, KeepDepthPass } from '../keptDepth';
 import { isGpuRenderer } from '../../renderer/gpu/frame';
-import '../passDispose';
 import { TemporalStage } from './temporalStage';
 
 /**

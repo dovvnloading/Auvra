@@ -1,7 +1,6 @@
 import * as THREE from 'three';
 import { EffectPass, LuminancePass, Pass } from 'postprocessing';
 import { describe, expect, it, vi } from 'vitest';
-import { installPassDispose } from '../../runtime/passDispose';
 
 const watch = (material: THREE.Material) => {
     const freed = vi.fn();
@@ -9,6 +8,7 @@ const watch = (material: THREE.Material) => {
     return freed;
 };
 
+// postprocessing frees the material on a pass's screen itself since 6.39: these hold it to that, once each.
 describe('freeing a pass', () => {
     it('frees the material on its screen', () => {
         const pass = new LuminancePass();
@@ -35,11 +35,5 @@ describe('freeing a pass', () => {
 
     it('leaves a pass with no screen alone', () => {
         expect(() => new Pass().dispose()).not.toThrow();
-    });
-
-    it('patches once, however many times it is installed', () => {
-        const patched = Pass.prototype.dispose;
-        installPassDispose();
-        expect(Pass.prototype.dispose).toBe(patched);
     });
 });
