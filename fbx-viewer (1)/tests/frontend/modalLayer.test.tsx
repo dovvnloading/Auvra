@@ -110,6 +110,8 @@ describe('a modal layer', () => {
         press(item, 'Tab');
         expect(focused()).toBe(button('Settings first'));
         // A key in the menu is not swallowed as if it were behind the layer.
+        act(() => item.focus());
+        expect(focused()).toBe(item);
         expect(press(item, 'ArrowDown')).toBe(true);
         expect(focused()).toBe(item);
     });
