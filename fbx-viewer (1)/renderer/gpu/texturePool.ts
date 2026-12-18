@@ -33,7 +33,7 @@ export interface TextureEntry {
 export interface GpuImage {
   texture: GPUTexture;
   view: GPUTextureView;
-  source: THREE.Source<unknown>;
+  source: THREE.TextureSource<unknown>;
   key: string;
   width: number;
   height: number;
@@ -126,7 +126,7 @@ const imageSize = (image: ImageLike): { width: number; height: number } => {
 export class TexturePool {
   private readonly entries = new WeakMap<THREE.Texture, TextureEntry>();
   /** By source and then by how it is read: one source can be needed both as colour and as data. */
-  private readonly images = new WeakMap<THREE.Source<unknown>, Map<string, GpuImage>>();
+  private readonly images = new WeakMap<THREE.TextureSource<unknown>, Map<string, GpuImage>>();
   /** The version of each texture that could not be made, so that it is not tried again until it changes. */
   private readonly refused = new WeakMap<THREE.Texture, number>();
   private readonly samplers = new Map<string, GPUSampler>();

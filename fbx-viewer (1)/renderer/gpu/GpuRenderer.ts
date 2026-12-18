@@ -90,7 +90,7 @@ export class GpuRenderer implements GpuRendererApi {
   readonly settings = new Map<string, unknown>();
 
   // What three.js-facing code reads and sets.
-  readonly shadowMap = { enabled: false, autoUpdate: true, needsUpdate: false, type: THREE.PCFSoftShadowMap as THREE.ShadowMapType };
+  readonly shadowMap = { enabled: false, autoUpdate: true, needsUpdate: false, type: THREE.PCFShadowMap as THREE.ShadowMapType };
   readonly info = {
     autoReset: true,
     render: { frame: 0, calls: 0, triangles: 0, points: 0, lines: 0 },

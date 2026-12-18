@@ -617,6 +617,7 @@ const EXEMPT = new Map(Object.entries({
   'workers/basisTranscode.worker.ts': 'worker-protocol',
   'workers/dracoDecode.worker.ts': 'worker-protocol',
   'workers/texturePipeline.worker.ts': 'worker-protocol',
+  'runtime/threeElements.d.ts': 'type-declaration',
   'texturing/utif.d.ts': 'type-declaration',
   'workers/gltfDecoders.d.ts': 'type-declaration',
 }));

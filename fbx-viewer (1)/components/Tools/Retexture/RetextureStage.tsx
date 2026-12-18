@@ -216,7 +216,7 @@ export const RetextureStage: React.FC<RetextureStageProps> = ({ modelId, object,
 
   return (
     <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_50%_62%,#6d6f74_0%,#505257_42%,#2b2c30_100%)]">
-      <AuvraCanvas surfaceId="preview-retexture-editor" role="preview" shadows="soft" camera={{ position: [2, 1.6, 4], fov: 32 }} className="absolute inset-0">
+      <AuvraCanvas surfaceId="preview-retexture-editor" role="preview" shadows="percentage" camera={{ position: [2, 1.6, 4], fov: 32 }} className="absolute inset-0">
         <LocalEnvironment intensity={rig.environment} />
         {/* The environment map lights only standard materials; imported models are often Phong. */}
         <ambientLight intensity={rig.ambient} />

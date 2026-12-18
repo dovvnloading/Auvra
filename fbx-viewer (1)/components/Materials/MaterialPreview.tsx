@@ -231,7 +231,7 @@ export const MaterialPreview: React.FC<{
     const backgroundShown = background || seesThrough;
     return (
         <div className="relative h-64 w-full shrink-0 overflow-hidden rounded border border-gray-800 bg-gradient-to-b from-gray-800 to-gray-950">
-            <AuvraCanvas surfaceId="preview-material-graph" role="preview" shadows camera={{ position: [0, 0.35, 3.6], fov: 40 }}>
+            <AuvraCanvas surfaceId="preview-material-graph" role="preview" shadows="percentage" camera={{ position: [0, 0.35, 3.6], fov: 40 }}>
                 <ShaderErrorCatcher />
                 <PreviewEnvironment lighting={lighting} background={backgroundShown} />
                 <hemisphereLight args={['#dfe9ff', '#2a2420', 0.35]} />

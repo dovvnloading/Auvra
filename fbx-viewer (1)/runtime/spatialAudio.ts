@@ -103,12 +103,13 @@ const changedSince = (last: Float64Array, values: Float64Array, count: number): 
 export class SpatialAudioListener extends THREE.AudioListener {
     private writer: SpatialParamWriter | null = null;
     private legacy: Float64Array | null = null;
-    private readonly clock = new THREE.Clock();
+    private readonly timer = new THREE.Timer();
 
     override updateMatrixWorld(force?: boolean): void {
         THREE.Object3D.prototype.updateMatrixWorld.call(this, force);
         // Read by three's own PositionalAudio, should one be attached.
-        (this as { timeDelta: number }).timeDelta = this.clock.getDelta();
+        this.timer.update();
+        (this as { timeDelta: number }).timeDelta = this.timer.getDelta();
         this.matrixWorld.decompose(_position, _quaternion, _scale);
         _forward.set(0, 0, -1).applyQuaternion(_quaternion);
         _up.set(0, 1, 0).applyQuaternion(_quaternion);
