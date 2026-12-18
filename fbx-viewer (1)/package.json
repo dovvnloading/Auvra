@@ -56,7 +56,7 @@
     "@webgpu/types": "^0.1.74",
     "ajv": "8.20.0",
     "autoprefixer": "10.7.0",
-    "esbuild": "0.25.12",
+    "esbuild": "0.28.2",
     "eslint": "^9.39.5",
     "eslint-plugin-react-hooks": "^7.1.1",
     "jsdom": "^29.1.1",
