@@ -286,7 +286,8 @@ if (!/"test":\s*"vitest run"/.test(packageJson)
 if (!/transition \|\| undefined/.test(projectManager) || !/isTransitionCurrent\(transition\)/.test(projectManager)) failures.push('project-manager hydration does not carry exact transition identity through awaits');
 if (!/expectedProjectId/.test(persistence) || !/expectedRevision/.test(persistence) || !/status\.projectId !== expectedProjectId/.test(persistence) || !/status\.revision !== expectedRevision/.test(persistence)) failures.push('hydration does not fence the exact project identity after awaits');
 if (!/flushSync/.test(sceneContext) || !/commitHydration/.test(sceneContext)) failures.push('hydration replacement lacks an explicit atomic React commit');
-if (!/useSyncExternalStore/.test(nativeDocument) || !/isCurrent\(lease\)/.test(nativeDocument) || !/status\.revision === lease\.revision/.test(nativeDocument)) failures.push('native document hydration/write lease is not exact and revision-scoped');
+// A queued write is valid only while the host holds the last confirmed read plus this queue's own writes (#463).
+if (!/useSyncExternalStore/.test(nativeDocument) || !/isCurrent\(lease\)/.test(nativeDocument) || !/statusAtStart\.revision !== lease\.revision/.test(nativeDocument) || !/ownedThrough\(scope, status\.revision\)/.test(nativeDocument) || !/scope\.reads === reads/.test(nativeDocument)) failures.push('native document hydration/write lease is not exact and revision-scoped');
 for (const phase of ['source_read', 'worker_creation', 'fbx_structure_parse', 'embedded_texture_decode', 'runtime_asset_construction', 'runtime_asset_transfer', 'viewport_materialization', 'material_optimization_normalization']) {
   if (!modelLoader.includes(`'${phase}'`) && !importWorker.includes(`'${phase}'`)) failures.push(`FBX diagnostic phase is missing from loader/worker: ${phase}`);
 }

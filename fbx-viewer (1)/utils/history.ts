@@ -52,10 +52,15 @@ export const isEditableTarget = (target: EventTarget | null) => {
  * Call `record()` with the value BEFORE applying a change; `undo()`/`redo()` call `apply` with the
  * restored value. While `active` is true, Ctrl+Z / Ctrl+Y / Ctrl+Shift+Z are handled (outside text fields).
  * `resetKey` clears the history, e.g. when a different document is opened.
+ *
+ * `apply` may return a promise when restoring has to be saved somewhere. The step then only counts
+ * once that promise resolves (to anything but `false`): if it rejects or resolves `false`, the undo
+ * and redo stacks go back exactly as they were, so the step can be tried again. Undo and Redo do
+ * nothing while a step is still being applied.
  */
 export const useEditorHistory = <T,>({ value, apply, active, resetKey, limit }: {
     value: T;
-    apply: (restored: T) => void;
+    apply: (restored: T) => void | boolean | Promise<unknown>;
     active: boolean;
     resetKey?: unknown;
     limit?: number;
@@ -65,28 +70,63 @@ export const useEditorHistory = <T,>({ value, apply, active, resetKey, limit }: 
     valueRef.current = value;
     const applyRef = useRef(apply);
     applyRef.current = apply;
+    // Changes whenever the stacks are redefined (a new step or a reset), so a
+    // late failure cannot put back a step that no longer belongs there.
+    const epochRef = useRef(0);
+    const [pending, setPending] = useState(false);
+    const pendingRef = useRef(false);
     const [, setVersion] = useState(0);
     const bump = useCallback(() => setVersion(version => version + 1), []);
 
     useEffect(() => {
         historyRef.current.clear();
+        epochRef.current += 1;
         bump();
     }, [resetKey, bump]);
 
     const record = useCallback((before: T = valueRef.current) => {
         historyRef.current.push(before);
+        epochRef.current += 1;
         bump();
     }, [bump]);
 
-    const undo = useCallback(() => {
-        const restored = historyRef.current.undo(valueRef.current);
-        if (restored !== null) { applyRef.current(restored); bump(); }
+    const travel = useCallback((direction: 'undo' | 'redo') => {
+        if (pendingRef.current) return;
+        const history = historyRef.current;
+        const restored = direction === 'undo' ? history.undo(valueRef.current) : history.redo(valueRef.current);
+        if (restored === null) return;
+        const epoch = epochRef.current;
+        // Moving back the other way returns both stacks to exactly where they were.
+        const putBack = () => {
+            if (epochRef.current !== epoch) return;
+            if (direction === 'undo') history.redo(restored);
+            else history.undo(restored);
+        };
+        let result: ReturnType<typeof apply>;
+        try {
+            result = applyRef.current(restored);
+        } catch (cause) {
+            putBack();
+            bump();
+            throw cause;
+        }
+        if (result === false) { putBack(); bump(); return; }
+        if (!result || typeof (result as Promise<unknown>).then !== 'function') { bump(); return; }
+        pendingRef.current = true;
+        setPending(true);
+        bump();
+        void (result as Promise<unknown>).then(
+            (outcome) => { if (outcome === false) putBack(); },
+            () => putBack(),
+        ).finally(() => {
+            pendingRef.current = false;
+            setPending(false);
+            bump();
+        });
     }, [bump]);
 
-    const redo = useCallback(() => {
-        const restored = historyRef.current.redo(valueRef.current);
-        if (restored !== null) { applyRef.current(restored); bump(); }
-    }, [bump]);
+    const undo = useCallback(() => travel('undo'), [travel]);
+    const redo = useCallback(() => travel('redo'), [travel]);
 
     useEffect(() => {
         if (!active) return;
@@ -102,7 +142,9 @@ export const useEditorHistory = <T,>({ value, apply, active, resetKey, limit }: 
 
     return {
         record, undo, redo,
-        canUndo: historyRef.current.canUndo,
-        canRedo: historyRef.current.canRedo,
+        /** True while an undo or redo is still being applied. */
+        pending,
+        canUndo: !pending && historyRef.current.canUndo,
+        canRedo: !pending && historyRef.current.canRedo,
     };
 };

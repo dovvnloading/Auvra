@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { HUDEditor } from '../../components/HUDEditor/HUDEditor';
 import { HUDRenderer } from '../../components/HUDEditor/HUDRenderer';
@@ -59,7 +59,12 @@ afterEach(() => {
 });
 
 describe('HUD element bindings', () => {
-    it('writes and removes the bind entry, one undo step per change', () => {
+    // An undo or redo saves the restored document before the next one can run.
+    const clickHistory = async (name: 'Undo' | 'Redo') => {
+        await waitFor(() => expect(screen.getByRole('button', { name })).toBeEnabled());
+        fireEvent.click(screen.getByRole('button', { name }));
+    };
+    it('writes and removes the bind entry, one undo step per change', async () => {
         render(<HUDEditor />);
         fireEvent.click(screen.getByRole('button', { name: 'Text Block' }));
         expect(storedProps()).not.toHaveProperty('bind');
@@ -76,10 +81,10 @@ describe('HUD element bindings', () => {
         // The binding map is edited here, never as a raw attribute.
         expect(screen.queryByLabelText('bind')).toBeNull();
 
-        fireEvent.click(screen.getByRole('button', { name: 'Undo' }));
+        await clickHistory('Undo');
         expect(storedProps()).not.toHaveProperty('bind');
         expect(screen.getByLabelText('Source')).toHaveValue('');
-        fireEvent.click(screen.getByRole('button', { name: 'Redo' }));
+        await clickHistory('Redo');
         expect(storedProps()?.bind).toEqual({ text: 'player.health' });
 
         // A level variable is typed; picking the option alone writes nothing until a name exists.
@@ -92,10 +97,10 @@ describe('HUD element bindings', () => {
         expect(screen.getByLabelText('Variable name')).toHaveValue('score ');
 
         // The typed name is one undo step.
-        fireEvent.click(screen.getByRole('button', { name: 'Undo' }));
+        await clickHistory('Undo');
         expect(storedProps()).not.toHaveProperty('bind');
         expect(screen.getByLabelText('Variable name')).toHaveValue('');
-        fireEvent.click(screen.getByRole('button', { name: 'Redo' }));
+        await clickHistory('Redo');
         expect(storedProps()?.bind).toEqual({ text: 'vars.score' });
 
         fireEvent.click(screen.getByRole('button', { name: 'Clear binding' }));

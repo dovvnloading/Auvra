@@ -2,7 +2,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { HUDCanvas } from './HUDCanvas';
 import { HUDLibrary } from './HUDLibrary';
-import { AIChatPanel, type HUDProposalPreview } from './AIChatPanel';
+import { AIChatPanel, useHUDAIConversation, type HUDProposalPreview } from './AIChatPanel';
 import { HUDActionField, describeMenuAction } from './HUDActionField';
 import { bindablePropsFor, HUDBindingField, hudBindingPath, withHUDBinding } from './HUDBindingField';
 import { clampHUDPosition, HUD_REFERENCE_SIZE, HUDElement, normalizeHUDLayout } from './types';
@@ -314,6 +314,9 @@ export const HUDEditor: React.FC = () => {
     const [rightPanelTab, setRightPanelTab] = useState<'ai' | 'props'>('props');
     const [canvasScale, setCanvasScale] = useState(1);
     const session = useSyncExternalStore(editorSession.subscribe, editorSession.getSnapshot, editorSession.getSnapshot);
+    // The AI Coder's chat, unresolved proposal and Undo live here, so switching
+    // to Properties and back keeps them. Another project or document starts fresh.
+    const [aiConversation, updateAiConversation] = useHUDAIConversation(`${session.projectId ?? ''}:${descriptor.id}`);
     // Host-applied transactions (AI approve/undo) refresh the document, so local snapshots are stale.
     const [historyEpoch, setHistoryEpoch] = useState(0);
     const lastEditRef = useRef<{ key: string; at: number } | null>(null);
@@ -321,9 +324,14 @@ export const HUDEditor: React.FC = () => {
 
     const history = useEditorHistory<HUDDocument>({
         value: document,
+        // The step only counts once the host has saved it; a refused save keeps it
+        // undoable, and the document hook shows the host's reason.
         apply: (restored) => {
             lastEditRef.current = null;
-            void replace(restored).catch((cause) => frontendDiagnostics.failure('hud_history_apply_failed', cause));
+            return replace(restored).catch((cause) => {
+                frontendDiagnostics.failure('hud_history_apply_failed', cause);
+                throw cause;
+            });
         },
         active: !loading,
         // Revision bumps re-hydrate after every write; only a project/session/document switch invalidates history.
@@ -623,6 +631,9 @@ export const HUDEditor: React.FC = () => {
                         className={`flex-1 py-3 text-2xs font-bold flex items-center justify-center gap-2 border-b-2 transition-colors disabled:opacity-40 disabled:cursor-not-allowed ${rightPanelTab === 'ai' && aiAvailable ? 'border-blue-500 text-white' : 'border-transparent text-gray-500 hover:text-gray-300'}`}
                     >
                         <CodeIcon size={12} /> AI Coder
+                        {aiAvailable && aiConversation.proposalState && (
+                            <span className="h-1.5 w-1.5 rounded-full bg-accent" role="img" aria-label="A proposal is waiting for review" title="A proposal is waiting for review" />
+                        )}
                     </button>
                 </div>
 
@@ -636,6 +647,8 @@ export const HUDEditor: React.FC = () => {
                             onSelectElement={setSelectedId}
                             onRefresh={handleRefresh}
                             onPreviewChange={setProposal}
+                            conversation={aiConversation}
+                            onConversationChange={updateAiConversation}
                             onUpdateElement={handleUpdateElement}
                             onAgentCreate={(type, overrides) => handleAddElement(type, { ...overrides, id: 'ai' })}
                         />

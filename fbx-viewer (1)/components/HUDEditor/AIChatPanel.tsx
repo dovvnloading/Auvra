@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { SendIcon, SparklesIcon, WarningIcon } from '../UI/Icons';
 import { HUDElement } from './types';
 import { hostProviderService, CommandProposal, describeProviderFailure } from '../../services/HostProviderService';
@@ -23,6 +23,12 @@ interface AIChatPanelProps {
     onRefresh: () => void;
     /** What the proposal under review would do, or null with none. */
     onPreviewChange?: (preview: HUDProposalPreview | null) => void;
+    /**
+     * The conversation, kept by the owner so it outlives this panel (switching
+     * to Properties unmounts it). Without one the panel keeps its own.
+     */
+    conversation?: HUDAIConversation;
+    onConversationChange?: HUDAIConversationUpdate;
 }
 
 interface ChatMessage {
@@ -33,6 +39,47 @@ interface ChatMessage {
 interface ProposalState { proposal: CommandProposal; jobId: string; }
 
 const INTRODUCTION = 'Describe what you want on the HUD. You will see it on the canvas before anything changes.';
+
+/**
+ * What the AI Coder keeps between visits: the chat, a proposal still waiting
+ * for Apply or Reject, and the Undo for the last applied change.
+ */
+export interface HUDAIConversation {
+    input: string;
+    messages: ChatMessage[];
+    proposalState: ProposalState | null;
+    approvedTransactionId: string | null;
+    working: boolean;
+    proposalError: string | null;
+}
+
+export type HUDAIConversationUpdate = (change: (current: HUDAIConversation) => HUDAIConversation) => void;
+
+export const createHUDAIConversation = (): HUDAIConversation => ({
+    input: '',
+    messages: [{ role: 'assistant', text: INTRODUCTION }],
+    proposalState: null,
+    approvedTransactionId: null,
+    working: false,
+    proposalError: null,
+});
+
+/**
+ * One conversation per `key` (the project and HUD document). A request still
+ * running when the key changes cannot write into the new conversation: its
+ * updates are dropped, so a reply never lands in another project.
+ */
+export const useHUDAIConversation = (key: string): [HUDAIConversation, HUDAIConversationUpdate] => {
+    const [state, setState] = useState(() => ({ key, value: createHUDAIConversation() }));
+    const keyRef = useRef(key);
+    keyRef.current = key;
+    const fresh = useMemo(() => createHUDAIConversation(), [key]);
+    const update = useCallback<HUDAIConversationUpdate>((change) => setState((previous) => {
+        if (keyRef.current !== key) return previous;
+        return { key, value: change(previous.key === key ? previous.value : createHUDAIConversation()) };
+    }), [key]);
+    return [state.key === key ? state.value : fresh, update];
+};
 
 const CHANGE_WORDS: Record<string, string> = { create: 'Add', update: 'Change', delete: 'Remove' };
 
@@ -59,13 +106,14 @@ export const AIChatPanel: React.FC<AIChatPanelProps> = ({
     onSelectElement,
     onRefresh,
     onPreviewChange,
+    conversation: ownedConversation,
+    onConversationChange,
 }) => {
-    const [input, setInput] = useState('');
-    const [messages, setMessages] = useState<ChatMessage[]>([{ role: 'assistant', text: INTRODUCTION }]);
-    const [proposalState, setProposalState] = useState<ProposalState | null>(null);
-    const [approvedTransactionId, setApprovedTransactionId] = useState<string | null>(null);
-    const [working, setWorking] = useState(false);
-    const [proposalError, setProposalError] = useState<string | null>(null);
+    const [localConversation, updateLocalConversation] = useHUDAIConversation('local');
+    const conversation = ownedConversation ?? localConversation;
+    const update = onConversationChange ?? updateLocalConversation;
+    const { input, messages, proposalState, approvedTransactionId, working, proposalError } = conversation;
+    const patch = (values: Partial<HUDAIConversation>) => update((current) => ({ ...current, ...values }));
     const [activeContextId, setActiveContextId] = useState<string>('create');
     const messagesEndRef = useRef<HTMLDivElement>(null);
 
@@ -82,15 +130,22 @@ export const AIChatPanel: React.FC<AIChatPanelProps> = ({
     }, [onPreviewChange, proposalState]);
     useEffect(() => () => onPreviewChange?.(null), [onPreviewChange]);
 
-    const say = (text: string) => setMessages(previous => [...previous, { role: 'assistant', text }]);
+    const say = (text: string) => update((current) => ({ ...current, messages: [...current.messages, { role: 'assistant', text }] }));
 
     const submit = async () => {
         const request = input.trim();
-        if (disabled || !request || working) return;
+        // A proposal waiting for review is never dropped by a new request: it
+        // has to be applied or rejected first. The Undo for the last applied
+        // change stays until a newer change is applied or it is used.
+        if (disabled || !request || working || proposalState) return;
 
-        setWorking(true); setProposalError(null); setProposalState(null); setApprovedTransactionId(null);
-        setMessages(previous => [...previous, { role: 'user', text: request }]);
-        setInput('');
+        update((current) => ({
+            ...current,
+            working: true,
+            proposalError: null,
+            input: '',
+            messages: [...current.messages, { role: 'user', text: request }],
+        }));
         try {
             const job = await hostProviderService.submitInference({
                 capability: 'commands',
@@ -101,43 +156,42 @@ export const AIChatPanel: React.FC<AIChatPanelProps> = ({
             const completed = await hostProviderService.waitForJob(job);
             if (completed.status !== 'succeeded') throw new Error(completed.error?.message || 'The model could not work this out.');
             const proposal = await hostProviderService.previewCommand({ jobId: completed.jobId });
-            setProposalState({ proposal, jobId: completed.jobId });
+            patch({ proposalState: { proposal, jobId: completed.jobId } });
             say(proposal.summary || 'Here it is, for you to look over. Nothing has changed yet.');
         } catch (cause) {
-            setProposalError(describeProviderFailure(cause instanceof Error ? cause.message : undefined) || 'The model could not work this out.');
+            patch({ proposalError: describeProviderFailure(cause instanceof Error ? cause.message : undefined) || 'The model could not work this out.' });
             say('Nothing was changed.');
-        } finally { setWorking(false); }
+        } finally { patch({ working: false }); }
     };
 
     const approveProposal = async () => {
         if (disabled || !proposalState || working) return;
-        setWorking(true); setProposalError(null);
+        patch({ working: true, proposalError: null });
         try {
             const result = await hostProviderService.approveCommand({ proposalId: proposalState.proposal.proposalId });
             const transactionId = result && typeof result === 'object' && typeof (result as { transactionId?: unknown }).transactionId === 'string' ? (result as { transactionId: string }).transactionId : null;
             say('Applied.');
-            setApprovedTransactionId(transactionId);
-            setProposalState(null);
+            patch({ approvedTransactionId: transactionId, proposalState: null });
             onRefresh();
-        } catch (cause) { setProposalError(cause instanceof Error ? cause.message : 'This could not be applied.'); }
-        finally { setWorking(false); }
+        } catch (cause) { patch({ proposalError: cause instanceof Error ? cause.message : 'This could not be applied.' }); }
+        finally { patch({ working: false }); }
     };
 
     const rejectProposal = () => {
-        setProposalState(null);
+        patch({ proposalState: null, proposalError: null });
         say('Left as it was.');
     };
 
     const undoApprovedProposal = async () => {
         if (disabled || !approvedTransactionId || working) return;
-        setWorking(true); setProposalError(null);
+        patch({ working: true, proposalError: null });
         try {
             await hostProviderService.undoCommand({ transactionId: approvedTransactionId });
             say('Undone.');
-            setApprovedTransactionId(null);
+            patch({ approvedTransactionId: null });
             onRefresh();
-        } catch (cause) { setProposalError(cause instanceof Error ? cause.message : 'This can no longer be undone.'); }
-        finally { setWorking(false); }
+        } catch (cause) { patch({ proposalError: cause instanceof Error ? cause.message : 'This can no longer be undone.' }); }
+        finally { patch({ working: false }); }
     };
 
     const lines = proposalState ? proposalLines(proposalState.proposal) : [];
@@ -185,6 +239,7 @@ export const AIChatPanel: React.FC<AIChatPanelProps> = ({
                     <div className="text-2xs text-ink-3">
                         {proposalPreview(proposalState.proposal) ? 'Dashed on the canvas. Nothing has changed yet.' : 'Nothing has changed yet.'}
                     </div>
+                    <div className="text-2xs text-ink-3">Apply or reject it before asking for something else.</div>
                     {lines.length > 0 && (
                         <ul className="selectable max-h-24 space-y-0.5 overflow-y-auto text-xs text-ink">
                             {lines.map((line, index) => <li key={index}>{line}</li>)}
@@ -216,7 +271,7 @@ export const AIChatPanel: React.FC<AIChatPanelProps> = ({
                 <TextArea
                     value={input}
                     disabled={disabled}
-                    onChange={(event) => setInput(event.target.value)}
+                    onChange={(event) => patch({ input: event.target.value })}
                     onKeyDown={(event) => {
                         if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); void submit(); }
                     }}
@@ -224,7 +279,7 @@ export const AIChatPanel: React.FC<AIChatPanelProps> = ({
                     placeholder={activeContextId === 'create' ? 'What should be added?' : 'What should change?'}
                     className="h-[52px] flex-1"
                 />
-                <IconButton type="submit" label="Send" size="md" disabled={disabled || !input.trim() || working} className="!text-accent disabled:!text-ink-3"><SendIcon size={14} /></IconButton>
+                <IconButton type="submit" label="Send" size="md" disabled={disabled || !input.trim() || working || Boolean(proposalState)} className="!text-accent disabled:!text-ink-3"><SendIcon size={14} /></IconButton>
             </form>
         </div>
     );
