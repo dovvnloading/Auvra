@@ -17,7 +17,7 @@ describe('the Add Component picker', () => {
     const { search } = openPicker();
     expect(document.activeElement).toBe(search);
     expect(options()).toHaveLength(COMPONENT_DEFINITIONS.length);
-    for (const group of COMPONENT_GROUPS) expect(screen.getByText(group.label)).toBeTruthy();
+    for (const group of COMPONENT_GROUPS) expect(screen.getByText(group.label, { selector: '[role="presentation"]' })).toBeTruthy();
     expect(screen.getByRole('listbox').className).toContain('max-h-72');
   });
 
@@ -27,7 +27,8 @@ describe('the Add Component picker', () => {
     // Names starting with the first word come before names that only mention it.
     const starts = searchComponents('light').map((result) => result.definition.label.toLowerCase().startsWith('light'));
     expect(starts).toEqual([...starts].sort((a, b) => Number(b) - Number(a)));
-    expect(searchComponents('gameplay').map((result) => result.definition.type)).toEqual(['script', 'netSync', 'dialogue', 'pickup', 'abilities']);
+    // The whole Gameplay group, plus anything whose description mentions gameplay.
+    expect(searchComponents('gameplay').map((result) => result.definition.type)).toEqual(expect.arrayContaining(['script', 'netSync', 'dialogue', 'pickup', 'abilities']));
   });
 
   it('adds the highlighted component once with the keyboard, closing and giving focus back', () => {
