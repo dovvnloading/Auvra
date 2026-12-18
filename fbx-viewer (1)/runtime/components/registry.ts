@@ -33,40 +33,19 @@ import { VEHICLE_COMPONENT } from './vehicleComponent';
 import { WATER_COMPONENT } from './waterComponent';
 import type { ComponentDefinition, ComponentInspectorProps } from './types';
 
-/** Every component type an object can carry, in the order the inspector offers them. */
-export const COMPONENT_DEFINITIONS: ComponentDefinition[] = [
-    ...BUILTIN_COMPONENTS,
-    CAMERA_COMPONENT,
-    ...PHYSICS_COMPONENTS,
-    ...JOINT_COMPONENTS,
-    ...NAVIGATION_COMPONENTS,
-    ...SPLINE_COMPONENTS,
-    SCATTER_COMPONENT,
-    VEHICLE_COMPONENT,
-    DESTRUCTIBLE_COMPONENT,
-    ...WIND_COMPONENTS,
-    GARMENT_COMPONENT,
-    PARTICLES_COMPONENT,
-    DECAL_COMPONENT,
-    WATER_COMPONENT,
-    ...AUDIO_COMPONENTS,
-    ...AUDIO_ZONE_COMPONENTS,
-    POST_PROCESS_COMPONENT,
-    REFLECTION_PROBE_COMPONENT,
-    ...LIGHTING_COMPONENTS,
-    ...LOD_COMPONENTS,
-    LEVEL_STREAMING_COMPONENT,
-    WORLD_GRID_COMPONENT,
-    ANIMATION_COMPONENT,
-    ...IK_COMPONENTS,
-    PROCEDURAL_RIG_COMPONENT,
-    SCRIPT_COMPONENT,
-    NET_SYNC_COMPONENT,
-    TIMELINE_COMPONENT,
-    DIALOGUE_COMPONENT,
-    PICKUP_COMPONENT,
-    ABILITIES_COMPONENT,
+/** Component types by what they are for: the groups the inspector's picker shows, in its order. */
+export const COMPONENT_GROUPS: readonly { label: string; definitions: readonly ComponentDefinition[] }[] = [
+    { label: 'Basics', definitions: [...BUILTIN_COMPONENTS, CAMERA_COMPONENT] },
+    { label: 'Physics', definitions: [...PHYSICS_COMPONENTS, ...JOINT_COMPONENTS, VEHICLE_COMPONENT, DESTRUCTIBLE_COMPONENT, ...WIND_COMPONENTS, GARMENT_COMPONENT] },
+    { label: 'World', definitions: [...NAVIGATION_COMPONENTS, ...SPLINE_COMPONENTS, SCATTER_COMPONENT, WATER_COMPONENT, ...LOD_COMPONENTS, LEVEL_STREAMING_COMPONENT, WORLD_GRID_COMPONENT] },
+    { label: 'Rendering and effects', definitions: [PARTICLES_COMPONENT, DECAL_COMPONENT, POST_PROCESS_COMPONENT, REFLECTION_PROBE_COMPONENT, ...LIGHTING_COMPONENTS] },
+    { label: 'Audio', definitions: [...AUDIO_COMPONENTS, ...AUDIO_ZONE_COMPONENTS] },
+    { label: 'Animation', definitions: [ANIMATION_COMPONENT, ...IK_COMPONENTS, PROCEDURAL_RIG_COMPONENT, TIMELINE_COMPONENT] },
+    { label: 'Gameplay', definitions: [SCRIPT_COMPONENT, NET_SYNC_COMPONENT, DIALOGUE_COMPONENT, PICKUP_COMPONENT, ABILITIES_COMPONENT] },
 ];
+
+/** Every component type an object can carry, in the order the inspector offers them. */
+export const COMPONENT_DEFINITIONS: ComponentDefinition[] = COMPONENT_GROUPS.flatMap(group => group.definitions);
 
 /** The definition for a stored component type, or undefined for a type this build does not know. */
 export const getComponentDefinition = (type: string): ComponentDefinition | undefined =>

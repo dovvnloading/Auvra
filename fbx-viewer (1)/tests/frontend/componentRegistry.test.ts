@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { COMPONENT_DEFINITIONS, createComponent, getComponentDefinition } from '../../runtime/components/registry';
+import { COMPONENT_DEFINITIONS, COMPONENT_GROUPS, createComponent, getComponentDefinition } from '../../runtime/components/registry';
 
 vi.mock('../../components/Scripting/ScriptInspector', () => ({ ScriptInspector: () => null }));
 vi.mock('../../components/Timeline/TimelineInspector', () => ({ TimelineInspector: () => null }));
@@ -23,13 +23,17 @@ describe('component registry', () => {
 
   it('registers the built-in components once each, with a renderer and editable props', () => {
     const types = COMPONENT_DEFINITIONS.map(definition => definition.type);
+    // Grouped as the Add Component picker shows them.
     expect(types).toEqual([
-      'rotator', 'mover', 'pointLight', 'spotLight', 'camera', 'collider', 'rigidBody', 'joint', 'navLink', 'navObstacle',
-      'spline', 'splineMesh', 'splineScatter', 'followSpline', 'proceduralScatter', 'vehicle', 'destructible', 'cloth', 'windZone', 'windSway', 'springBones', 'garment', 'particles', 'decal', 'water', 'audioSource',
-      'reverbZone', 'musicPlayer',
-      'postProcess', 'reflectionProbe', 'lightBakeVolume', 'dynamicGi', 'lodGroup', 'distanceCull', 'levelStreaming', 'worldGrid', 'animation', 'lookAtIK', 'footIK', 'twoBoneIK', 'proceduralRig', 'script', 'netSync', 'timeline',
-      'dialogue', 'pickup', 'abilities',
+      'rotator', 'mover', 'pointLight', 'spotLight', 'camera',
+      'collider', 'rigidBody', 'joint', 'vehicle', 'destructible', 'cloth', 'windZone', 'windSway', 'springBones', 'garment',
+      'navLink', 'navObstacle', 'spline', 'splineMesh', 'splineScatter', 'followSpline', 'proceduralScatter', 'water', 'lodGroup', 'distanceCull', 'levelStreaming', 'worldGrid',
+      'particles', 'decal', 'postProcess', 'reflectionProbe', 'lightBakeVolume', 'dynamicGi',
+      'audioSource', 'reverbZone', 'musicPlayer',
+      'animation', 'lookAtIK', 'footIK', 'twoBoneIK', 'proceduralRig', 'timeline',
+      'script', 'netSync', 'dialogue', 'pickup', 'abilities',
     ]);
+    expect(COMPONENT_GROUPS.flatMap(group => group.definitions)).toEqual(COMPONENT_DEFINITIONS);
     for (const definition of COMPONENT_DEFINITIONS) {
       expect(getComponentDefinition(definition.type)).toBe(definition);
       expect(definition.label).not.toBe('');
