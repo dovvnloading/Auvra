@@ -135,6 +135,74 @@ describe('the host provider service', () => {
     expect(service.getConfiguredRoute('code')?.providerId).toBe('fal');
   });
 
+  it('puts the capability back on the provider it was on when the new one refuses it', async () => {
+    const settings = (routes: { capability: string; modelId: string }[]) => ({
+      enabled: true, routes, fallbackPolicy: 'none', requireCostConfirmation: true,
+      budgets: { perJobMicroUsd: 0, dailyMicroUsd: 0, monthlyMicroUsd: 0 },
+    });
+    let openaiRevision = 5;
+    let openaiRoutes = [{ capability: 'code', modelId: 'gpt' }, { capability: 'text', modelId: 'gpt' }];
+    const { service, calls } = fakeHost((method, payload) => {
+      if (method === 'provider.list') return { providers: [{ providerId: 'fal', route: 'cloud', capabilities: ['code'] }, { providerId: 'openai', route: 'cloud', capabilities: ['code', 'text'] }] };
+      if (method === 'provider.getStatus') return payload.providerId === 'fal'
+        ? { providerId: 'fal', settingsRevision: 2, settings: { ...settings([]), enabled: false } }
+        : { providerId: 'openai', settingsRevision: openaiRevision, settings: settings(openaiRoutes) };
+      if (method === 'provider.configure' && payload.providerId === 'fal') throw new Error('fal refused the route');
+      if (method === 'provider.configure') {
+        openaiRevision += 1;
+        openaiRoutes = (payload.settings as { routes: typeof openaiRoutes }).routes;
+      }
+      return { settingsRevision: openaiRevision };
+    });
+    await expect(service.routeCapability('fal', 'code', 'mistralai/mistral-nemo')).rejects.toThrow(/fal refused/);
+    const configured = calls.filter((call) => call.method === 'provider.configure');
+    expect(configured.map((call) => call.payload.providerId)).toEqual(['openai', 'fal', 'openai']);
+    // Put back over the provider's settings as they are now, at their current revision.
+    expect(configured[2].payload.expectedSettingsRevision).toBe(6);
+    expect((configured[2].payload.settings as { routes: unknown[] }).routes).toEqual([{ capability: 'code', modelId: 'gpt' }, { capability: 'text', modelId: 'gpt' }]);
+    expect(openaiRoutes).toEqual([{ capability: 'code', modelId: 'gpt' }, { capability: 'text', modelId: 'gpt' }]);
+  });
+
+  it('changes nothing when the chosen provider is not there', async () => {
+    const { service, calls } = fakeHost((method) => {
+      if (method === 'provider.list') return { providers: [{ providerId: 'openai', route: 'cloud', capabilities: ['code'] }] };
+      if (method === 'provider.getStatus') return { providerId: 'openai', settingsRevision: 5, settings: { enabled: true, routes: [{ capability: 'code', modelId: 'gpt' }] } };
+      return {};
+    });
+    await expect(service.routeCapability('fal', 'code', 'x')).rejects.toThrow(/not available/);
+    expect(calls.filter((call) => call.method === 'provider.configure')).toEqual([]);
+  });
+
+  it('runs quick choices for one capability one after another', async () => {
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    const order: string[] = [];
+    const calls: { method: string; payload: Record<string, unknown> }[] = [];
+    const host = {
+      session: 's', currentRevision: 1,
+      request: async (request: { method: string; payload: Record<string, unknown> }) => {
+        calls.push(request);
+        order.push(request.method === 'provider.configure' ? `start ${(request.payload.settings as { routes: { modelId: string }[] }).routes[0].modelId}` : request.method);
+        if (request.method === 'provider.list') return { ok: true, result: { providers: [{ providerId: 'fal', route: 'cloud', capabilities: ['code'] }] } };
+        if (request.method === 'provider.getStatus') return { ok: true, result: { providerId: 'fal', settingsRevision: 1, settings: { enabled: true, routes: [] } } };
+        const model = (request.payload.settings as { routes: { modelId: string }[] }).routes[0].modelId;
+        if (model === 'first') await held;
+        order.push(`end ${model}`);
+        return { ok: true, result: { settingsRevision: 2 } };
+      },
+    };
+    const service = new HostProviderService(host as never);
+    const first = service.routeCapability('fal', 'code', 'first');
+    const second = service.routeCapability('fal', 'code', 'second');
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    // The second choice reads nothing until the first is saved, so it never works from settings the first is changing.
+    expect(order).toEqual(['provider.list', 'provider.getStatus', 'start first']);
+    release();
+    await Promise.all([first, second]);
+    expect(order).toEqual(['provider.list', 'provider.getStatus', 'start first', 'end first', 'provider.list', 'provider.getStatus', 'start second', 'end second']);
+    expect(service.getConfiguredRoute('code')?.modelId).toBe('second');
+  });
+
   it('submits a reviewed route only while it matches the configured provider and model', async () => {
     const { service, calls } = fakeHost((method) => {
       if (method === 'provider.list') return { providers: [{ providerId: 'fal', route: 'cloud', capabilities: ['media.edit'] }] };
