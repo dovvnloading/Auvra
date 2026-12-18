@@ -74,6 +74,9 @@ export class TemporalOutputPass extends Pass {
     constructor(private readonly stage: TemporalStage) {
         super('TemporalOutputPass');
         this.needsSwap = false;
+        // It writes the scene's depth, as a scene pass does, and the passes after it read the composer's copy of
+        // that depth, which the composer only takes after a pass that asks for it.
+        this.needsDepthBlit = true;
     }
 
     override render(renderer: THREE.WebGLRenderer, inputBuffer: THREE.WebGLRenderTarget, _outputBuffer: THREE.WebGLRenderTarget, deltaTime?: number): void {
@@ -207,6 +210,11 @@ export class TemporalStage {
         this.inputHeight = height;
         this.composer.inputBuffer.setSize(width, height);
         this.composer.outputBuffer.setSize(width, height);
+        // The composer copies the scene's depth into a target of its own after the scene pass, and that copy is the
+        // depth every pass here reads. Its own setSize would resize the canvas too, so the target is sized here: left
+        // at its first size, the copy squeezed the frame's depth into it and depth of field, light and velocity all
+        // read one depth for the whole picture.
+        (this.composer as unknown as { depthRenderTarget: THREE.WebGLRenderTarget | null }).depthRenderTarget?.setSize(width, height);
         this.velocity.setSize(width, height);
         this.depthCopy.setSize(width, height);
         for (const pass of this.composer.passes) pass.setSize(width, height);
