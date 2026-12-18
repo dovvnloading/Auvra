@@ -518,7 +518,9 @@ export const HUDEditor: React.FC = () => {
         if (!before) return;
         const start = before.elements.find(el => el.id === id);
         const end = elements.find(el => el.id === id);
-        if (start && end && start.position.x === end.position.x && start.position.y === end.position.y) return;
+        // A drag or resize that changed nothing (or was put back with Escape) leaves no undo step.
+        if (start && end && start.position.x === end.position.x && start.position.y === end.position.y
+            && start.size.width === end.size.width && start.size.height === end.size.height) return;
         lastEditRef.current = null;
         history.record(before);
     };

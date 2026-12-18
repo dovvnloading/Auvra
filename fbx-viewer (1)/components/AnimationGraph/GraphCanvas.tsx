@@ -110,15 +110,34 @@ export const GraphCanvas: React.FC<GraphCanvasProps> = ({
 
     // --- Input Handlers ---
 
+    // One pointer owns a pan or node drag at a time; every way it can end goes through finishGesture.
+    const gesturePointer = useRef<{ id: number; target: Element } | null>(null);
+    const claimPointer = (e: React.PointerEvent) => {
+        const target = e.target as Element;
+        gesturePointer.current = { id: e.pointerId, target };
+        target.setPointerCapture?.(e.pointerId);
+    };
+
     const onPointerDown = (e: React.PointerEvent) => {
+        if (gesturePointer.current) return;
         if (e.button === 0 || e.button === 1) { 
             beginPan();
-            (e.target as Element).setPointerCapture(e.pointerId);
+            claimPointer(e);
             onSelectNode(null);
         }
     };
 
+    const onNodeDown = (e: React.PointerEvent, id: string, x: number, y: number) => {
+        if (gesturePointer.current) {
+            e.stopPropagation();
+            return;
+        }
+        startDrag(e, id, x, y, canvasRef.current);
+        claimPointer(e);
+    };
+
     const onPointerMove = (e: React.PointerEvent) => {
+        if (gesturePointer.current && e.pointerId !== gesturePointer.current.id) return;
         if (isPanning) {
             updatePan(e.movementX, e.movementY);
         } else if (draggingNodeId) {
@@ -126,10 +145,34 @@ export const GraphCanvas: React.FC<GraphCanvasProps> = ({
         }
     };
 
-    const onPointerUp = (e: React.PointerEvent) => {
+    /** Ends the pan or drag once: released, cancelled, capture lost, the pointer leaving, Escape or teardown. */
+    const finishGesture = (revert = false) => {
         endPan();
-        endDrag(e);
-        (e.target as Element).releasePointerCapture(e.pointerId);
+        endDrag(revert);
+        const owner = gesturePointer.current;
+        gesturePointer.current = null;
+        try {
+            if (owner?.target.hasPointerCapture?.(owner.id)) owner.target.releasePointerCapture(owner.id);
+        } catch { /* The element may already be gone. */ }
+    };
+    const latestFinish = useRef(finishGesture);
+    latestFinish.current = finishGesture;
+    useEffect(() => () => latestFinish.current(), []);
+    useEffect(() => {
+        if (!draggingNodeId && !isPanning) return undefined;
+        const onKey = (event: KeyboardEvent) => {
+            if (event.key !== 'Escape') return;
+            event.preventDefault();
+            event.stopPropagation();
+            latestFinish.current(true);
+        };
+        window.addEventListener('keydown', onKey, true);
+        return () => window.removeEventListener('keydown', onKey, true);
+    }, [draggingNodeId, isPanning]);
+
+    const onPointerUp = (e: React.PointerEvent) => {
+        if (gesturePointer.current && e.pointerId !== gesturePointer.current.id) return;
+        finishGesture();
     };
 
     return (
@@ -140,6 +183,8 @@ export const GraphCanvas: React.FC<GraphCanvasProps> = ({
              onPointerDown={onPointerDown}
              onPointerMove={onPointerMove}
              onPointerUp={onPointerUp}
+             onPointerCancel={onPointerUp}
+             onLostPointerCapture={onPointerUp}
              onPointerLeave={onPointerUp}
         >
             {/* Toolbar */}
@@ -272,7 +317,7 @@ export const GraphCanvas: React.FC<GraphCanvasProps> = ({
                         state={state}
                         isSelected={selectedNodeId === state.id}
                         isActive={state.id === activeStateId}
-                        onPointerDown={(e) => startDrag(e, state.id, state.position.x, state.position.y, canvasRef.current)}
+                        onPointerDown={(e) => onNodeDown(e, state.id, state.position.x, state.position.y)}
                         onClick={(e) => {
                             e.stopPropagation();
                             if (e.shiftKey && selectedNodeId && selectedNodeId !== state.id) {

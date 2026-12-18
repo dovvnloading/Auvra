@@ -1,5 +1,5 @@
 
-import React, { useRef, useState, useMemo, useCallback, useImperativeHandle, useLayoutEffect } from 'react';
+import React, { useRef, useState, useMemo, useCallback, useEffect, useImperativeHandle, useLayoutEffect } from 'react';
 import { SearchIcon } from '../UI/Icons';
 import { LogicConnection, LogicPin, LevelBlueprintData, LevelObject, LogicNode } from '../../types';
 import { findLogicNodePosition, revealLogicNode, logicWireRejection } from './authoring';
@@ -105,10 +105,19 @@ export const LogicCanvas: React.FC<LogicCanvasProps> = ({
         };
     };
 
+    // One pointer owns a pan or node drag at a time; every way it can end goes through finishGesture.
+    const gesturePointer = useRef<{ id: number; target: Element } | null>(null);
+    const claimPointer = (e: React.PointerEvent) => {
+        const target = e.target as Element;
+        gesturePointer.current = { id: e.pointerId, target };
+        target.setPointerCapture?.(e.pointerId);
+    };
+
     const handleCanvasDown = (e: React.PointerEvent) => {
+        if (gesturePointer.current) return;
         if (e.button === 0 || e.button === 1) { 
             beginPan();
-            (e.target as Element).setPointerCapture(e.pointerId);
+            claimPointer(e);
             onSelectNode(null); 
         }
     };
@@ -116,13 +125,14 @@ export const LogicCanvas: React.FC<LogicCanvasProps> = ({
     const handleNodeDragStart = (e: React.PointerEvent, nodeId: string, nodeX: number, nodeY: number) => {
         e.stopPropagation();
         e.preventDefault();
+        if (gesturePointer.current) return;
         onSelectNode(nodeId);
         
         const coords = getCanvasCoords(e.clientX, e.clientY);
         setDraggingNodeId(nodeId);
         setDragOffset({ x: coords.x - nodeX, y: coords.y - nodeY });
         dragStartGraph.current = { snapshot: { nodes: blueprint.nodes, connections: blueprint.connections, variables: blueprint.variables }, moved: false };
-        (e.target as Element).setPointerCapture(e.pointerId);
+        claimPointer(e);
     };
 
     const handlePinDown = (e: React.PointerEvent, nodeId: string, pin: LogicPin) => {
@@ -211,6 +221,8 @@ export const LogicCanvas: React.FC<LogicCanvasProps> = ({
     };
 
     const handlePointerMove = (e: React.PointerEvent) => {
+        // Another pointer never steers a gesture it did not start.
+        if (gesturePointer.current && e.pointerId !== gesturePointer.current.id) return;
         const coords = getCanvasCoords(e.clientX, e.clientY);
         setMousePos(coords);
 
@@ -233,15 +245,45 @@ export const LogicCanvas: React.FC<LogicCanvasProps> = ({
         }
     };
 
-    const handlePointerUp = (e: React.PointerEvent) => {
+    /**
+     * Ends the pan, node drag or wire preview under way, once, however it ends: released, cancelled
+     * by the system, capture lost or the canvas going away keep a moved node where it is, as one undo
+     * step; Escape puts it back, leaving nothing to record. A wire never connects unless released on a pin.
+     */
+    const finishGesture = (revert = false) => {
         const drag = dragStartGraph.current;
         dragStartGraph.current = null;
-        if (drag?.moved) recordHistory?.(drag.snapshot);
+        if (drag?.moved) {
+            if (revert) updateBlueprint({ nodes: drag.snapshot.nodes });
+            else recordHistory?.(drag.snapshot);
+        }
         endPan();
         setDraggingNodeId(null);
         setConnectingPin(null);
-        const target = e.target as Element;
-        if (target.hasPointerCapture?.(e.pointerId)) target.releasePointerCapture(e.pointerId);
+        const owner = gesturePointer.current;
+        gesturePointer.current = null;
+        try {
+            if (owner?.target.hasPointerCapture?.(owner.id)) owner.target.releasePointerCapture(owner.id);
+        } catch { /* The element may already be gone. */ }
+    };
+    const latestFinish = useRef(finishGesture);
+    latestFinish.current = finishGesture;
+    useEffect(() => () => latestFinish.current(), []);
+    useEffect(() => {
+        if (!draggingNodeId && !isPanning && !connectingPin) return undefined;
+        const onKey = (event: KeyboardEvent) => {
+            if (event.key !== 'Escape') return;
+            event.preventDefault();
+            event.stopPropagation();
+            latestFinish.current(true);
+        };
+        window.addEventListener('keydown', onKey, true);
+        return () => window.removeEventListener('keydown', onKey, true);
+    }, [draggingNodeId, isPanning, connectingPin]);
+
+    const handlePointerUp = (e: React.PointerEvent) => {
+        if (gesturePointer.current && e.pointerId !== gesturePointer.current.id) return;
+        finishGesture();
     };
 
     // --- CONNECTION RENDERING ---
@@ -303,6 +345,8 @@ export const LogicCanvas: React.FC<LogicCanvasProps> = ({
             onPointerDown={handleCanvasDown}
             onPointerMove={handlePointerMove}
             onPointerUp={handlePointerUp}
+            onPointerCancel={handlePointerUp}
+            onLostPointerCapture={handlePointerUp}
         >
             <div role="status" aria-live="polite" className="absolute left-4 top-4 right-16 z-30 pointer-events-none">
                 {(connectingPin || wireFeedback) && <div className="inline-block rounded border border-gray-600 bg-gray-950 px-3 py-2 text-xs text-gray-100 shadow-md">
