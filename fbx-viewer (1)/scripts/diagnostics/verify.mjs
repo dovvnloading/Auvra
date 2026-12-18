@@ -112,6 +112,7 @@ const EXEMPT = new Map(Object.entries({
   'components/AnimationGraph/hooks/useGraphViewport.ts': 'input-adapter',
   'components/AnimationGraph/hooks/useInputHandler.ts': 'input-adapter',
   'services/providerPicks.ts': 'pure-utility',
+  'components/UI/treeKeys.ts': 'input-adapter',
   'components/Materials/graphFromTextures.ts': 'pure-utility',
   'components/Materials/previewLighting.ts': 'pure-utility',
   'components/Tools/Retexture/keepOriginal.ts': 'pure-utility',
