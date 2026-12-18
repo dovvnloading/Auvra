@@ -150,6 +150,23 @@ const inField = (target: EventTarget | null): boolean => {
     return Boolean(element?.tagName && (element.tagName === 'INPUT' || element.tagName === 'TEXTAREA' || element.tagName === 'SELECT' || element.isContentEditable));
 };
 
+/** Controls that answer these keys themselves: a button presses on Space and Enter, a slider or menu moves on arrows. */
+const CONTROL_SELECTOR = 'button, a[href], select, summary, [role="button"], [role="menuitem"], [role="option"], [role="slider"], [role="spinbutton"], [role="tab"], [role="radio"], [role="checkbox"], [role="switch"], [role="combobox"], [role="listbox"], [role="menu"], [role="scrollbar"], [role="tree"], [role="treeitem"], [role="grid"]';
+const CONTROL_KEYS = new Set([' ', 'enter', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright', 'home', 'end', 'pageup', 'pagedown']);
+/** True when the focused control, not the canvas, is what ``key`` is for. */
+export const keyIsForControl = (target: EventTarget | null, key: string): boolean =>
+    CONTROL_KEYS.has(key) && target instanceof Element && !!target.closest(CONTROL_SELECTOR);
+
+/**
+ * Whether the canvas owns the keyboard: focus is in it, or nothing has focus and the pointer is
+ * over it. Focus on any other control (elsewhere in the workspace, or a menu portalled out of the
+ * canvas) keeps graph shortcuts out, wherever the pointer is.
+ */
+export const canvasOwnsKeys = (host: HTMLElement, focused: Element | null): boolean => {
+    if (focused && focused !== document.body && focused !== document.documentElement) return host.contains(focused);
+    return host.matches(':hover');
+};
+
 /**
  * A wire being drawn. `lifted` is the link it was picked up from, off an input: that link stays in
  * the graph (only hidden) until the wire is dropped somewhere that takes it, so a click, a refused
@@ -950,11 +967,14 @@ export function NodeGraphCanvas<S>(props: NodeGraphCanvasProps<S>): React.ReactE
     // ---- keys ----
     useEffect(() => {
         const onKey = (event: KeyboardEvent) => {
-            if (inField(event.target)) return;
+            // Handled already, being composed, typed in a field, or not the canvas's to take.
+            if (event.defaultPrevented || event.isComposing || inField(event.target)) return;
             const host = root.current;
-            if (!host || (!host.matches(':hover') && !host.contains(document.activeElement))) return;
+            if (!host || !canvasOwnsKeys(host, document.activeElement)) return;
             const mod = event.ctrlKey || event.metaKey;
             const key = event.key.toLowerCase();
+            // Space on a focused toolbar button presses it; arrows move a focused slider or menu.
+            if (!mod && keyIsForControl(event.target, key)) return;
             const { selection: selected, selectedFrame: frameSelected, graph: current, adapter: own } = latest.current;
             if (mod && key === 'f') { event.preventDefault(); setFindOpen(true); return; }
             if (undoKeys === 'canvas' && mod && (key === 'z' || key === 'y')) {
@@ -1023,7 +1043,7 @@ export function NodeGraphCanvas<S>(props: NodeGraphCanvasProps<S>): React.ReactE
         const onKey = (event: KeyboardEvent) => {
             const mod = event.ctrlKey || event.metaKey;
             const key = event.key.toLowerCase();
-            if (!mod || event.altKey || (key !== 'z' && key !== 'y') || typesText(event.target)) return;
+            if (event.defaultPrevented || event.isComposing || !mod || event.altKey || (key !== 'z' && key !== 'y') || typesText(event.target)) return;
             const host = root.current;
             // A canvas not shown (a graph opened inside it is) leaves the keys to the one shown.
             if (!host || host.offsetParent === null) return;
