@@ -86,6 +86,8 @@ _BUILD_WARNING_MESSAGES = (
      "The game version is invalid; the macOS app bundle will have no version."),
     ("the player page has no recognised connect-src", "multiplayer_csp_missing",
      "The player page's connection policy could block multiplayer."),
+    ("an earlier build was interrupted", "interrupted_build_recovered",
+     "An earlier build was interrupted; its previous build was put back before building again."),
     ("changed during the build and was kept", "old_build_changed",
      "A previous build was changed during publishing and was kept."),
     ("could not be removed", "old_build_cleanup_failed",
@@ -1090,7 +1092,8 @@ class NativeProjectHost:
                 game_id=project_id,
                 player_executable=player,
                 prepared=prepared,
-                read_prepared=self.prepared_models.read,
+                # Streamed in chunks and checked as it goes: a prepared model can be gigabytes.
+                copy_prepared=self.prepared_models.copy,
             )
         except GameBuildError as exc:
             raise self._build_error(exc) from None

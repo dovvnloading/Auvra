@@ -124,6 +124,41 @@ class PreparedModelPublicationTests(unittest.TestCase):
         record = self.cache / f"{KEY}.prepared"
         self.assertEqual(record.read_bytes(), NEW + hashlib.sha256(NEW).digest())
 
+    def copy(self, store: PreparedModelStore, key: str, chunk_size: int = 1024 * 1024):
+        received: list[bytes] = []
+        result = store.copy(key, received.append, chunk_size=chunk_size)
+        return result, b"".join(received), [len(chunk) for chunk in received]
+
+    def test_copy_streams_model_bytes_in_bounded_chunks_without_the_digest(self) -> None:
+        model = bytes(range(256)) * 100
+        self.store.ingest(KEY, self.upload(model))
+        result, received, sizes = self.copy(self.reopen(), KEY, chunk_size=1000)
+        self.assertEqual(result, (len(model), hashlib.sha256(model).hexdigest()))
+        self.assertEqual(received, model)
+        self.assertLessEqual(max(sizes), 1000)
+        self.legacy(OTHER_KEY, OLD)
+        self.assertEqual(self.copy(self.store, OTHER_KEY)[:2], ((len(OLD), hashlib.sha256(OLD).hexdigest()), OLD))
+
+    def test_copy_of_a_missing_or_corrupt_model_is_none_and_the_corrupt_entry_goes(self) -> None:
+        self.assertEqual(self.copy(self.store, KEY)[0], None)
+        for damaged in (b"wrong" + hashlib.sha256(NEW).digest(), NEW + bytes(32), b"short"):
+            with self.subTest(damaged=damaged):
+                self.store.ingest(KEY, self.upload(NEW))
+                record = self.cache / f"{KEY}.prepared"
+                record.write_bytes(damaged)
+                self.assertIsNone(self.copy(self.reopen(), KEY)[0])
+                self.assertFalse(record.exists())
+
+    def test_a_writer_failure_passes_through_and_keeps_the_entry(self) -> None:
+        self.store.ingest(KEY, self.upload(NEW))
+
+        def write(_chunk: bytes) -> None:
+            raise OSError("build disk full")
+
+        with self.assertRaises(OSError):
+            self.store.copy(KEY, write)
+        self.assertEqual(self.reopen().read(KEY), NEW)
+
     def test_corrupted_payload_digest_and_short_record_are_evicted(self) -> None:
         for damaged in (b"wrong" + hashlib.sha256(NEW).digest(), NEW + bytes(32), b"short"):
             with self.subTest(damaged=damaged):

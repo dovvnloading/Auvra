@@ -27,6 +27,7 @@ import stat
 import tempfile
 import uuid
 from dataclasses import dataclass
+from glob import escape as glob_escape
 from pathlib import Path
 from typing import Any, BinaryIO, Callable, Iterator, Literal, Mapping, Sequence
 
@@ -161,6 +162,13 @@ _MAX_ASSET_BYTES = 2 * 1024**3
 # Legacy byte readers remain accepted for small callers/tests; the native host
 # returns (open binary stream, MIME, declared byte length) for bounded copying.
 AssetReader = Callable[[str], tuple[bytes | bytearray | memoryview, str] | tuple[BinaryIO, str, int]]
+# Streams a prepared model into the writer it is given; returns its (size, SHA-256 hex), or None
+# when it is missing or corrupt. Errors raised by the writer pass through unchanged.
+PreparedCopier = Callable[[str, Callable[[bytes], object]], "tuple[int, str] | None"]
+
+
+class _PreparedTooLarge(Exception):
+    """A prepared model went past the per-asset size limit while it was being copied."""
 _BUNDLE_VERSION = re.compile(r"^[0-9]{1,9}(?:\.[0-9]{1,9}){0,2}$")
 _MISSING_PLAYER = {
     "windows": "the Windows game player is not built; run cargo build --release in player-desktop on Windows "
@@ -221,6 +229,7 @@ def build_game(
     player_executable: Path | None = None,
     prepared: Mapping[str, Any] | None = None,
     read_prepared: Callable[[str], bytes | None] | None = None,
+    copy_prepared: PreparedCopier | None = None,
 ) -> BuildReport:
     """Write a playable build into ``destination`` and publish it atomically.
 
@@ -239,9 +248,13 @@ def build_game(
     ``THIRD_PARTY_NOTICES.txt``.
     ``prepared`` lists models the editor prepared ahead of the build
     ({version, textures, models: [{source, asset}]}) and ``read_prepared`` returns
-    one's bytes, or None if it cannot be used.  They go in beside their sources as
+    one's bytes, or None if it cannot be used; ``copy_prepared`` instead streams one
+    into a writer in bounded chunks and returns its (size, SHA-256), or None, so a
+    model of gigabytes is never held in memory.  They go in beside their sources as
     ordinary assets, the sources stay as the fallback, and none of it can fail a
     build; without them the pack is the sources alone.
+    Every shipped asset carries its SHA-256, which the player checks as it downloads.
+    A build interrupted while swapping folders is put right by the next one.
     """
 
     if target not in BUILD_TARGETS:
@@ -256,6 +269,7 @@ def build_game(
     if destination.name in ("", ".", ".."):
         raise GameBuildError("invalid_request", "the build destination must name a folder")
 
+    warnings_from_recovery = recover_interrupted_publish(destination)
     _require_replaceable(destination)
     label = TARGET_LABELS[target]
     executable: bytes | None = None
@@ -276,7 +290,7 @@ def build_game(
     if settings.get("quality", {}).get("textureGraphCooking") == "always":
         content = without_baked_pictures(content)
     layout = _target_layout(target, settings["name"])
-    warnings: list[str] = []
+    warnings: list[str] = list(warnings_from_recovery)
     if executable is not None and player_notices is None:
         warnings.append(
             f"the {label} game player's third-party notices were not found beside "
@@ -334,8 +348,10 @@ def build_game(
                     size = len(data)
                 else:
                     size = _write_asset_stream(staging, relative, data, declared_size, asset_id, records)
-                shipped.append({"id": asset_id, "file": file_name, "mime": mime or _GENERIC_MIME, "size": size})
-        prepared_manifest = _write_prepared(staging, web, prepared, read_prepared, asset_ids, shipped, records, warnings)
+                shipped.append({"id": asset_id, "file": file_name, "mime": mime or _GENERIC_MIME, "size": size,
+                                "sha256": records[-1]["sha256"]})
+        prepared_manifest = _write_prepared(staging, web, prepared, read_prepared, asset_ids, shipped, records, warnings,
+                                            copy_prepared=copy_prepared)
         manifest = {
             "format": GAME_PACK_FORMAT,
             "schema": GAME_PACK_SCHEMA,
@@ -823,10 +839,12 @@ def _write_prepared(
     assets: list[dict[str, Any]],
     records: list[dict[str, Any]],
     warnings: list[str],
+    *,
+    copy_prepared: PreparedCopier | None = None,
 ) -> dict[str, Any] | None:
     """Writes the prepared models of sources this pack holds; returns the manifest's ``prepared``, if any."""
 
-    if not isinstance(prepared, Mapping) or read_prepared is None:
+    if not isinstance(prepared, Mapping) or (read_prepared is None and copy_prepared is None):
         return None
     models: list[dict[str, str]] = []
     usable: dict[str, bool] = {}
@@ -835,22 +853,67 @@ def _write_prepared(
         if source not in sources or not isinstance(asset, str) or not asset or len(asset) > 128 or not set(asset) <= _SAFE_ASSET_ID or asset in sources:
             continue
         if asset not in usable:
-            try:
-                data = read_prepared(asset)
-            except (OSError, ValueError):
-                data = None
-            usable[asset] = data is not None
-            if data is None:
-                warnings.append(f"the prepared copy of asset {source} could not be used; the game loads its source")
+            file_name = f"{asset}.glb"
+            relative = f"{web}game/assets/{file_name}"
+            if copy_prepared is not None:
+                copied = _copy_prepared(staging, relative, asset, copy_prepared)
+                usable[asset] = copied is not None
+                if copied is not None:
+                    size, digest = copied
+                    records.append({"path": relative, "size": size, "sha256": digest})
+                    assets.append({"id": asset, "file": file_name, "mime": "model/gltf-binary", "size": size, "sha256": digest})
             else:
-                file_name = f"{asset}.glb"
-                _write(staging, f"{web}game/assets/{file_name}", data, records)
-                assets.append({"id": asset, "file": file_name, "mime": "model/gltf-binary", "size": len(data)})
+                try:
+                    data = read_prepared(asset) if read_prepared is not None else None
+                except (OSError, ValueError):
+                    data = None
+                usable[asset] = data is not None
+                if data is not None:
+                    _write(staging, relative, data, records)
+                    assets.append({"id": asset, "file": file_name, "mime": "model/gltf-binary", "size": len(data),
+                                   "sha256": records[-1]["sha256"]})
+            if not usable[asset]:
+                warnings.append(f"the prepared copy of asset {source} could not be used; the game loads its source")
         if usable[asset]:
             models.append({"source": source, "asset": asset})
     if not models:
         return None
     return {"version": prepared.get("version"), "textures": prepared.get("textures"), "models": models}
+
+
+def _copy_prepared(staging: Path, relative: str, asset: str, copy_prepared: PreparedCopier) -> tuple[int, str] | None:
+    """Stream one prepared model into the build in bounded chunks, never whole in memory.
+
+    Returns its (size, SHA-256), or None after removing a partial copy when the model is missing,
+    corrupt or too large. Failing to write the build itself still fails the build.
+    """
+
+    target = staging.joinpath(*relative.split("/"))
+    target.parent.mkdir(parents=True, exist_ok=True)
+    written = 0
+    digest = hashlib.sha256()
+    result: tuple[int, str] | None = None
+    with target.open("wb") as writer:
+        def write(chunk: bytes) -> None:
+            nonlocal written
+            if not isinstance(chunk, (bytes, bytearray, memoryview)) or len(chunk) > _CHUNK:
+                raise _PreparedTooLarge()
+            written += len(chunk)
+            if written > _MAX_ASSET_BYTES:
+                raise _PreparedTooLarge()
+            digest.update(chunk)
+            writer.write(chunk)
+
+        try:
+            result = copy_prepared(asset, write)
+        except (_PreparedTooLarge, ValueError):
+            result = None
+    # The store checks its own digest; this checks that what reached the build is what it vouched for.
+    if (not isinstance(result, tuple) or len(result) != 2 or result[0] != written
+            or not isinstance(result[1], str) or result[1] != digest.hexdigest()):
+        target.unlink(missing_ok=True)
+        return None
+    return written, result[1]
 
 
 def _prepare_domains(domains: Any) -> dict[str, list[dict[str, Any]]]:
@@ -1085,23 +1148,91 @@ def _referenced_asset_ids(content: Mapping[str, list[dict[str, Any]]]) -> set[st
     return references
 
 
-def _publish(staging: Path, destination: Path) -> list[str]:
-    """Swap ``staging`` in as ``destination``; returns non-fatal warnings."""
+def _aside(destination: Path) -> Path:
+    """Where the previous build waits while the new one takes its place: one known name, so a
+    build interrupted between the two renames can always be found and put back."""
 
-    warnings: list[str] = []
+    return destination.with_name(f".{destination.name}.previous")
+
+
+def _sync_directory(path: Path) -> None:
+    """Make renames in ``path`` durable where the platform allows it (not on Windows)."""
+
+    if os.name == "nt":
+        return
     try:
+        handle = os.open(path, os.O_RDONLY)
+    except OSError:
+        return
+    try:
+        os.fsync(handle)
+    except OSError:
+        pass
+    finally:
+        os.close(handle)
+
+
+def recover_interrupted_publish(destination: Path) -> list[str]:
+    """Put right a build that stopped between moving the previous build aside and publishing.
+
+    With the destination missing, the previous build waiting aside goes back in its place. With
+    both there, the new build was published and only the old one's removal was cut short.
+    Anything aside that is not an unmodified Auvra build is left alone. Returns warnings.
+    """
+
+    destination = Path(destination)
+    warnings: list[str] = []
+    asides = [_aside(destination)]
+    # Builds from before the aside had one name used a random suffix.
+    try:
+        asides += sorted(destination.parent.glob(f".{glob_escape(destination.name)}.previous-*"))
+    except OSError:
+        pass
+    present = destination.exists() or destination.is_symlink()
+    for aside in asides:
+        if not (aside.exists() or aside.is_symlink()) or not is_marked_build(aside):
+            continue
+        if not present:
+            try:
+                os.replace(aside, destination)
+            except OSError as error:
+                raise _filesystem_error(error, f"an interrupted build left the previous build at {aside}, and it could not be put back") from error
+            _sync_directory(destination.parent)
+            warnings.append("an earlier build was interrupted; the previous build was put back first")
+            present = True
+        elif is_marked_build(destination):
+            try:
+                shutil.rmtree(aside)
+            except OSError:
+                warnings.append(f"the previous build at {aside} could not be removed")
+    return warnings
+
+
+def _publish(staging: Path, destination: Path) -> list[str]:
+    """Swap ``staging`` in as ``destination``; returns non-fatal warnings.
+
+    The previous build goes aside under one known name first, and each rename is made durable,
+    so a crash between them leaves something ``recover_interrupted_publish`` can put back.
+    """
+
+    try:
+        warnings = recover_interrupted_publish(destination)
         _require_replaceable(destination)
     except GameBuildError:
         shutil.rmtree(staging, ignore_errors=True)
         raise
     aside: Path | None = None
     if destination.exists() or destination.is_symlink():
-        aside = destination.with_name(f".{destination.name}.previous-{uuid.uuid4().hex}")
+        aside = _aside(destination)
+        if aside.exists() or aside.is_symlink():
+            # Something of the user's has that name; never move a build onto it.
+            aside = destination.with_name(f".{destination.name}.previous-{uuid.uuid4().hex}")
         try:
             os.replace(destination, aside)
         except OSError as error:
             shutil.rmtree(staging, ignore_errors=True)
             raise _filesystem_error(error, "the previous build is in use and could not be replaced") from error
+        _sync_directory(destination.parent)
     try:
         os.replace(staging, destination)
     except OSError as error:
@@ -1113,6 +1244,7 @@ def _publish(staging: Path, destination: Path) -> list[str]:
                 message += f"; the previous build was kept at {aside}"
         shutil.rmtree(staging, ignore_errors=True)
         raise _filesystem_error(error, message) from error
+    _sync_directory(destination.parent)
     if aside is not None:
         if not is_marked_build(aside):
             warnings.append(f"the previous build at {aside} changed during the build and was kept")

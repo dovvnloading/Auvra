@@ -559,6 +559,7 @@ const EXEMPT = new Map(Object.entries({
   'utils/sceneGraph.ts': 'pure-utility',
   'utils/surfacePlacement.ts': 'hot-loop',
   'player/gamePack.ts': 'context-adapter',
+  'utils/streamingSha256.ts': 'pure-utility',
   'runtime/gameState.ts': 'pure-derived-state',
   'runtime/saveGame.ts': 'pure-utility',
   'runtime/types.ts': 'data-model',
