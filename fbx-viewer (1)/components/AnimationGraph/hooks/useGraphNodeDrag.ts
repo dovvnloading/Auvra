@@ -22,7 +22,6 @@ export const useGraphNodeDrag = (
     const startDrag = useCallback((e: React.PointerEvent, nodeId: string, nodeX: number, nodeY: number, container: HTMLDivElement | null) => {
         e.stopPropagation();
         e.preventDefault();
-        (e.target as Element).setPointerCapture(e.pointerId);
 
         onSelectNode(nodeId);
 
@@ -49,15 +48,18 @@ export const useGraphNodeDrag = (
         updateGraph(modelId, { states: updatedStates });
     }, [dragState, graph.states, modelId, updateGraph, viewport]);
 
-    const endDrag = useCallback((e: React.PointerEvent) => {
-        if (dragState.nodeId) {
-            setDragState({ nodeId: null, offset: { x: 0, y: 0 } });
-            (e.target as Element).releasePointerCapture(e.pointerId);
-        }
+    /**
+     * Ends the drag once, however it ends. A moved node stays where it is as one undo step, unless
+     * ``revert`` (Escape) puts it back, which leaves nothing to record. The canvas owns the pointer.
+     */
+    const endDrag = useCallback((revert = false) => {
+        setDragState(current => (current.nodeId ? { nodeId: null, offset: { x: 0, y: 0 } } : current));
         const origin = dragOrigin.current;
         dragOrigin.current = null;
-        if (origin?.moved) onMoveEnd?.(origin.before);
-    }, [dragState.nodeId, onMoveEnd]);
+        if (!origin?.moved) return;
+        if (revert) updateGraph(modelId, { states: origin.before.states });
+        else onMoveEnd?.(origin.before);
+    }, [modelId, onMoveEnd, updateGraph]);
 
     return {
         draggingNodeId: dragState.nodeId,
