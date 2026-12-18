@@ -23,6 +23,9 @@ vi.mock('../../components/UI/Properties/AutoRigPanel', () => ({ AutoRigPanel: ()
 vi.mock('../../components/UI/Properties/SkinPaintSection', () => ({ SkinPaintSection: () => null }));
 
 import { SkeletonPanel } from '../../components/UI/Properties/SkeletonPanel';
+import type { ClipPlayback } from '../../components/UI/Properties/SkinPaintSection';
+
+const PLAYBACK = {} as ClipPlayback;
 
 const tree = () => screen.getByRole('tree');
 const items = () => within(tree()).getAllByRole('treeitem');
@@ -34,7 +37,7 @@ describe('the Skeleton bone tree', () => {
   afterEach(() => act(() => setSkeletonView({ selectedBone: null })));
 
   it('is one Tab stop the arrows walk, picking each bone they reach', () => {
-    render(<SkeletonPanel {...({} as never)} />);
+    render(<SkeletonPanel {...PLAYBACK} />);
     expect(items().filter((element) => element.tabIndex === 0)).toHaveLength(1);
     item('Hips').focus();
     press('ArrowDown');
@@ -47,7 +50,7 @@ describe('the Skeleton bone tree', () => {
   });
 
   it('closes, opens and climbs with Left and Right', () => {
-    render(<SkeletonPanel {...({} as never)} />);
+    render(<SkeletonPanel {...PLAYBACK} />);
     item('Head').focus();
     press('ArrowLeft');
     expect(document.activeElement).toBe(item('Spine'));
@@ -60,7 +63,7 @@ describe('the Skeleton bone tree', () => {
   });
 
   it('lists a search flat, reached with Down from the search, and says when nothing matches', () => {
-    render(<SkeletonPanel {...({} as never)} />);
+    render(<SkeletonPanel {...PLAYBACK} />);
     const search = screen.getByRole('textbox', { name: 'Search bones' });
     fireEvent.change(search, { target: { value: 'e' } });
     expect(tree().getAttribute('aria-label')).toBe('Bones matching e');
@@ -80,7 +83,7 @@ describe('the Skeleton bone tree', () => {
   });
 
   it('moves focus without picking when Ctrl is held', () => {
-    render(<SkeletonPanel {...({} as never)} />);
+    render(<SkeletonPanel {...PLAYBACK} />);
     item('Hips').focus();
     press('Enter');
     press('ArrowDown', { ctrlKey: true });
