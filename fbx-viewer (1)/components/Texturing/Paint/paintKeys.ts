@@ -20,7 +20,7 @@ export const panelForTool = (tool: PaintTool): PaintPanel | null =>
 const FOCUSED_CONTROLS = 'button, a[href], select, summary, [role="button"], [role="combobox"], [role="listbox"], [role="option"], [role="menu"], [role="menuitem"], [role="radio"], [role="checkbox"], [role="switch"], [role="tab"], [role="slider"]';
 
 const isTextEntry = (element: Element): boolean =>
-  element.tagName === 'INPUT' || element.tagName === 'TEXTAREA' || (element as HTMLElement).isContentEditable;
+  element.tagName === 'INPUT' || element.tagName === 'TEXTAREA' || (element as HTMLElement).isContentEditable === true;
 
 /** True when a key aimed at ``target`` is for that element, not for Paint's shortcuts. */
 export const keyBelongsToFocus = (target: EventTarget | null): boolean =>
