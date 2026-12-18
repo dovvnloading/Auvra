@@ -455,6 +455,9 @@ impl Renderer {
             experimental_features: wgpu::ExperimentalFeatures::disabled(),
             memory_hints: wgpu::MemoryHints::Performance,
             trace: wgpu::Trace::Off,
+            default_queue: wgpu::QueueDescriptor {
+                label: Some("auvra-native-queue"),
+            },
         }))
         .map_err(|e| format!("device request failed: {e:?}"))?;
         let production_pipelines =

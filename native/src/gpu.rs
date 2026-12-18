@@ -1004,6 +1004,8 @@ fn texture_with_samples(
         format,
         usage,
         view_formats: &[],
+        // Plain 2D textures: let wgpu infer the binding view, as it did before this field existed.
+        texture_binding_view_dimension: None,
     })
 }
 fn entity_indices(extraction: &RenderExtraction) -> HashMap<u64, usize> {
