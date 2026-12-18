@@ -20,6 +20,17 @@ const COST_FALL = 0.05;
 /** While work stands down the clock has nothing to say, so what it last cost is slowly forgotten: in time the work is tried again. */
 const FORGET_PER_FRAME = 0.998;
 
+/**
+ * While set, every budget does exactly this share of the work (never less than its own least) and pays no heed to what
+ * the GPU's clock says. For pictures that must come out the same on any machine: the picture tests set it.
+ */
+let heldShare: number | null = null;
+
+/** Holds every ray budget at `share`, or lets them follow the GPU's clock again with `null`. */
+export const holdRayBudgets = (share: number | null): void => {
+    heldShare = share;
+};
+
 export class RayBudget {
     /** The share of the full work the coming frame may do. */
     share: number;
@@ -36,6 +47,7 @@ export class RayBudget {
 
     /** A timing has come back: the work cost `ms` at the share it ran with. */
     noteSpent(ms: number, share: number): void {
+        if (heldShare !== null) return;
         this.spentMs += (ms - this.spentMs) * COST_RISE;
         const full = ms / Math.max(share, MIN_RAY_SHARE);
         if (this.fullCostMs === null) this.fullCostMs = full;
@@ -44,6 +56,12 @@ export class RayBudget {
 
     /** Sets the share to what `limitMs` pays for. With no timings to go on, `pressure` is all there is to tell. */
     settle(limitMs: number, pressure: number): number {
+        if (heldShare !== null) {
+            this.affordable = true;
+            this.spentMs = 0;
+            this.share = Math.min(1, Math.max(this.least, heldShare));
+            return this.share;
+        }
         const pays = this.fullCostMs === null ? pressure : limitMs / Math.max(this.fullCostMs, 1e-6);
         this.affordable = pays >= this.least;
         if (!this.affordable && this.fullCostMs !== null) this.fullCostMs *= FORGET_PER_FRAME;
