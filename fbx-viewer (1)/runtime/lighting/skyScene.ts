@@ -1,6 +1,5 @@
 import * as THREE from 'three';
 import { CLOUD_EDGE } from '../sky/atmosphere';
-import { SharedTextureList } from './dynamicGi/giMaterials';
 import './bakedLighting';
 
 /**
@@ -50,7 +49,8 @@ const cloudMap = new SharedVector4();
 const cloudSun = new SharedVector4();
 
 export const SKY_SCENE_UNIFORMS = {
-    auvraSkyAtlas: { value: new SharedTextureList(skyAtlas.texture) },
+    // One texture in an array: three copies arrays by reference to what they hold, and never a render target otherwise.
+    auvraSkyAtlas: { value: [skyAtlas.texture] },
     auvraSkyFog: { value: fog },
     auvraSkyFogGrey: { value: fogGrey },
     auvraSkyLight: { value: light },
