@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { CheckIcon, CrossIcon, LoopIcon, ScissorsIcon } from '../Icons';
+import { CheckIcon, CrossIcon, LoopIcon, ScissorsIcon, WarningIcon } from '../Icons';
 import type { ClipRange, ModelImportSettings } from '../../../types';
 import { importFailureMessage } from '../../../utils/modelLoader';
 import { MAX_MODEL_TARGET_SIZE, reportSize, resolveImportSettings, suggestedImportSettings } from '../../../utils/processing/ModelTransforms';
@@ -8,6 +8,7 @@ import { readFileTakes } from '../../../utils/clipTakes';
 import type { ModelFileReport } from '../../../utils/fbxImport/nativeImporter';
 import { Button, IconButton, Section, Segmented, Spinner, TextInput } from '../kit';
 import { ClipRangeEditor } from '../Properties/ClipRangeEditor';
+import { useModalLayer } from '../modalLayer';
 
 export interface ImportChoice {
   settings: ModelImportSettings;
@@ -118,6 +119,9 @@ export const ImportOptionsDialog: React.FC<ImportOptionsDialogProps> = ({ name, 
   const [showMore, setShowMore] = useState(false);
   const [offered, setOffered] = useState<readonly File[]>([]);
   const [materialsRead, setMaterialsRead] = useState<File | null>(null);
+  /** The material file being read now, and whether that read worked. */
+  const [materialRead, setMaterialRead] = useState<{ file: File; state: 'reading' | 'failed'; message?: string } | null>(null);
+  const dialog = useRef<HTMLDivElement>(null);
   const filesRef = useRef<HTMLInputElement>(null);
   const folderRef = useRef<HTMLInputElement>(null);
 
@@ -144,16 +148,9 @@ export const ImportOptionsDialog: React.FC<ImportOptionsDialogProps> = ({ name, 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  useEffect(() => {
-    // The cutting window answers Escape for itself while it is open.
-    if (cutting) return undefined;
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') onCancel();
-    };
-    // In the capture phase: the dialog keeps keys typed in it from reaching the editor's shortcuts.
-    window.addEventListener('keydown', onKey, true);
-    return () => window.removeEventListener('keydown', onKey, true);
-  }, [cutting, onCancel]);
+  // Focus starts in the dialog and stays in it (or in the cutting window above it); Escape answers
+  // only the window on top, and keys typed here never reach the editor's shortcuts.
+  const layerKeys = useModalLayer(dialog, { onEscape: onCancel });
 
   const size = Number(targetSize);
   const sizeValid = Number.isFinite(size) && size > 0 && size <= MAX_MODEL_TARGET_SIZE;
@@ -162,7 +159,8 @@ export const ImportOptionsDialog: React.FC<ImportOptionsDialogProps> = ({ name, 
   const hasLoose = (report?.looseMeshes?.length ?? 0) > 0;
   const clips = report?.clips ?? [];
   const holdsNothing = !!report && report.triangles === 0 && clips.length === 0;
-  const canConfirm = !reading && !readError && !holdsNothing && (!normalize || sizeValid) && (!recomputeNormals || angleValid);
+  const materialReading = materialRead?.state === 'reading';
+  const canConfirm = !reading && !materialReading && !readError && !holdsNothing && (!normalize || sizeValid) && (!recomputeNormals || angleValid);
   // A file with one take can have been saved with it under another name; ranges go with it.
   const rangesFor = (take: string): readonly ClipRange[] => clipRanges.filter((range) => !range.attached && (range.take === take || (clips.length === 1 && !clips.some((clip) => clip.name === range.take))));
   const otherRanges = clipRanges.filter((range) => !clips.some((clip) => rangesFor(clip.name).includes(range)));
@@ -183,11 +181,25 @@ export const ImportOptionsDialog: React.FC<ImportOptionsDialogProps> = ({ name, 
   useEffect(() => {
     if (!materialFile) return;
     let current = true;
+    // Importing waits for this read: what the material file names is part of what gets imported.
+    // Until it is read, no material file goes in with the import.
+    setMaterialsRead(null);
+    setMaterialRead({ file: materialFile, state: 'reading' });
+    const failed = (message: string) => {
+      if (!current) return;
+      setMaterialRead({ file: materialFile, state: 'failed', message });
+    };
     inspect([materialFile]).then((read) => {
-      if (!current || !read) return;
+      if (!current) return;
+      if (!read) {
+        failed(`${materialFile.name} could not be read.`);
+        return;
+      }
       setMaterialsRead(materialFile);
       setReport(read);
-    }).catch(() => undefined);
+      setMaterialRead(null);
+    }, (error: unknown) => failed(importFailureMessage(`${materialFile.name} could not be read`, error)));
+    // A newer file picked meanwhile wins; this read's answer is dropped.
     return () => { current = false; };
     // Read once for each material file found.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -229,23 +241,31 @@ export const ImportOptionsDialog: React.FC<ImportOptionsDialogProps> = ({ name, 
         ...(clipRanges.length ? { clipRanges: [...clipRanges] } : {}),
         ...(canTune && threshold !== undefined ? { keyThreshold: threshold } : {}),
       }),
-      images: [...(materialsRead ? [materialsRead] : []), ...found.values()],
+      // The material file goes in only once it has been read; a failed one stays out.
+      images: [...(materialsRead ? [materialsRead] : []), ...[...found].filter(([key]) => key !== report?.materialFile?.toLowerCase()).map(([, file]) => file)],
       applyToRest,
     });
   };
 
+  /** Found and usable: a material file counts only once it has been read. */
+  const located = (file: string) => {
+    const key = file.toLowerCase();
+    if (!found.has(key)) return false;
+    return key !== report?.materialFile?.toLowerCase() || materialsRead === found.get(key);
+  };
   const missingNames = missingImages.filter((image) => !knownImages?.some((known) => known.toLowerCase() === image.file.toLowerCase()));
-  const stillMissing = missingNames.filter((image) => !found.has(image.file.toLowerCase())).length;
+  const stillMissing = missingNames.filter((image) => !located(image.file)).length;
   const wholeCount = clips.length - clips.filter((clip) => excludedClips.has(clip.name)).length;
   const framesPerSecond = report?.framesPerSecond || 30;
 
   return (
     <div
-      className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60 p-4"
+      ref={dialog}
+      className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60 p-4 outline-none"
       role="dialog"
       aria-modal="true"
       aria-label="Import options"
-      onKeyDown={(event) => event.stopPropagation()}
+      {...layerKeys}
       onPointerDown={(event) => event.stopPropagation()}
     >
       <form
@@ -421,15 +441,22 @@ export const ImportOptionsDialog: React.FC<ImportOptionsDialogProps> = ({ name, 
             >
               <ul className="max-h-24 overflow-y-auto">
                 {missingNames.map((image) => {
-                  const located = found.has(image.file.toLowerCase());
+                  const ready = located(image.file);
+                  const material = materialRead && materialRead.file === found.get(image.file.toLowerCase()) ? materialRead.state : null;
                   return (
                     <li key={image.file} className="flex h-5 items-center gap-1.5 text-2xs">
-                      <span className="flex w-3 shrink-0 justify-center">{located && <CheckIcon size={12} className="text-accent" />}</span>
-                      <span className={`min-w-0 truncate ${located ? 'text-ink-2' : 'text-ink-3'}`} title={image.file}>{image.file}</span>
+                      <span className="flex w-3 shrink-0 justify-center">
+                        {material === 'reading' ? <Spinner /> : material === 'failed' ? <WarningIcon size={12} className="text-amber-400" /> : ready && <CheckIcon size={12} className="text-accent" />}
+                      </span>
+                      <span className={`min-w-0 truncate ${ready ? 'text-ink-2' : 'text-ink-3'}`} title={image.file}>{image.file}</span>
+                      {material === 'reading' && <span className="shrink-0 text-ink-3">Reading…</span>}
                     </li>
                   );
                 })}
               </ul>
+              {materialRead?.state === 'failed' && (
+                <p role="alert" className="mt-1 text-2xs text-amber-400">{materialRead.message} Pick another copy, or import without its materials.</p>
+              )}
               {stillMissing > 0 && <p className="mt-1 text-2xs text-ink-3">The model imports without them if they are not found.</p>}
               <input ref={filesRef} type="file" multiple accept="image/*,.tga,.tif,.tiff,.mtl" className="hidden" aria-hidden="true" tabIndex={-1} onChange={(event) => { takeImages(event.target.files); event.target.value = ''; }} />
               <input

@@ -183,6 +183,7 @@ export const Select: React.FC<SelectProps> = ({
           ref={dropdownRef}
           id={listboxId}
           role="listbox"
+          data-modal-portal=""
           aria-label={placeholder}
           style={{
               top: position.top,
