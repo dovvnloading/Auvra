@@ -64,6 +64,21 @@ export const holdGiAtlas = (): (() => void) => {
     };
 };
 
+/**
+ * A sampler array every material's copy of the uniforms shares, for a render target's texture. three
+ * copies a uniform's array element by element when it holds textures, and a render target's texture
+ * copies to one nothing draws into; a list it does not take for an array it hands on as it is, and
+ * uploads like the GLSL array it stands for.
+ */
+export class SharedTextureList {
+    [index: number]: THREE.Texture;
+    readonly length: number;
+    constructor(...textures: THREE.Texture[]) {
+        textures.forEach((texture, index) => { this[index] = texture; });
+        this.length = textures.length;
+    }
+}
+
 /** A value every material's copy of the uniforms shares: three copies uniform values per material. */
 class SharedVector4 extends THREE.Vector4 {
     override clone(): this { return this; }
@@ -78,8 +93,7 @@ const params = new SharedVector4(1, 0, 0, 0);
 const rays = new SharedVector4(0, 0, 0, 0);
 
 export const DYNAMIC_GI_UNIFORMS = {
-    // One texture in an array: three copies arrays by reference to what they hold, and never a render target otherwise.
-    auvraGiAtlas: { value: [giAtlas.texture] },
+    auvraGiAtlas: { value: new SharedTextureList(giAtlas.texture) },
     auvraGiGrid: { value: grids },
     auvraGiParams: { value: params },
     auvraGiCorners: { value: 8 },
