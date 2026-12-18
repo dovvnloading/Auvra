@@ -11,7 +11,7 @@ import { FindBar, type FindTarget } from './FindBar';
 import { HEADER, ROW, cardLayout, groupOpenByDefault, type CardLayout } from './layout';
 import { Minimap } from './Minimap';
 import {
-    bestPin, boundsOf, connect, disconnect, freeSpot, insertReroute, linkKey, pasteNodes, placeNodes, rectFrom, rectsOverlap, removeNodes, setLook, spliceNode,
+    bestPin, boundsOf, connect, disconnect, freeSpot, insertReroute, linkKey, pasteNodes, placeNodes, rectFrom, rectsOverlap, reconnect, removeNodes, sameLink, setLook, spliceNode,
     type EditableFrame, type EditableGraph, type EditableLink, type EditableNode, type KindMatch, type NodeLook, type PinSet, type Point, type Rect,
 } from './model';
 import { NodeCard, type CardActions } from './NodeCard';
@@ -150,7 +150,12 @@ const inField = (target: EventTarget | null): boolean => {
     return Boolean(element?.tagName && (element.tagName === 'INPUT' || element.tagName === 'TEXTAREA' || element.tagName === 'SELECT' || element.isContentEditable));
 };
 
-type PendingWire = { side: 'in' | 'out'; nodeId: string; key: string; kind: string; to: Point };
+/**
+ * A wire being drawn. `lifted` is the link it was picked up from, off an input: that link stays in
+ * the graph (only hidden) until the wire is dropped somewhere that takes it, so a click, a refused
+ * drop, a cancelled gesture or a closed finder leaves it as it was.
+ */
+type PendingWire = { side: 'in' | 'out'; nodeId: string; key: string; kind: string; to: Point; lifted?: EditableLink };
 type Target = { node?: string; frame?: string; wire?: EditableLink };
 type Gesture =
     | { kind: 'pan'; button: number; startX: number; startY: number; lastX: number; lastY: number; moved: boolean; target: Target }
@@ -542,6 +547,8 @@ export function NodeGraphCanvas<S>(props: NodeGraphCanvasProps<S>): React.ReactE
         const place = snap ? { x: snapToGrid(asked.x), y: snapToGrid(asked.y) } : asked;
         const made = own.createNode(entry.id, place);
         if (!made) return;
+        // A wire picked up off an input moves to the new node in the same edit.
+        const base = state.wire?.lifted ? disconnect(current, state.wire.lifted) : current;
         // Into free space near where it was asked for, never on top of another node.
         const size = own.sizeOf?.(made) ?? (() => {
             const pins = own.pins(made);
@@ -549,7 +556,7 @@ export function NodeGraphCanvas<S>(props: NodeGraphCanvasProps<S>): React.ReactE
         })();
         const spot = freeSpot(place, size, [...nodeRects().values()], { step: snap ? GRID : 10 });
         const created: EditableNode<S> = spot.x === made.x && spot.y === made.y ? made : { ...made, x: Math.round(spot.x), y: Math.round(spot.y) };
-        let next: EditableGraph<S> = { ...current, nodes: [...current.nodes, created] };
+        let next: EditableGraph<S> = { ...base, nodes: [...base.nodes, created] };
         const pins = own.pins(created);
         if (state.splice) next = spliceNode(next, state.splice.link, created, pins, { carried: state.splice.carried, taken: state.splice.taken }, own.match);
         else if (state.wire) {
@@ -659,6 +666,14 @@ export function NodeGraphCanvas<S>(props: NodeGraphCanvasProps<S>): React.ReactE
     // ---- pointer ----
     const finishWire = (wire: PendingWire, target: HTMLElement | null, clientX: number, clientY: number) => {
         const { graph: current, views: shown, adapter: own } = latest.current;
+        // Moving a picked-up wire is one edit: the old link goes only as the new one is made.
+        const lifted = wire.lifted && current.links.some((candidate) => sameLink(candidate, wire.lifted!)) ? wire.lifted : undefined;
+        const place = (link: EditableLink) => {
+            const next = reconnect(current, link, lifted);
+            if (next === current) return;
+            if (next) commit(next);
+            else refuse('That wire would loop back into itself.');
+        };
         const pin = target?.closest('[data-pin]') as HTMLElement | null;
         if (pin && pin.dataset.pin !== wire.side && pin.dataset.node !== wire.nodeId) {
             const other = pin.dataset.pin === 'in' ? shown.get(pin.dataset.node!)?.inputs : shown.get(pin.dataset.node!)?.outputs;
@@ -672,8 +687,7 @@ export function NodeGraphCanvas<S>(props: NodeGraphCanvasProps<S>): React.ReactE
             const link = wire.side === 'out'
                 ? { from: wire.nodeId, fromPin: wire.key, to: pin.dataset.node!, toPin: pin.dataset.key! }
                 : { from: pin.dataset.node!, fromPin: pin.dataset.key!, to: wire.nodeId, toPin: wire.key };
-            const next = connect(current, link);
-            if (next) commit(next);
+            place(link);
             return;
         }
         const nodeElement = target?.closest('[data-node]') as HTMLElement | null;
@@ -683,15 +697,18 @@ export function NodeGraphCanvas<S>(props: NodeGraphCanvasProps<S>): React.ReactE
             const key = other && (wire.side === 'out' ? bestPin(other.inputs, wire.kind, own.match, 'input') : bestPin(other.outputs, wire.kind, own.match, 'output'));
             if (key) {
                 const link = wire.side === 'out' ? { from: wire.nodeId, fromPin: wire.key, to: nodeElement.dataset.node!, toPin: key } : { from: nodeElement.dataset.node!, fromPin: key, to: wire.nodeId, toPin: wire.key };
-                const next = connect(current, link);
-                if (next) commit(next);
+                place(link);
             } else refuse(`${other?.title ?? 'That node'} has no pin this wire fits.`);
             return;
         }
         if (!target || !root.current?.contains(target) || target.closest('[data-overlay]')) return;
         const source = shown.get(wire.nodeId);
         const pinLabel = (wire.side === 'out' ? source?.outputs : source?.inputs)?.find((candidate) => candidate.key === wire.key)?.label;
-        openFinder(clientX, clientY, { wire, context: `${wire.side === 'out' ? 'Wired from' : 'Wired into'} ${source?.title ?? 'a node'}${pinLabel ? ` · ${pinLabel}` : ''}` });
+        const named = `${source?.title ?? 'a node'}${pinLabel ? ` · ${pinLabel}` : ''}`;
+        openFinder(clientX, clientY, {
+            wire: lifted ? wire : { ...wire, lifted: undefined },
+            context: lifted ? `Moving the wire from ${named} (close to leave it where it was)` : `${wire.side === 'out' ? 'Wired from' : 'Wired into'} ${named}`,
+        });
     };
 
     const onPointerDown = (event: React.PointerEvent) => {
@@ -725,9 +742,9 @@ export function NodeGraphCanvas<S>(props: NodeGraphCanvasProps<S>): React.ReactE
             if (side === 'in') {
                 const existing = current.links.find((link) => link.to === nodeId && link.toPin === key);
                 if (existing) {
-                    // Dragging a wire off an input picks it up from its other end.
-                    commit(disconnect(current, existing));
-                    const wire: PendingWire = { side: 'out', nodeId: existing.from, key: existing.fromPin, kind: linkKind(existing), to: at };
+                    // Dragging a wire off an input picks it up from its other end. Nothing changes
+                    // until it is dropped somewhere that takes it (Alt+click cuts a wire).
+                    const wire: PendingWire = { side: 'out', nodeId: existing.from, key: existing.fromPin, kind: linkKind(existing), to: at, lifted: existing };
                     gesture.current = { kind: 'wire', wire };
                     setPending(wire);
                     return;
@@ -1043,6 +1060,8 @@ export function NodeGraphCanvas<S>(props: NodeGraphCanvasProps<S>): React.ReactE
         };
         context.lineCap = 'round';
         for (const link of graph.links) {
+            // A wire being moved shows only as the dashed wire in hand.
+            if (pending?.lifted && sameLink(link, pending.lifted)) continue;
             const from = pinAt(link.from, 'out', link.fromPin);
             const to = pinAt(link.to, 'in', link.toPin);
             if (!from || !to || !rectsOverlap(wireBounds(from, to), area)) continue;

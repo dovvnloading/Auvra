@@ -88,6 +88,17 @@ export const connect = <S>(graph: EditableGraph<S>, link: EditableLink): Editabl
 
 export const disconnect = <S>(graph: EditableGraph<S>, link: EditableLink): EditableGraph<S> => ({ ...graph, links: graph.links.filter((other) => !sameLink(other, link)) });
 
+/**
+ * Makes `link`, moving the wire `lifted` (picked up off an input) in the same edit: the old link
+ * goes only as the new one is made. Dropping a wire back where it was returns `graph` itself, so
+ * nothing is committed; a link that would loop returns null and leaves the graph as it was.
+ */
+export const reconnect = <S>(graph: EditableGraph<S>, link: EditableLink, lifted?: EditableLink): EditableGraph<S> | null => {
+    if (lifted && sameLink(link, lifted)) return graph;
+    const base = lifted && graph.links.some((candidate) => sameLink(candidate, lifted)) ? disconnect(graph, lifted) : graph;
+    return connect(base, link);
+};
+
 export const removeNodes = <S>(graph: EditableGraph<S>, ids: ReadonlySet<string>): EditableGraph<S> => ({
     ...graph,
     nodes: graph.nodes.filter((node) => !ids.has(node.id)),
