@@ -20,6 +20,11 @@ import { textureGpu } from '../../texturing/gpu/textureGpu';
 import { webgpuTexturing, type WgpuDevice } from '../../texturing/gpu/webgpuTexturing';
 import { checkUdimMip } from './udimMip';
 import { checkMaterialCompression, readMaterialTexture } from './materialCompression';
+import { holdRayBudgets } from '../../runtime/raytracing/rayBudget';
+
+// Rays do all of their work on every machine: left to the GPU's clock, a faster runner traces more of them and the lit
+// pictures change with the hardware, not the code. All of it, so the pictures show the light as it settles.
+holdRayBudgets(1);
 
 /**
  * The page behind scripts/rendering/run.mjs: mounts one scene at a time, steps it a fixed number of frames on a clock

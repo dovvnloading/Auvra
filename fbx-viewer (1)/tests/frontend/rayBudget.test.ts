@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { FramePressure, GpuSpanTimer, MIN_RAY_SHARE, RayBudget } from '../../runtime/raytracing/rayBudget';
+import { FramePressure, GpuSpanTimer, MIN_RAY_SHARE, RayBudget, holdRayBudgets } from '../../runtime/raytracing/rayBudget';
 import { GI_QUALITY, budgetedPlan, resolveDynamicGiSettings } from '../../runtime/lighting/dynamicGi/probeGrid';
 
 /** Runs a budget against a GPU where the whole work costs `fullCostMs`, with timings coming back at once. */
@@ -10,6 +10,27 @@ const run = (budget: RayBudget, fullCostMs: number, limitMs: number, frames: num
     }
     return budget.share;
 };
+
+describe('a held ray budget', () => {
+    it('does the held share whatever the GPU says it costs, on a fast card and a slow one alike', () => {
+        holdRayBudgets(1 / 8);
+        try {
+            expect(run(new RayBudget(), 0.5, 4, 60)).toBe(1 / 8);
+            expect(run(new RayBudget(), 400, 4, 60)).toBe(1 / 8);
+            const least = new RayBudget(0.25);
+            expect(run(least, 400, 4, 60)).toBe(0.25);
+            expect(least.affordable).toBe(true);
+        } finally {
+            holdRayBudgets(null);
+        }
+    });
+
+    it('follows the GPU again once let go', () => {
+        holdRayBudgets(1 / 8);
+        holdRayBudgets(null);
+        expect(run(new RayBudget(), 2, 4, 120)).toBe(1);
+    });
+});
 
 describe('ray budget', () => {
     it('starts on a share a weak card can take, before any timing has come back', () => {

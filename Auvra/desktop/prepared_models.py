@@ -15,7 +15,7 @@ import os
 from pathlib import Path
 import re
 import threading
-from typing import Iterable
+from typing import Callable, Iterable
 
 from Auvra.diagnostics import trace_public_class
 
@@ -31,7 +31,7 @@ _KEY = re.compile(r"^[0-9a-f]{64}$")
 _DIGEST_BYTES = hashlib.sha256().digest_size
 
 
-@trace_public_class("prepared_models", concise=("available", "read"))
+@trace_public_class("prepared_models", concise=("available", "read", "copy"))
 class PreparedModelStore:
     """Own atomic ``<key>.prepared`` records: model bytes followed by their binary SHA-256.
 
@@ -126,6 +126,56 @@ class PreparedModelStore:
                 self._delete(model)
                 return None
             return data
+
+    def copy(self, key: str, write: Callable[[bytes], object], *, chunk_size: int = 1024 * 1024) -> tuple[int, str] | None:
+        """Stream a model's bytes into ``write`` in bounded chunks; returns its (size, SHA-256 hex).
+
+        None when the model is missing or corrupt; a corrupt entry is deleted. The caller discards
+        what it was given then. An error raised by ``write`` passes through and leaves the entry.
+        """
+
+        with self._lock:
+            model = self._find(key)
+            if model is None:
+                return None
+            digest = hashlib.sha256()
+            copied = 0
+            corrupt = False
+            expected = ""
+            try:
+                stream = model.open("rb")
+            except OSError:
+                self._delete(model)
+                return None
+            with stream:
+                try:
+                    if model.suffix == ".prepared":
+                        size = stream.seek(-_DIGEST_BYTES, os.SEEK_END)
+                        expected = stream.read(_DIGEST_BYTES).hex()
+                        stream.seek(0)
+                    else:
+                        size = os.fstat(stream.fileno()).st_size
+                        expected = model.with_suffix(".sha256").read_text(encoding="ascii").strip()
+                except (OSError, ValueError):
+                    corrupt = True
+                    size = 0
+                while not corrupt and copied < size:
+                    try:
+                        chunk = stream.read(min(chunk_size, size - copied))
+                    except OSError:
+                        corrupt = True
+                        break
+                    if not chunk:
+                        corrupt = True
+                        break
+                    digest.update(chunk)
+                    write(chunk)
+                    copied += len(chunk)
+            # Deleted only once closed: Windows will not remove an open file.
+            if corrupt or digest.hexdigest() != expected:
+                self._delete(model)
+                return None
+            return copied, expected
 
     def trim(self, keep: Iterable[str] = ()) -> None:
         """Deletes what was used longest ago until the folder fits, never the models in ``keep``."""

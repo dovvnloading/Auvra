@@ -1,5 +1,6 @@
 import { GAME_PACK_FORMAT, type GamePackManifest } from '../runtime/types';
 import { PREPARED_MODEL_VERSION } from '../utils/preparedModels/format';
+import { StreamingSha256 } from '../utils/streamingSha256';
 
 /** A game pack served next to the player: game/game.json, game/content/<domain>.json, game/assets/<file>. */
 export interface GamePackSource {
@@ -122,6 +123,10 @@ export const loadGamePack = async (baseUrl: string, signal?: AbortSignal): Promi
         if (asset.size > MAX_GAME_PACK_ASSET_BYTES) {
             return Promise.reject(new Error(`Game-pack asset ${asset.file} exceeds the ${MAX_GAME_PACK_ASSET_BYTES}-byte limit`));
         }
+        // Packs built before checksums were recorded have none; a recorded one must be well formed.
+        if (asset.sha256 !== undefined && (typeof asset.sha256 !== 'string' || !/^[0-9a-f]{64}$/.test(asset.sha256))) {
+            return Promise.reject(new Error(`Invalid game-pack asset checksum for ${asset.file}`));
+        }
 
         const controller = new AbortController();
         const onAbort = () => controller.abort();
@@ -142,12 +147,15 @@ export const loadGamePack = async (baseUrl: string, signal?: AbortSignal): Promi
                 if (!response.body) throw new Error(`Game-pack asset ${asset.file} has no readable response body`);
 
                 let received = 0;
+                // Checked as the bytes stream in: a damaged, cut-short or swapped file never becomes a URL.
+                const digest = asset.sha256 ? new StreamingSha256() : null;
                 const bounded = response.body.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
                     transform(chunk, stream) {
                         received += chunk.byteLength;
                         if (received > asset.size || received > MAX_GAME_PACK_ASSET_BYTES) {
                             throw new Error(`Game-pack asset ${asset.file} exceeds its declared size or download limit`);
                         }
+                        digest?.update(chunk);
                         stream.enqueue(chunk);
                     },
                 }), { signal: controller.signal });
@@ -156,6 +164,9 @@ export const loadGamePack = async (baseUrl: string, signal?: AbortSignal): Promi
                 const blob = await new Response(bounded).blob();
                 if (controller.signal.aborted) throw assetAbortError();
                 if (received !== asset.size) throw new Error(`Game-pack asset ${asset.file} size does not match its manifest`);
+                if (digest && digest.hex() !== asset.sha256) {
+                    throw new Error(`Game-pack asset ${asset.file} is not the file this game was built with: it was damaged or changed after the build. Build the game again or upload it again.`);
+                }
                 // Blob.slice sets the manifest MIME without copying the asset into an ArrayBuffer.
                 const url = URL.createObjectURL(blob.slice(0, blob.size, asset.mime));
                 if (controller.signal.aborted || disposed) {

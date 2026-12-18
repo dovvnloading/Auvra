@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { createElement } from 'react';
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import type { LoadedModelData, TextureData } from '../../types';
 import { MaterialEditor } from '../../components/Tools/MaterialEditor';
@@ -33,7 +33,7 @@ const setup = (topLeftUvs = false) => {
 
 const pickBaseMap = async (preview: THREE.Texture, body: THREE.MeshStandardMaterial) => {
   fireEvent.click(screen.getByRole('button', { name: /Body/ }));
-  fireEvent.click(within(screen.getByLabelText('Base map')).getByRole('combobox'));
+  fireEvent.click(screen.getByRole('combobox', { name: 'Base map' }));
   fireEvent.click(screen.getByRole('option', { name: 'Skin' }));
   await waitFor(() => expect(body.map).toBe(preview));
 };

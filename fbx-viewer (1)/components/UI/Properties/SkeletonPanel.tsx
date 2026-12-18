@@ -11,6 +11,7 @@ import { AutoRigPanel } from './AutoRigPanel';
 import { SkinPaintSection, type ClipPlayback } from './SkinPaintSection';
 import { Button, TextInput } from '../kit';
 import { Select } from '../Select';
+import { treeKeyAction, useTreeFocus, type TreeKeyAction, type TreeKeyRow } from '../treeKeys';
 
 const NO_ROLE = 'none';
 
@@ -96,6 +97,31 @@ const BoneTree: React.FC<{ model: LoadedModelData; playback: ClipPlayback }> = (
 
   const picked = view.selectedBone ? bones.find((entry) => entry.name === view.selectedBone) : undefined;
 
+  // The tree as the keyboard walks it: a search lists matches flat, with nothing to open or close.
+  const searching = filter.trim() !== '';
+  const treeRows = useMemo((): TreeKeyRow[] => shown.map(({ entry, index }) => ({
+    id: String(index),
+    depth: searching ? 0 : entry.depth,
+    expandable: !searching && entry.children > 0,
+    expanded: !closed.has(index),
+  })), [shown, searching, closed]);
+  const rowIds = useMemo(() => treeRows.map((row) => row.id), [treeRows]);
+  const treeFocus = useTreeFocus(rowIds, picked ? String(bones.indexOf(picked)) : null);
+  const applyTreeKey = (action: TreeKeyAction) => {
+    const index = Number(action.id);
+    if (action.kind === 'expand' || action.kind === 'collapse') {
+      setClosed((previous) => {
+        const next = new Set(previous);
+        if (action.kind === 'expand') next.delete(index); else next.add(index);
+        return next;
+      });
+      return;
+    }
+    if (action.kind === 'move') treeFocus.moveFocus(action.id);
+    // One bone at a time: picking follows the keyboard, Ctrl only moves.
+    if (action.kind === 'choose' || !action.quiet) setSkeletonView({ selectedBone: bones[index].name });
+  };
+
   // A bone picked in the view is shown in the tree, its parents opened if they were closed.
   const tree = useRef<HTMLUListElement>(null);
   useEffect(() => {
@@ -150,24 +176,59 @@ const BoneTree: React.FC<{ model: LoadedModelData; playback: ClipPlayback }> = (
               ? 'Reads as four legs, so clips from other four-legged rigs can play on it.'
               : 'Reads as a humanoid, so clips from other rigs can play on it.'}
         </p>
-        <TextInput aria-label="Search bones" placeholder="Search bones" value={filter} onChange={(event) => setFilter(event.target.value)} />
+        <TextInput
+          aria-label="Search bones"
+          placeholder="Search bones"
+          value={filter}
+          onChange={(event) => setFilter(event.target.value)}
+          onKeyDown={(event) => {
+            // Down from the search goes into the bones it found.
+            if (event.key !== 'ArrowDown' || !treeFocus.current) return;
+            event.preventDefault();
+            treeFocus.moveFocus(treeFocus.current);
+          }}
+        />
       </div>
 
-      <ul ref={tree} className="min-h-0 flex-1 overflow-y-auto py-0.5 custom-scrollbar" role="tree" aria-label="Bones">
+      {shown.length === 0 && <p role="status" className="shrink-0 px-3 py-1 text-2xs text-ink-3">No bone has that name.</p>}
+      <ul ref={tree} className="min-h-0 flex-1 overflow-y-auto py-0.5 custom-scrollbar" role="tree" aria-label={searching ? `Bones matching ${filter.trim()}` : 'Bones'}>
         {shown.map(({ entry, index }) => {
           const isOpen = !closed.has(index);
           const role = roles.get(entry.bone);
           const isPicked = view.selectedBone === entry.name;
+          const id = String(index);
+          const focus = treeFocus.rowProps(id);
           return (
-            <li key={`${entry.name}:${index}`} role="treeitem" aria-selected={isPicked} aria-expanded={entry.children ? isOpen : undefined}>
+            <li
+              key={`${entry.name}:${index}`}
+              ref={focus.ref}
+              role="treeitem"
+              aria-label={role ? `${entry.name}, ${roleLabel(role)}` : entry.name}
+              aria-selected={isPicked}
+              aria-level={searching ? 1 : entry.depth + 1}
+              aria-expanded={!searching && entry.children > 0 ? isOpen : undefined}
+              tabIndex={focus.tabIndex}
+              onFocus={focus.onFocus}
+              onBlur={focus.onBlur}
+              onKeyDown={(event) => {
+                if (event.target !== event.currentTarget) return;
+                const action = treeKeyAction(treeRows, id, event);
+                if (!action) return;
+                event.preventDefault();
+                event.stopPropagation();
+                applyTreeKey(action);
+              }}
+              className="group outline-none"
+            >
               <div
-                className={`flex h-[22px] cursor-pointer items-center gap-1 pr-3 text-2xs ${isPicked ? 'bg-accent/20 text-ink' : 'text-ink-2 hover:bg-white/5'}`}
+                className={`flex h-[22px] cursor-pointer items-center gap-1 pr-3 text-2xs group-focus-visible:ring-1 group-focus-visible:ring-inset group-focus-visible:ring-accent ${isPicked ? 'bg-accent/20 text-ink' : 'text-ink-2 hover:bg-white/5'}`}
                 style={{ paddingLeft: filter ? 12 : 8 + entry.depth * 10 }}
                 onClick={() => setSkeletonView({ selectedBone: entry.name })}
               >
                 {!filter && entry.children > 0 ? (
                   <button
                     type="button"
+                    tabIndex={-1}
                     aria-label={isOpen ? `Close ${entry.name}` : `Open ${entry.name}`}
                     className="flex h-4 w-3 shrink-0 items-center justify-center text-ink-3 hover:text-ink"
                     onClick={(event) => {
@@ -188,7 +249,6 @@ const BoneTree: React.FC<{ model: LoadedModelData; playback: ClipPlayback }> = (
             </li>
           );
         })}
-        {shown.length === 0 && <li className="px-3 py-1 text-2xs text-ink-3">No bone has that name.</li>}
       </ul>
 
       {(picked || (rolesChanged && hasOtherClips)) && (
@@ -209,6 +269,7 @@ const BoneTree: React.FC<{ model: LoadedModelData; playback: ClipPlayback }> = (
                     onChange={(value: string) => { void setRole(value); }}
                     options={[{ label: 'Nothing in particular', value: NO_ROLE }, ...ALL_BONE_ROLES.map((role) => ({ label: roleLabel(role), value: role }))]}
                     className="min-w-0 flex-1"
+                    label="This bone is"
                   />
                 </div>
               )}

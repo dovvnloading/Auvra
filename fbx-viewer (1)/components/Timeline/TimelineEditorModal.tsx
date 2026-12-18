@@ -19,6 +19,7 @@ import {
 import { particleEmitterName } from '../../runtime/particleEffect';
 import { auditionTimelineParticles, beginTimelineParticleAudition, endTimelineParticleAudition } from '../../runtime/timeline/particleCues';
 import { ColourField } from '../UI/ColourPicker';
+import { useModalLayer } from '../UI/modalLayer';
 
 /**
  * TIMELINE EDITOR
@@ -887,6 +888,10 @@ export const TimelineEditorModal: React.FC<TimelineEditorModalProps> = ({
             deleteSelectedKey();
         }
     };
+    // The discard question owns the keyboard while it is up: Tab stays on its two buttons, keys aimed at
+    // the editor behind it are swallowed, and Escape keeps editing.
+    const confirmRef = useRef<HTMLDivElement>(null);
+    const confirmKeys = useModalLayer(confirmRef, { active: confirmDiscard, onEscape: keepEditing });
     const handleKeyRef = useRef(handleKey);
     handleKeyRef.current = handleKey;
 
@@ -1354,7 +1359,7 @@ export const TimelineEditorModal: React.FC<TimelineEditorModalProps> = ({
 
                 {confirmDiscard && (
                     <div className="absolute inset-0 z-50 flex items-center justify-center bg-black/60">
-                        <div role="alertdialog" aria-modal="true" aria-label="Discard changes" className="w-80 space-y-3 rounded-lg border border-gray-700 bg-gray-900 p-4 shadow-2xl">
+                        <div ref={confirmRef} {...confirmKeys} role="alertdialog" aria-modal="true" aria-label="Discard changes" className="w-80 space-y-3 rounded-lg border border-gray-700 bg-gray-900 p-4 shadow-2xl">
                             <div className="flex items-center gap-2 text-sm font-bold text-white"><WarningIcon size={14} className="text-amber-400" /> Discard changes?</div>
                             <p className="text-2xs text-gray-400">The edits made to this timeline have not been saved.</p>
                             <div className="flex justify-end gap-2">

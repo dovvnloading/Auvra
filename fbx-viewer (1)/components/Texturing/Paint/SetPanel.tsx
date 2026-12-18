@@ -47,7 +47,7 @@ export const SetPanel: React.FC<{
                 <div className="text-2xs font-semibold text-zinc-300">Texture set</div>
                 <div className="flex items-center gap-2 text-2xs text-zinc-400">
                     <span className="w-28 shrink-0">Picture size</span>
-                    <Select value={document.size} options={SIZES} disabled={busy} className="w-32"
+                    <Select label="Picture size" value={document.size} options={SIZES} disabled={busy} className="w-32"
                         onChange={(value) => { void session.resize(Number(value)).then((changed) => { if (changed) onReopen(); }); }} />
                     <span className="truncate text-zinc-600">{session.stack.tiles.length === 1 ? 'one tile' : `${session.stack.tiles.length} UDIM tiles (${session.stack.tiles.join(', ')})`}</span>
                 </div>
@@ -78,11 +78,11 @@ export const SetPanel: React.FC<{
                 <p className="text-2xs leading-snug text-zinc-500">Occlusion, curvature, thickness, normals, position and IDs read from the model. Smart masks and materials are built on them.</p>
                 <div className="flex items-center gap-2">
                     <span className="w-28 text-2xs text-zinc-400">Detail from</span>
-                    <Select value={highPoly} options={[{ value: '', label: 'This surface (and its normal map)' }, ...models.filter((model) => model.id !== session.target.modelId).map((model) => ({ value: model.id, label: `High-poly: ${model.name}` }))]} onChange={(value) => setHighPoly(String(value))} className="min-w-0 flex-1" />
+                    <Select label="Detail from" value={highPoly} options={[{ value: '', label: 'This surface (and its normal map)' }, ...models.filter((model) => model.id !== session.target.modelId).map((model) => ({ value: model.id, label: `High-poly: ${model.name}` }))]} onChange={(value) => setHighPoly(String(value))} className="min-w-0 flex-1" />
                 </div>
                 <div className="flex items-center gap-2">
                     <span className="w-28 shrink-0 text-2xs text-zinc-400">Bake at</span>
-                    <Select value={settings.size} options={[9, 10, 11, 12, 13].map((power) => ({ value: power, label: `${2 ** power} × ${2 ** power}${power === document.size ? ' (the set\'s size)' : ''}` }))} onChange={(size) => setSettings({ ...settings, size: Number(size) })} className="min-w-0 flex-1" />
+                    <Select label="Bake at" value={settings.size} options={[9, 10, 11, 12, 13].map((power) => ({ value: power, label: `${2 ** power} × ${2 ** power}${power === document.size ? ' (the set\'s size)' : ''}` }))} onChange={(size) => setSettings({ ...settings, size: Number(size) })} className="min-w-0 flex-1" />
                 </div>
                 <div className="flex items-center gap-2">
                     <span className="w-28 shrink-0 text-2xs text-zinc-400">Supersampling</span>
@@ -122,7 +122,7 @@ export const SetPanel: React.FC<{
                 )}
                 <div className="flex items-center gap-2">
                     <span className="w-28 shrink-0 text-2xs text-zinc-400">Normal map frame</span>
-                    <Select value={settings.tangentSpace ?? 'renderer'} options={[{ value: 'renderer', label: 'As the renderer works it out' }, { value: 'uvs', label: 'From the UVs alone' }]} onChange={(tangentSpace) => setSettings({ ...settings, tangentSpace: tangentSpace as BakeSettings['tangentSpace'] })} className="min-w-0 flex-1" />
+                    <Select label="Normal map frame" value={settings.tangentSpace ?? 'renderer'} options={[{ value: 'renderer', label: 'As the renderer works it out' }, { value: 'uvs', label: 'From the UVs alone' }]} onChange={(tangentSpace) => setSettings({ ...settings, tangentSpace: tangentSpace as BakeSettings['tangentSpace'] })} className="min-w-0 flex-1" />
                 </div>
                 <div className="flex items-center gap-2">
                     <span className="w-28 shrink-0 text-2xs text-zinc-400">Green points</span>

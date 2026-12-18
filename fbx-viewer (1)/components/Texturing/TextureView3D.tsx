@@ -417,7 +417,7 @@ export const TextureView3D: React.FC<{
         <div className="flex min-h-0 flex-1 flex-col">
             <div className="flex items-center gap-1.5 border-b border-line px-2 py-1">
                 <span className="text-2xs font-semibold text-ink-2">3D</span>
-                <Select value={shape} options={shapes} onChange={(value) => onShapeChange(value as PreviewShape)} className="w-32" />
+                <Select label="Preview shape" value={shape} options={shapes} onChange={(value) => onShapeChange(value as PreviewShape)} className="w-32" />
                 {meshMaps.surfaces.length > 1 && (
                     <Select value={meshMaps.surface?.id ?? ''} options={meshMaps.surfaces.map((surface) => ({ value: surface.id, label: surface.name }))}
                         onChange={(value) => onSurfaceChange(String(value))} className="min-w-0 flex-1" placeholder="Baked surface" />
@@ -426,8 +426,8 @@ export const TextureView3D: React.FC<{
                 <IconButton label={spin ? 'Stop turning' : 'Turn slowly'} active={spin} onClick={() => setSpin((value) => !value)}><RotateIcon size={13} /></IconButton>
             </div>
             <div className="flex items-center gap-1 border-b border-line px-2 py-0.5">
-                <Select value={shown} options={[...SHOWN]} onChange={(value) => setShown(value as Shown)} className="w-32" />
-                <Select value={lighting} options={[...PREVIEW_LIGHTINGS]} onChange={(value) => setLighting(value as PreviewLighting)} className="w-24" />
+                <Select label="Shown in 3D" value={shown} options={[...SHOWN]} onChange={(value) => setShown(value as Shown)} className="w-32" />
+                <Select label="Lighting" value={lighting} options={[...PREVIEW_LIGHTINGS]} onChange={(value) => setLighting(value as PreviewLighting)} className="w-24" />
                 <span className="flex-1" />
                 <IconButton label={shadows ? 'Shadows: on' : 'Shadows: off'} active={shadows} onClick={() => setShadows((value) => !value)}><SunIcon size={13} /></IconButton>
                 <IconButton label={wireframe ? 'Hide the wireframe' : 'Show the wireframe'} active={wireframe} disabled={layout === 'uv'} onClick={() => setWireframe((value) => !value)}><GridIcon size={13} /></IconButton>

@@ -243,6 +243,8 @@ export const Popover: React.FC<{
   children: React.ReactNode;
 }> = ({ anchor, open, onClose, placement = 'bottom-start', width = 320, label, children }) => {
   const panel = useRef<HTMLDivElement>(null);
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
   const id = useId();
   const [position, setPosition] = useState<React.CSSProperties>({ visibility: 'hidden' });
 
@@ -250,27 +252,38 @@ export const Popover: React.FC<{
     if (!open) return;
     const place = () => {
       const from = anchor.current?.getBoundingClientRect();
-      const height = panel.current?.offsetHeight ?? 0;
+      const height = panel.current?.scrollHeight ?? 0;
       if (!from) return;
+      // The control it edits scrolled out of sight: a popover left floating would seem to edit
+      // whatever slid under it, so it closes instead.
+      if (from.bottom < 0 || from.top > window.innerHeight || from.right < 0 || from.left > window.innerWidth) {
+        closeRef.current();
+        return;
+      }
+      const fitted = Math.min(width, window.innerWidth - WINDOW_MARGIN * 2);
       const wantsTop = placement.startsWith('top');
       const roomAbove = from.top - WINDOW_MARGIN;
       const roomBelow = window.innerHeight - from.bottom - WINDOW_MARGIN;
       const top = wantsTop ? roomAbove >= height || roomAbove >= roomBelow : roomBelow < height && roomAbove > roomBelow;
-      const left = placement.endsWith('end') ? from.right - width : from.left;
+      const left = placement.endsWith('end') ? from.right - fitted : from.left;
       setPosition({
         position: 'fixed',
-        width,
-        left: Math.max(WINDOW_MARGIN, Math.min(left, window.innerWidth - width - WINDOW_MARGIN)),
+        width: fitted,
+        left: Math.max(WINDOW_MARGIN, Math.min(left, window.innerWidth - fitted - WINDOW_MARGIN)),
         ...(top ? { bottom: window.innerHeight - from.top + POPOVER_GAP } : { top: from.bottom + POPOVER_GAP }),
-        maxHeight: (top ? roomAbove : roomBelow) - POPOVER_GAP,
+        maxHeight: Math.max(0, (top ? roomAbove : roomBelow) - POPOVER_GAP),
       });
     };
     place();
     window.addEventListener('resize', place);
+    // Any panel scrolling around the control moves it; the popover follows.
+    window.addEventListener('scroll', place, true);
     const observer = new ResizeObserver(place);
     if (panel.current) observer.observe(panel.current);
+    if (anchor.current) observer.observe(anchor.current);
     return () => {
       window.removeEventListener('resize', place);
+      window.removeEventListener('scroll', place, true);
       observer.disconnect();
     };
   }, [anchor, open, placement, width]);
@@ -302,8 +315,9 @@ export const Popover: React.FC<{
       id={id}
       role="dialog"
       aria-label={label}
+      data-modal-portal=""
       style={position}
-      className="z-[9000] flex flex-col overflow-hidden rounded-lg border border-line bg-panel shadow-[0_12px_32px_rgb(0_0_0/0.55)]"
+      className="z-[9000] flex flex-col overflow-y-auto overflow-x-hidden overscroll-contain rounded-lg border border-line bg-panel shadow-[0_12px_32px_rgb(0_0_0/0.55)]"
     >
       {children}
     </div>,
@@ -326,17 +340,50 @@ export const usePanelWidth = (key: string, initial: number, min: number, max: nu
   const save = () => {
     try { window.localStorage.setItem(`auvra.panel.${key}`, String(widthRef.current)); } catch { /* A remembered width is a nicety. */ }
   };
-  return { width, setWidth: (value: number) => setWidth(Math.max(min, Math.min(max, value))), save };
+  const resize = (value: number) => {
+    const next = Math.round(Math.max(min, Math.min(max, value)));
+    // Set at once so a save straight after a key press keeps the new width, not the last render's.
+    widthRef.current = next;
+    setWidth(next);
+  };
+  return { width, setWidth: resize, save, min, max };
 };
 
-/** The strip between two panels that resizes one of them. */
+/** How far one arrow press moves a panel edge; Shift moves it further. */
+const EDGE_STEP = 8;
+const EDGE_BIG_STEP = 48;
+
+/**
+ * The strip between two panels that resizes one of them: dragged, or focused with Tab and moved
+ * with the arrow keys (Shift for bigger steps, Home and End for the narrowest and widest).
+ * ``side`` is where the resized panel sits; the arrows move the edge itself, so Right always moves
+ * it right whichever panel that grows.
+ */
 export const PanelEdge: React.FC<{
   side: 'left' | 'right';
   width: number;
   onResize: (width: number) => void;
   onDone: () => void;
   label: string;
-}> = ({ side, width, onResize, onDone, label }) => {
+  min?: number;
+  max?: number;
+}> = ({ side, width, onResize, onDone, label, min, max }) => {
+  const key = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    if (event.altKey || event.ctrlKey || event.metaKey) return;
+    const step = event.shiftKey ? EDGE_BIG_STEP : EDGE_STEP;
+    // Moving the edge right widens a panel on its left and narrows one on its right.
+    const grows = side === 'left' ? 1 : -1;
+    let next: number | null = null;
+    if (event.key === 'ArrowRight') next = width + step * grows;
+    else if (event.key === 'ArrowLeft') next = width - step * grows;
+    else if (event.key === 'Home' && min !== undefined) next = min;
+    else if (event.key === 'End' && max !== undefined) next = max;
+    if (next === null) return;
+    event.preventDefault();
+    event.stopPropagation();
+    onResize(next);
+    onDone();
+  };
   const start = (event: React.PointerEvent<HTMLDivElement>) => {
     event.preventDefault();
     const from = event.clientX;
@@ -358,10 +405,18 @@ export const PanelEdge: React.FC<{
       role="separator"
       aria-orientation="vertical"
       aria-label={label}
+      aria-valuenow={Math.round(width)}
+      aria-valuemin={min}
+      aria-valuemax={max}
+      aria-valuetext={`${Math.round(width)} pixels wide`}
+      tabIndex={0}
       onPointerDown={start}
-      className="group relative z-10 w-px shrink-0 cursor-col-resize bg-ground"
+      onKeyDown={key}
+      title={`${label}: drag, or focus and use the arrow keys`}
+      className="group relative z-10 w-px shrink-0 cursor-col-resize bg-ground outline-none"
     >
-      <span className="absolute inset-y-0 -left-1 -right-1 transition-colors duration-100 group-hover:bg-accent/40 group-active:bg-accent/60" />
+      {/* Wider than the 1px line so it is easy to grab, without taking layout width. */}
+      <span className="absolute inset-y-0 -left-1.5 -right-1.5 transition-colors duration-100 group-hover:bg-accent/40 group-active:bg-accent/60 group-focus-visible:bg-accent/70" />
     </div>
   );
 };

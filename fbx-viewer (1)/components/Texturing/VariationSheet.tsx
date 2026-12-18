@@ -157,7 +157,7 @@ void main() {
             <div className="flex h-9 shrink-0 items-center gap-2 border-b border-line bg-panel px-2 text-2xs">
                 <span className="font-semibold text-ink">Variations of {nodeLabel}</span>
                 <span className="text-ink-3">changing</span>
-                <Select value={choice} options={choices} onChange={setChoice} className="w-[180px]" />
+                <Select label="Setting to change" value={choice} options={choices} onChange={setChoice} className="w-[180px]" />
                 <Segmented value={count} label="Cells" onChange={setCount} options={[{ value: '9', label: '9' }, { value: '16', label: '16' }, { value: '25', label: '25' }]} />
                 {drawing && <span className="flex items-center gap-1 text-ink-3"><Spinner /> Drawing…</span>}
                 <span className="ml-auto text-ink-3">Click a cell to keep it.</span>

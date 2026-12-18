@@ -130,6 +130,7 @@ export const AttachmentPanel: React.FC<AttachmentPanelProps> = ({ selectedModel 
                     value={att.boneName || ''}
                     onChange={(val) => updateAttachment(att.id, { boneName: val })}
                     options={boneOptions}
+                    label={`${att.name} target bone`}
                   />
                 </div>
 

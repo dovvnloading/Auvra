@@ -126,6 +126,7 @@ export const MotionMatchConfig: React.FC<MotionMatchConfigProps> = ({ node, upda
                                 value={sample.clipName}
                                 onChange={(clipName) => updateState({ blendSamples: node.blendSamples.map((entry, i) => (i === index ? { ...entry, clipName } : entry)) })}
                                 options={[{ label: 'Pick a clip...', value: '' }, ...clipOptions]}
+                                label={`Clip ${index + 1}`}
                             />
                             <button
                                 type="button"

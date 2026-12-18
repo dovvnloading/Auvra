@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { createElement } from 'react';
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { LoadedModelData } from '../../types';
 import { MaterialEditor } from '../../components/Tools/MaterialEditor';
@@ -138,10 +138,10 @@ describe('Material Overrides', () => {
 
   it('shows the roughness and metalness maps an override holds, to clear or replace', () => {
     open(new THREE.MeshStandardMaterial({ name: 'Body' }), { Body: { roughnessTextureId: 'rough' } });
-    expect(within(screen.getByLabelText('Roughness map')).getByRole('combobox').textContent).toContain('Rough');
+    expect(screen.getByRole('combobox', { name: 'Roughness map' }).textContent).toContain('Rough');
     expect(screen.getByLabelText('Metalness map')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Reset roughness map' }));
-    expect(within(screen.getByLabelText('Roughness map')).getByRole('combobox').textContent).toContain('Imported');
+    expect(screen.getByRole('combobox', { name: 'Roughness map' }).textContent).toContain('Imported');
   });
 
   it('offers only material assets that draw', () => {
@@ -155,7 +155,7 @@ describe('Material Overrides', () => {
       ['Bricks', 'material'], ['Edge mask', 'forOtherGraphs'], ['Glow', 'material'], ['Moss', 'needsPictures'],
     ]);
     open(new THREE.MeshStandardMaterial({ name: 'Body' }));
-    fireEvent.click(within(screen.getByLabelText('Material asset')).getByRole('combobox'));
+    fireEvent.click(screen.getByRole('combobox', { name: 'Material asset' }));
     expect(screen.getAllByRole('option').map((option) => option.textContent)).toEqual(['Its own', 'Bricks', 'Glow']);
     expect(screen.getByText(/Not offered until they have pictures: Moss/)).toBeTruthy();
   });
@@ -166,20 +166,20 @@ describe('Material Overrides', () => {
     const picture = tagOverrideTexture(new THREE.Texture(), 'mask-picture', 'map');
     applyMaterialOverrides(new THREE.Group().add(new THREE.Mesh(new THREE.BoxGeometry(), body)), { Body: { mapTextureId: 'mask-picture', paintedMap: true } }, () => picture);
     open(body, { Body: { mapTextureId: 'mask-picture', paintedMap: true, normalTextureId: 'gone' } });
-    expect(within(screen.getByLabelText('Base map')).getByRole('combobox').textContent).toContain('Painted picture');
+    expect(screen.getByRole('combobox', { name: 'Base map' }).textContent).toContain('Painted picture');
     expect(screen.getByText(/A painted picture: it shows its own colours/)).toBeTruthy();
-    expect(within(screen.getByLabelText('Normal map')).getByRole('combobox').textContent).toContain('Missing texture');
+    expect(screen.getByRole('combobox', { name: 'Normal map' }).textContent).toContain('Missing texture');
   });
 
   it('names a Retexture result by its name in the library', () => {
     open(new THREE.MeshStandardMaterial({ name: 'Body' }), { Body: { mapTextureId: 'rough', paintedMap: true } });
-    expect(within(screen.getByLabelText('Base map')).getByRole('combobox').textContent).toContain('Rough');
+    expect(screen.getByRole('combobox', { name: 'Base map' }).textContent).toContain('Rough');
     expect(screen.getByText(/A painted picture/)).toBeTruthy();
   });
 
   it('says plainly when a material cannot take a material asset', () => {
     open(new THREE.MeshBasicMaterial({ name: 'Sign' }));
-    expect(within(screen.getByLabelText('Material asset')).getByRole('combobox').hasAttribute('disabled')).toBe(true);
+    expect(screen.getByRole('combobox', { name: 'Material asset' }).hasAttribute('disabled')).toBe(true);
     expect(screen.getByText(/can't shade this material yet: it is drawn without lighting/)).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Convert to a material' })).toBeTruthy();
   });

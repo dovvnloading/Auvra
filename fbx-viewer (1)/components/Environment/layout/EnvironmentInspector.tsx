@@ -1,11 +1,11 @@
 
-import React, { useCallback, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Select } from '../../UI/Select';
 import { materialAssetUse, materialLibrary } from '../../../runtime/materials/materialLibrary';
 import { isSmartMaterialAsset } from '../../../texturing/paint/smartMaterials';
 import { isExportTemplatesAsset } from '../../../texturing/paint/exportTemplates';
 import * as THREE from 'three';
-import { BranchIcon, CrossIcon, CubeIcon, CubesIcon, FogIcon, HashIcon, LayersIcon, LoopIcon, MountainIcon, MoveIcon, MusicIcon, MuteIcon, PersonIcon, PlusIcon, PuzzleIcon, RadioIcon, ResetIcon, RotateIcon, RouteIcon, ScaleIcon, SkullIcon, SunIcon, TimerIcon, TrashIcon, UserPlusIcon, UsersIcon, VolumeIcon, WarningIcon, WindIcon } from '../../UI/Icons';
+import { BranchIcon, CrossIcon, CubeIcon, CubesIcon, FogIcon, HashIcon, LayersIcon, LoopIcon, MountainIcon, MoveIcon, MusicIcon, MuteIcon, PersonIcon, PuzzleIcon, RadioIcon, ResetIcon, RotateIcon, RouteIcon, ScaleIcon, SkullIcon, SunIcon, TimerIcon, TrashIcon, UserPlusIcon, UsersIcon, VolumeIcon, WarningIcon, WindIcon } from '../../UI/Icons';
 import { EditorState } from '../types';
 import { useAssets } from '../../../context/AssetContext';
 import { ObjectMaterialValues } from './ObjectMaterialValues';
@@ -32,7 +32,8 @@ import { appConfirm } from '../../../utils/appDialogs';
 import { collectSubtree, getWorldMatrix, reparentPreservingWorld, sortByHierarchy, toLocalTransform, wouldCreateCycle } from '../../../utils/sceneGraph';
 import { particleEmitterName } from '../../../runtime/particleEffect';
 import { ParticlePreviewControls } from '../ParticlePreviewControls';
-import { COMPONENT_DEFINITIONS, createComponent, getComponentDefinition } from '../../../runtime/components/registry';
+import { createComponent, getComponentDefinition } from '../../../runtime/components/registry';
+import { ComponentPicker } from './ComponentPicker';
 import type { ComponentPropSchema } from '../../../runtime/components/types';
 import { findSplineComponent } from '../../../runtime/splineRegistry';
 import { ColourField } from '../../UI/ColourPicker';
@@ -427,8 +428,17 @@ const ComponentsSection: React.FC<{
     onCommit: (components: LevelComponent[]) => void;
     onScrub: (components: LevelComponent[]) => void;
 }> = ({ object, editing, onCommit, onScrub }) => {
-    const [menuOpen, setMenuOpen] = useState(false);
+    // A component just added is scrolled into sight below the ones already there.
+    const [revealId, setRevealId] = useState<string | null>(null);
+    const blocks = useRef(new Map<string, HTMLDivElement>());
     const components = object.components ?? [];
+    useEffect(() => {
+        if (!revealId) return;
+        const block = blocks.current.get(revealId);
+        if (!block) return;
+        block.scrollIntoView?.({ block: 'nearest' });
+        setRevealId(null);
+    }, [revealId, components]);
 
     const patch = (componentId: string, changes: Partial<LevelComponent>) =>
         components.map(component => component.id === componentId ? { ...component, ...changes } : component);
@@ -448,7 +458,11 @@ const ComponentsSection: React.FC<{
                 const name = component.type === 'particles' ? particleEmitterName(component.props) : '';
                 const label = definition?.label ?? component.type;
                 return (
-                    <div key={component.id} className={`rounded border border-gray-700 bg-gray-800/40 ${component.enabled ? '' : 'opacity-60'}`}>
+                    <div
+                        key={component.id}
+                        ref={(element) => { if (element) blocks.current.set(component.id, element); else blocks.current.delete(component.id); }}
+                        className={`rounded border border-gray-700 bg-gray-800/40 ${component.enabled ? '' : 'opacity-60'}`}
+                    >
                         <div className="flex items-center gap-2 px-2 py-1.5 border-b border-gray-700/60">
                             <input
                                 type="checkbox"
@@ -500,36 +514,13 @@ const ComponentsSection: React.FC<{
                 );
             })}
 
-            <div className="relative" onKeyDown={(e) => { if (e.key === 'Escape') setMenuOpen(false); }}>
-                <button
-                    type="button"
-                    onClick={() => setMenuOpen(open => !open)}
-                    className="w-full py-2 text-xs bg-gray-800 hover:bg-gray-700 border border-gray-700 rounded text-gray-300 flex items-center justify-center gap-2 transition-colors"
-                    aria-expanded={menuOpen}
-                    aria-haspopup="menu"
-                >
-                    <PlusIcon size={12} /> Add Component
-                </button>
-                {menuOpen && (
-                    <div role="menu" className="mt-1 rounded border border-gray-700 bg-gray-950 shadow-xl overflow-hidden">
-                        {COMPONENT_DEFINITIONS.map(definition => (
-                            <button
-                                key={definition.type}
-                                type="button"
-                                role="menuitem"
-                                onClick={() => {
-                                    setMenuOpen(false);
-                                    onCommit([...components, createComponent(definition.type)]);
-                                }}
-                                className="w-full text-left px-3 py-2 hover:bg-gray-800 transition-colors"
-                            >
-                                <div className="text-xs font-bold text-gray-200">{definition.label}</div>
-                                <div className="text-2xs text-gray-500 leading-snug">{definition.description}</div>
-                            </button>
-                        ))}
-                    </div>
-                )}
-            </div>
+            <ComponentPicker
+                onAdd={(type) => {
+                    const added = createComponent(type);
+                    setRevealId(added.id);
+                    onCommit([...components, added]);
+                }}
+            />
         </div>
     );
 };

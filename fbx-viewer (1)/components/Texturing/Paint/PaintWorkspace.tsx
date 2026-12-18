@@ -36,6 +36,7 @@ import { useMaterialSections, type MaterialChoice } from './MaterialPicker';
 import { SliderRow } from './PaintFields';
 import { HISTORY_BYTES, HISTORY_LIMIT, PaintSession, findPaintAsset, paintGraphResolver, type PaintTarget } from './paintSession';
 import { HistoryPanel } from './HistoryPanel';
+import { TOOL_KEYS, decalKeyApplies, keyBelongsToFocus, panelForTool, type PaintPanel } from './paintKeys';
 import { DECAL_LOCK, PaintViewport, type DecalSettings, type PaintTool, type PathEdit, type SurfaceHit, type ViewMode, type ViewportCommands } from './PaintViewport';
 import { SetPanel } from './SetPanel';
 import { UvPanel } from './UvPanel';
@@ -198,7 +199,7 @@ export const PaintWorkspace: React.FC = () => {
         const { alpha, waiting } = brushAlpha(brush, session);
         return alpha ? null : waiting;
     }, [brush, session, stampVersion]);
-    const [panel, setPanel] = useState<'layers' | 'brush' | 'set' | 'uvs' | 'history'>('layers');
+    const [panel, setPanel] = useState<PaintPanel>('layers');
     const [view, setView] = useState<ViewMode | 'uv2d' | 'paint2d'>('material');
     // Painting on the UV layout beside the 3D view.
     const [beside, setBeside] = useState(false);
@@ -320,10 +321,16 @@ export const PaintWorkspace: React.FC = () => {
     const latestHistory = useRef(history);
     latestHistory.current = history;
 
+    // A tool chosen by its key shows the same panel as choosing it from the toolbar.
+    const chooseTool = useCallback((next: PaintTool) => {
+        setTool(next);
+        const shown = panelForTool(next);
+        if (shown) setPanel(shown);
+    }, []);
+
     useEffect(() => {
         const onKey = (event: KeyboardEvent) => {
-            const element = event.target as HTMLElement | null;
-            if (element && (element.tagName === 'INPUT' || element.tagName === 'TEXTAREA' || element.isContentEditable)) return;
+            if (event.defaultPrevented || event.isComposing || keyBelongsToFocus(event.target)) return;
             if (!session) return;
             const key = event.key.toLowerCase();
             const steps = latestHistory.current;
@@ -331,21 +338,15 @@ export const PaintWorkspace: React.FC = () => {
             if ((event.ctrlKey || event.metaKey) && key === 'y') { event.preventDefault(); steps?.redo(); return; }
             if ((event.ctrlKey || event.metaKey) && key === 's') { event.preventDefault(); void session.save(); return; }
             if (event.ctrlKey || event.metaKey || event.altKey) return;
-            // Placing a decal: Enter keeps it, Escape gives it up.
-            if (latestTool.current === 'decal' && key === 'enter') { event.preventDefault(); viewportCommands.current?.keepDecal(); return; }
+            // Placing a decal: Enter keeps it, unless Enter is for a focused button or menu; Escape gives it up.
+            if (latestTool.current === 'decal' && key === 'enter' && decalKeyApplies(event.target, key)) { event.preventDefault(); viewportCommands.current?.keepDecal(); return; }
             if (latestTool.current === 'decal' && key === 'escape') { event.preventDefault(); viewportCommands.current?.dropDecal(); return; }
-            if (key === 'b') setTool('paint');
-            else if (key === 'd') setTool('decal');
-            else if (key === 'e') setTool('erase');
-            else if (key === 'g') setTool('island');
-            else if (key === 'q') setTool('polygon');
-            else if (key === 'l') setTool('path');
-            else if (key === 'p') setTool('pick');
-            else if (key === 's') setTool('seam');
+            const chosen = TOOL_KEYS[key];
+            if (chosen) chooseTool(chosen);
         };
         window.addEventListener('keydown', onKey);
         return () => window.removeEventListener('keydown', onKey);
-    }, [session]);
+    }, [chooseTool, session]);
 
     const viewOptions = useMemo(() => [
         { value: 'material', label: 'Material' },
@@ -399,7 +400,7 @@ export const PaintWorkspace: React.FC = () => {
                     })}
                 </div>
             </aside>
-            <PanelEdge side="left" width={sets.width} onResize={sets.setWidth} onDone={sets.save} label="Resize the texture sets panel" />
+            <PanelEdge side="left" width={sets.width} onResize={sets.setWidth} onDone={sets.save} min={sets.min} max={sets.max} label="Resize the texture sets panel" />
 
             <div className="flex min-w-0 flex-1 flex-col">
                 <div className="flex items-center gap-1 border-b border-zinc-800 px-2 py-1">
@@ -407,9 +408,9 @@ export const PaintWorkspace: React.FC = () => {
                     <IconButton label="Erase" shortcut="E" active={tool === 'erase'} onClick={() => setTool('erase')}><EraserIcon size={14} /></IconButton>
                     <IconButton label="Fill a UV island" shortcut="G" active={tool === 'island'} onClick={() => setTool('island')}><BucketIcon size={14} /></IconButton>
                     <IconButton label="Fill polygons: a triangle, a quad, a mesh part, a UV piece or an edge loop" shortcut="Q" active={tool === 'polygon'} onClick={() => setTool('polygon')}><SelectBoxIcon size={14} /></IconButton>
-                    {tool === 'polygon' && !pickingParts && <Select value={pickMode} options={PICK_MODES.map((mode) => ({ value: mode, label: PICK_LABELS[mode] }))} onChange={(mode) => setPickMode(mode as PickMode)} className="w-28" />}
-                    <IconButton label="Draw a path on the surface: paint along it, fill it, ribbons, stitches and text" shortcut="L" active={tool === 'path'} onClick={() => { setTool('path'); setPanel('brush'); }}><SplineIcon size={14} /></IconButton>
-                    <IconButton label="Place a decal: a picture wrapped onto the surface, moved by dragging" shortcut="D" active={tool === 'decal'} onClick={() => { setTool('decal'); setPanel('brush'); }}><ImageIcon size={14} /></IconButton>
+                    {tool === 'polygon' && !pickingParts && <Select label="Polygons to fill" value={pickMode} options={PICK_MODES.map((mode) => ({ value: mode, label: PICK_LABELS[mode] }))} onChange={(mode) => setPickMode(mode as PickMode)} className="w-28" />}
+                    <IconButton label="Draw a path on the surface: paint along it, fill it, ribbons, stitches and text" shortcut="L" active={tool === 'path'} onClick={() => chooseTool('path')}><SplineIcon size={14} /></IconButton>
+                    <IconButton label="Place a decal: a picture wrapped onto the surface, moved by dragging" shortcut="D" active={tool === 'decal'} onClick={() => chooseTool('decal')}><ImageIcon size={14} /></IconButton>
                     <IconButton label="Pick a colour" shortcut="P" active={tool === 'pick'} onClick={() => setTool('pick')}><EyedropperIcon size={14} /></IconButton>
                     <IconButton label="Mark or clear seams (Shift clears)" shortcut="S" active={tool === 'seam'} onClick={() => setTool('seam')}><ScissorsIcon size={14} /></IconButton>
                     <span className="mx-1 h-4 w-px bg-zinc-800" />
@@ -422,7 +423,7 @@ export const PaintWorkspace: React.FC = () => {
                     <Segmented value={brush.projection} options={[{ value: 'screen', label: 'Screen' }, { value: 'surface', label: 'Surface' }]} onChange={(projection) => setBrush({ ...brush, projection })} label="Brush projection" />
                     <span className="flex-1" />
                     <span className="text-2xs text-zinc-500">Show</span>
-                    <Select value={view} options={viewOptions} onChange={(value) => setView(value as ViewMode)} className="w-48" />
+                    <Select label="Show" value={view} options={viewOptions} onChange={(value) => setView(value as ViewMode)} className="w-48" />
                     <IconButton label="Paint on the UV layout beside the 3D view" active={beside} onClick={() => setBeside((value) => !value)}><CompareIcon size={14} /></IconButton>
                 </div>
                 <div className="relative flex min-h-0 flex-1">
@@ -465,7 +466,7 @@ export const PaintWorkspace: React.FC = () => {
                 </div>
             </div>
 
-            <PanelEdge side="right" width={side.width} onResize={side.setWidth} onDone={side.save} label="Resize the layers panel" />
+            <PanelEdge side="right" width={side.width} onResize={side.setWidth} onDone={side.save} min={side.min} max={side.max} label="Resize the layers panel" />
             <aside className="flex shrink-0 flex-col border-l border-zinc-800" style={{ width: side.width }}>
                 <div className="border-b border-zinc-800 p-2">
                     <Segmented value={panel} options={[{ value: 'layers', label: 'Layers' }, { value: 'brush', label: 'Brush' }, { value: 'set', label: 'Texture set' }, { value: 'uvs', label: 'UVs' }, { value: 'history', label: 'History' }]} onChange={setPanel} label="Panel" />

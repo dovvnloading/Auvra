@@ -35,6 +35,7 @@ export const BlackboardPanel: React.FC<BlackboardPanelProps> = ({ graph, modelId
                     value={activeTab}
                     onChange={(val) => setActiveTab(String(val))}
                     options={options}
+                    label="Blackboard section"
                 />
             </div>
 

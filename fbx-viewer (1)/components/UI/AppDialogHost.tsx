@@ -159,6 +159,7 @@ const AppDialogSession: React.FC<{ request: AppDialogRequest }> = ({ request }) 
     return (
         <div
             ref={overlayRef}
+            data-app-dialog=""
             className="fixed inset-0 z-[200] flex items-center justify-center bg-black/60 p-4"
             onKeyDown={(event) => {
                 // Keys stop here so editor hotkeys behind the dialog do not act on them.

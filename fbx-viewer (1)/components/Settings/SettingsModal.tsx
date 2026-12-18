@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ChipIcon, CloudIcon, CrossIcon, RefreshIcon } from '../UI/Icons';
 import {
@@ -11,6 +11,7 @@ import {
 } from '../../services/HostProviderService';
 import { Button, IconButton } from '../UI/kit';
 import { AiRouteBar } from './AiRouteBar';
+import { useModalLayer } from '../UI/modalLayer';
 
 interface SettingsModalProps { onClose: () => void; }
 
@@ -70,13 +71,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ onClose }) => {
   useEffect(() => { void refresh(); }, [refresh]);
   useEffect(() => hostProviderService.subscribeProviderEvents((event) => { if (event.event === 'provider.status' || event.event === 'provider.recovery') void refresh(); }), [refresh]);
 
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') { event.stopPropagation(); onClose(); }
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [onClose]);
+  // Focus starts here and stays here; Escape closes only what is on top; closing returns to the opener.
+  const dialog = useRef<HTMLDivElement>(null);
+  const layerKeys = useModalLayer(dialog, { onEscape: onClose });
 
   const save = async (provider: ProviderDescriptor, changes: Partial<ProviderSettings>) => {
     setMessage(null);
@@ -145,7 +142,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ onClose }) => {
 
   // On the page itself: inside the top bar it would sit under anything a tab raises above the bar.
   return createPortal(
-    <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/55 p-4" role="dialog" aria-modal="true" aria-label="AI settings">
+    <div ref={dialog} {...layerKeys} className="fixed inset-0 z-[100] flex items-center justify-center bg-black/55 p-4 outline-none" role="dialog" aria-modal="true" aria-label="AI settings">
       <div className="flex h-[min(560px,90vh)] w-full max-w-3xl flex-col overflow-hidden rounded-xl border border-line bg-panel shadow-[0_24px_64px_rgb(0_0_0/0.6)]">
         <div className="flex h-10 shrink-0 items-center justify-between border-b border-line pl-4 pr-2">
           <h2 className="text-xs font-semibold text-ink">AI settings</h2>

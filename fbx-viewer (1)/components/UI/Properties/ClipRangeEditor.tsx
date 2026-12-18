@@ -7,6 +7,7 @@ import type { ClipTake, ClipTakeSource } from '../../../utils/clipTakes';
 import { Button, IconButton, Kbd, Segmented, Spinner, TextInput } from '../kit';
 import { Select } from '../Select';
 import { ClipRangePreview, type ClipPlayback } from './ClipRangePreview';
+import { useModalLayer } from '../modalLayer';
 
 export interface ClipRangeResult {
   clipRanges: ClipRange[];
@@ -618,25 +619,9 @@ export const ClipRangeEditor: React.FC<ClipRangeEditorProps> = ({ name, load, ra
     }
   };
 
-  useEffect(() => {
-    // Retain the existing Escape fallback if the document itself has focus.
-    // Never stop an inside key in capture: doing so prevents the control's own handler.
-    const onOutsideKey = (event: KeyboardEvent) => {
-      const target = event.target;
-      if (target instanceof Node && dialog.current?.contains(target)) return;
-      // Select renders its listbox outside the dialog in document.body.
-      const menu = target instanceof Element ? target.closest('[role="listbox"]') : null;
-      if (menu && dialog.current && Array.from(dialog.current.querySelectorAll('[aria-controls]'))
-        .some(trigger => trigger.getAttribute('aria-controls') === menu.id)) return;
-      event.stopPropagation();
-      if (event.key === 'Escape' && !event.isComposing) {
-        event.preventDefault();
-        onCancel();
-      }
-    };
-    window.addEventListener('keydown', onOutsideKey, true);
-    return () => window.removeEventListener('keydown', onOutsideKey, true);
-  }, [onCancel]);
+  // Focus stays in this window and the menus it opens; keys aimed behind it are swallowed (Escape
+  // cancels), and closing it gives focus back to the button that opened it.
+  const layerKeys = useModalLayer(dialog, { onEscape: onCancel });
 
   useEffect(() => { dialog.current?.focus(); }, []);
 
@@ -649,7 +634,8 @@ export const ClipRangeEditor: React.FC<ClipRangeEditorProps> = ({ name, load, ra
       role="dialog"
       aria-modal="true"
       aria-label="Cut into clips"
-      onKeyDown={onDialogKey}
+      onKeyDown={(event) => { onDialogKey(event); layerKeys.onKeyDown(event); }}
+      onKeyUp={layerKeys.onKeyUp}
       onPointerDown={(event) => event.stopPropagation()}
     >
       <div ref={dialog} tabIndex={-1} className="flex h-[680px] max-h-full w-[1040px] max-w-full flex-col overflow-hidden rounded-lg border border-line bg-ground shadow-[0_8px_32px_rgb(0_0_0/0.6)] !outline-none">
@@ -677,6 +663,7 @@ export const ClipRangeEditor: React.FC<ClipRangeEditorProps> = ({ name, load, ra
                   value={take.id}
                   onChange={(value: string) => { setTakeId(value); setSelected(null); scrub(0); }}
                   options={source.takes.map((candidate) => ({ value: candidate.id, label: `${candidate.label} (${seconds(candidate.clip.duration)} s)` }))}
+                  label="Take"
                 />
               </div>
             )}

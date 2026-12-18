@@ -349,3 +349,83 @@ describe('ContentBrowser recovery and keyboard navigation', () => {
         expect(scene.selectModel).toHaveBeenCalledWith('hero');
     });
 });
+
+describe('ContentBrowser asset actions from the keyboard', () => {
+    beforeEach(() => resetScene({ updateModel: vi.fn() }));
+
+    it('shows a card\'s main action named for its asset when it has focus', () => {
+        render(<ContentBrowser />);
+        const add = screen.getByRole('button', { name: 'Add Crate.glb to the scene' });
+        expect(add.parentElement?.className).toContain('group-focus-within:opacity-100');
+        expect(screen.getByRole('button', { name: 'Crate.glb actions' }).className).toContain('focus-visible:opacity-100');
+    });
+
+    it('opens the menu from the actions button with focus on its first action, and walks it with the arrows', () => {
+        render(<ContentBrowser />);
+        const actions = screen.getByRole('button', { name: 'Crate.glb actions' });
+        actions.focus();
+        fireEvent.click(actions);
+        const menu = screen.getByRole('menu', { name: 'Crate.glb actions' });
+        expect(document.activeElement).toBe(within(menu).getByRole('menuitem', { name: 'Rename' }));
+        fireEvent.keyDown(document.activeElement!, { key: 'ArrowDown' });
+        expect(document.activeElement).toBe(within(menu).getByRole('menuitem', { name: 'Move to Folder' }));
+        fireEvent.keyDown(document.activeElement!, { key: 'End' });
+        fireEvent.keyDown(document.activeElement!, { key: 'ArrowDown' });
+        expect(document.activeElement).toBe(within(menu).getByRole('menuitem', { name: 'Rename' }));
+        fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+        expect(screen.queryByRole('menu')).toBeNull();
+        expect(document.activeElement).toBe(actions);
+    });
+
+    it('opens with Shift+F10 or the menu key from a control in the card', () => {
+        render(<ContentBrowser />);
+        const add = screen.getByRole('button', { name: 'Add Crate.glb to the scene' });
+        add.focus();
+        fireEvent.keyDown(add, { key: 'F10', shiftKey: true });
+        expect(screen.getByRole('menu', { name: 'Crate.glb actions' })).toBeInTheDocument();
+        fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+        expect(document.activeElement).toBe(add);
+        fireEvent.keyDown(add, { key: 'ContextMenu' });
+        expect(screen.getByRole('menu', { name: 'Crate.glb actions' })).toBeInTheDocument();
+    });
+
+    it('goes into Move to Folder and back with the arrows and Escape, and moves the asset', () => {
+        const updateModel = vi.fn();
+        resetScene({ updateModel });
+        render(<ContentBrowser />);
+        const actions = screen.getByRole('button', { name: 'Crate.glb actions' });
+        actions.focus();
+        fireEvent.click(actions);
+        const move = screen.getByRole('menuitem', { name: 'Move to Folder' });
+        move.focus();
+        fireEvent.keyDown(move, { key: 'ArrowRight' });
+        const folders = screen.getByRole('menu', { name: 'Move Crate.glb to' });
+        expect(document.activeElement).toBe(within(folders).getByRole('menuitem', { name: 'Back to actions' }));
+        fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+        expect(document.activeElement).toBe(screen.getByRole('menuitem', { name: 'Move to Folder' }));
+        fireEvent.keyDown(document.activeElement!, { key: 'ArrowRight' });
+        fireEvent.click(screen.getByRole('menuitem', { name: 'Characters' }));
+        expect(updateModel).toHaveBeenCalledWith('m2', { folder: 'Characters' });
+        expect(screen.queryByRole('menu')).toBeNull();
+    });
+
+    it('says why an action is unavailable, in the menu itself', () => {
+        resetScene();
+        render(<ContentBrowser />);
+        fireEvent.contextMenu(screen.getByText('Crate.glb'));
+        const rename = screen.getByRole('menuitem', { name: 'Rename' });
+        expect(rename).toBeDisabled();
+        const reason = document.getElementById(rename.getAttribute('aria-describedby')!);
+        expect(reason?.textContent).toMatch(/not available/);
+    });
+
+    it('renames from the menu reached by keyboard, focus going to the name field', () => {
+        render(<ContentBrowser />);
+        const actions = screen.getByRole('button', { name: 'Crate.glb actions' });
+        actions.focus();
+        fireEvent.click(actions);
+        // Enter on a focused menu button presses it, as a click does.
+        fireEvent.click(document.activeElement!);
+        expect(document.activeElement).toBe(screen.getByRole('textbox', { name: 'Rename Crate.glb' }));
+    });
+});

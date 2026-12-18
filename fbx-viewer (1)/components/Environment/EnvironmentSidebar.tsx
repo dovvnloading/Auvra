@@ -12,6 +12,7 @@ import { createIonVortexEmitters } from './particleSystemTemplate';
 import { SPLINE_COMPONENT_TYPE } from '../../runtime/splines';
 import { PrefabPanel } from './PrefabPanel';
 import { LightingPanel } from './LightingPanel';
+import { treeKeyAction, useTreeFocus, type TreeKeyAction, type TreeKeyRow } from '../UI/treeKeys';
 
 const PLAYER_START_NAME = 'Player Start';
 
@@ -161,6 +162,16 @@ export const EnvironmentSidebar: React.FC<EnvironmentSidebarProps> = ({
         for (const root of hierarchy.roots) walk(root, 0);
         return out;
     }, [hierarchy, visibleIds, collapsedIds]);
+
+    // The tree as the keyboard walks it; a search shows every match open, with nothing to open or close.
+    const treeRows = useMemo((): TreeKeyRow[] => rows.map(({ object, depth, hasChildren }) => ({
+        id: object.id,
+        depth,
+        expandable: hasChildren && !visibleIds,
+        expanded: !collapsedIds.has(object.id),
+    })), [rows, visibleIds, collapsedIds]);
+    const rowIds = useMemo(() => treeRows.map(row => row.id), [treeRows]);
+    const treeFocus = useTreeFocus(rowIds, selectedObjectId);
 
     const currentLevel = levels.find(l => l.id === currentLevelId);
     const canEdit = () => editorSession.captureReady() !== null;
@@ -312,8 +323,12 @@ export const EnvironmentSidebar: React.FC<EnvironmentSidebarProps> = ({
     };
 
     const handleRowClick = (e: React.MouseEvent, id: string) => {
-        const additive = e.ctrlKey || e.metaKey;
-        if (e.shiftKey && onSetSelection) {
+        selectRow(id, { toggle: e.ctrlKey || e.metaKey, extend: e.shiftKey });
+    };
+
+    /** Select a row as a click does: alone, toggled into the selection, or the range to it. */
+    const selectRow = (id: string, { toggle: additive, extend }: { toggle: boolean; extend: boolean }) => {
+        if (extend && onSetSelection) {
             const order = rows.map(r => r.object.id);
             const anchor = selectionAnchor.current && order.includes(selectionAnchor.current)
                 ? selectionAnchor.current
@@ -333,6 +348,25 @@ export const EnvironmentSidebar: React.FC<EnvironmentSidebarProps> = ({
             return;
         }
         selectOnly(id);
+    };
+
+    const applyTreeKey = (action: TreeKeyAction) => {
+        if (action.kind === 'expand' || action.kind === 'collapse') {
+            setCollapsedIds(prev => {
+                const next = new Set(prev);
+                if (action.kind === 'expand') next.delete(action.id);
+                else next.add(action.id);
+                return next;
+            });
+            return;
+        }
+        if (action.kind === 'choose') {
+            selectRow(action.id, { toggle: action.toggle, extend: action.extend });
+            return;
+        }
+        treeFocus.moveFocus(action.id);
+        // Selection follows the keyboard (so Delete and F act on the row in focus); Ctrl only moves.
+        if (!action.quiet) selectRow(action.id, { toggle: false, extend: action.extend });
     };
 
     const handleFocus = (id: string) => {
@@ -754,7 +788,7 @@ export const EnvironmentSidebar: React.FC<EnvironmentSidebarProps> = ({
                             </div>
                         )}
 
-                        <div role="tree" aria-multiselectable="true" className="space-y-px">
+                        <div role="tree" aria-label="Objects" aria-multiselectable="true" className="space-y-px">
                             {rows.map(({ object: obj, depth, hasChildren }) => {
                                 const isSelected = selectedIds.has(obj.id);
                                 const isPrimary = selectedObjectId === obj.id;
@@ -767,15 +801,35 @@ export const EnvironmentSidebar: React.FC<EnvironmentSidebarProps> = ({
                                 const isDragged = draggingIds.includes(obj.id);
                                 const rowDrop = dropTarget?.id === obj.id ? dropTarget : null;
                                 const searchMatch = !searchTerm || objectDisplayName(obj).toLowerCase().includes(searchTerm);
+                                const name = objectDisplayName(obj);
+                                const focus = treeFocus.rowProps(obj.id);
 
                                 return (
                                     <div
                                         key={obj.id}
-                                        ref={(el) => { if (el) rowElements.current.set(obj.id, el); else rowElements.current.delete(obj.id); }}
+                                        ref={(el) => { if (el) rowElements.current.set(obj.id, el); else rowElements.current.delete(obj.id); focus.ref(el); }}
                                         role="treeitem"
+                                        aria-label={name}
                                         aria-selected={isSelected}
                                         aria-level={depth + 1}
-                                        aria-expanded={hasChildren ? !isCollapsed : undefined}
+                                        aria-expanded={hasChildren && !visibleIds ? !isCollapsed : undefined}
+                                        tabIndex={isEditing ? -1 : focus.tabIndex}
+                                        onFocus={focus.onFocus}
+                                        onBlur={focus.onBlur}
+                                        onKeyDown={(e) => {
+                                            if (e.target !== e.currentTarget) return;
+                                            if (e.key === 'F2' && !e.altKey && !e.ctrlKey && !e.metaKey) {
+                                                e.preventDefault();
+                                                e.stopPropagation();
+                                                beginRename(obj);
+                                                return;
+                                            }
+                                            const action = treeKeyAction(treeRows, obj.id, e);
+                                            if (!action) return;
+                                            e.preventDefault();
+                                            e.stopPropagation();
+                                            applyTreeKey(action);
+                                        }}
                                         draggable={!isEditing}
                                         onDragStart={(e) => handleRowDragStart(e, obj.id)}
                                         onDragEnd={handleDragEnd}
@@ -784,7 +838,7 @@ export const EnvironmentSidebar: React.FC<EnvironmentSidebarProps> = ({
                                         onClick={(e) => handleRowClick(e, obj.id)}
                                         style={{ paddingLeft: 4 + depth * 12 }}
                                         className={`
-                                            group flex items-center gap-1.5 pr-2 py-1.5 rounded cursor-pointer transition-all border select-none
+                                            group flex items-center gap-1.5 pr-2 py-1.5 rounded cursor-pointer transition-all border select-none outline-none focus-visible:ring-1 focus-visible:ring-blue-400
                                             ${rowDrop
                                                 ? (rowDrop.valid ? 'border-green-500/60 bg-green-900/20 text-white' : 'border-red-500/40 text-gray-400')
                                                 : isSelected
@@ -794,14 +848,16 @@ export const EnvironmentSidebar: React.FC<EnvironmentSidebarProps> = ({
                                             ${isDragged ? 'opacity-50' : ''}
                                             ${searchMatch ? '' : 'opacity-60'}
                                         `}
-                                        title="Ctrl/Cmd+click: toggle | Shift+click: range | Drag onto an object: parent | Double-click: rename"
+                                        title="Ctrl/Cmd+click: toggle | Shift+click: range | Drag onto an object: parent | Double-click or F2: rename | Arrows: move, open and close | F: focus | Delete: delete"
                                     >
                                         {hasChildren ? (
                                             <button
+                                                type="button"
+                                                tabIndex={-1}
                                                 onClick={(e) => { e.stopPropagation(); toggleCollapsed(obj.id); }}
                                                 className="p-0.5 rounded text-gray-500 hover:text-white shrink-0"
                                                 title={isCollapsed ? 'Expand' : 'Collapse'}
-                                                aria-label={isCollapsed ? 'Expand' : 'Collapse'}
+                                                aria-label={isCollapsed ? `Expand ${name}` : `Collapse ${name}`}
                                             >
                                                 {isCollapsed ? <ChevronRightIcon size={12} /> : <ChevronDownIcon size={12} />}
                                             </button>
@@ -827,8 +883,9 @@ export const EnvironmentSidebar: React.FC<EnvironmentSidebarProps> = ({
                                                 onDoubleClick={(e) => e.stopPropagation()}
                                                 onKeyDown={(e) => {
                                                     e.stopPropagation();
-                                                    if (e.key === 'Enter') commitRename();
-                                                    else if (e.key === 'Escape') cancelRename();
+                                                    // Back to the row, so the keyboard carries on in the tree.
+                                                    if (e.key === 'Enter') { commitRename(); treeFocus.moveFocus(obj.id); }
+                                                    else if (e.key === 'Escape') { cancelRename(); treeFocus.moveFocus(obj.id); }
                                                 }}
                                                 onBlur={commitRename}
                                                 className="flex-1 min-w-0 bg-gray-950 border border-blue-500 rounded px-1 py-0 text-xs text-white focus:outline-none"
@@ -839,14 +896,18 @@ export const EnvironmentSidebar: React.FC<EnvironmentSidebarProps> = ({
                                                 className="text-xs truncate flex-1 font-medium"
                                                 onDoubleClick={(e) => { e.stopPropagation(); beginRename(obj); }}
                                             >
-                                                {objectDisplayName(obj)}
+                                                {name}
                                             </span>
                                         )}
 
+                                        {/* Pointer shortcuts for F and Delete on the focused row; shown whenever the row is in focus. */}
                                         <button
+                                            type="button"
+                                            tabIndex={-1}
                                             onClick={(e) => { e.stopPropagation(); handleFocus(obj.id); }}
-                                            className={`p-1 rounded hover:text-white ${isPrimary ? 'text-blue-300' : 'text-gray-600 opacity-0 group-hover:opacity-100'}`}
-                                            title="Focus Object"
+                                            className={`p-1 rounded hover:text-white ${isPrimary ? 'text-blue-300' : 'text-gray-600 opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100'}`}
+                                            title="Focus Object (F)"
+                                            aria-label={`Focus ${name}`}
                                         >
                                             <CrosshairIcon size={12} />
                                         </button>
@@ -856,8 +917,11 @@ export const EnvironmentSidebar: React.FC<EnvironmentSidebarProps> = ({
                                                 e.stopPropagation();
                                                 if (await appConfirm(`Delete "${obj.name}"?`, { acceptLabel: 'Delete', danger: true })) removeLevelObject(obj.id);
                                             }}
-                                            className="p-1 rounded text-gray-600 hover:text-red-400 opacity-0 group-hover:opacity-100 transition-opacity"
-                                            title="Delete Object"
+                                            type="button"
+                                            tabIndex={-1}
+                                            className="p-1 rounded text-gray-600 hover:text-red-400 opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 transition-opacity"
+                                            title="Delete Object (Delete)"
+                                            aria-label={`Delete ${name}`}
                                         >
                                             <TrashIcon size={12} />
                                         </button>
