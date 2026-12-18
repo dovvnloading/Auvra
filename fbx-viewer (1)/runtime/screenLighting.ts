@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { Effect } from 'postprocessing';
 import { SurfaceBuffer } from './gbuffer';
-import { DYNAMIC_GI_UNIFORMS, GI_SAMPLE_GLSL, MIRROR_RAY_GLSL, noteRayReflections, sceneReadsGi, sceneReflectionTracer } from './lighting/dynamicGi/giMaterials';
+import { applyEnvironmentDefines, DYNAMIC_GI_UNIFORMS, ENV_RADIANCE_GLSL, GI_SAMPLE_GLSL, isPrefilteredEnvironment, MIRROR_RAY_GLSL, noteRayReflections, sceneReadsGi, sceneReflectionTracer } from './lighting/dynamicGi/giMaterials';
 import { effectTarget, FullscreenPass } from './postEffects';
 import { isGpuRenderer } from '../renderer/gpu/frame';
 
@@ -82,8 +82,7 @@ uniform vec3 hemiUp;
 uniform mat3 envRotation;
 uniform float envIntensity;
 #ifdef SKY_ENVIRONMENT
-uniform sampler2D envMap;
-#include <cube_uv_reflection_fragment>
+${ENV_RADIANCE_GLSL}
 #endif
 #ifdef AUVRA_DYNAMIC_GI
 uniform vec4 auvraGiParams;
@@ -105,7 +104,7 @@ vec3 cosineDirection( vec3 n, vec2 xi ) {
 vec3 skyFrom( vec3 worldDir, float hemiWeight ) {
     vec3 light = ( ambientLight + mix( hemiGround, hemiSky, clamp( hemiWeight, 0.0, 1.0 ) ) ) * RECIPROCAL_PI;
     #ifdef SKY_ENVIRONMENT
-    light += textureCubeUV( envMap, envRotation * worldDir, 1.0 ).rgb * envIntensity;
+    light += auvraEnvRadiance( envRotation * worldDir, 1.0 ).rgb * envIntensity;
     #endif
     return light;
 }
@@ -638,7 +637,7 @@ export class ScreenLightingEffect extends Effect {
         held.version = source?.version ?? -1;
         const material = this.bounceTrace.material;
         let prefiltered: THREE.Texture | null = null;
-        if (source && source.mapping === THREE.CubeUVReflectionMapping) {
+        if (source && isPrefilteredEnvironment(source)) {
             prefiltered = source;
         } else if (source) {
             this.pmrem ??= new THREE.PMREMGenerator(renderer);
@@ -651,16 +650,8 @@ export class ScreenLightingEffect extends Effect {
         }
         material.uniforms.envMap.value = prefiltered;
         const defines = material.defines as Record<string, string | number>;
-        for (const key of ['SKY_ENVIRONMENT', 'ENVMAP_TYPE_CUBE_UV', 'CUBEUV_TEXEL_WIDTH', 'CUBEUV_TEXEL_HEIGHT', 'CUBEUV_MAX_MIP']) delete defines[key];
+        applyEnvironmentDefines(defines, prefiltered);
         if (prefiltered) {
-            // Sized as three sizes a prefiltered map for its own materials.
-            const height = (prefiltered.image as { height: number }).height;
-            const maxMip = Math.log2(height) - 2;
-            defines.SKY_ENVIRONMENT = '';
-            defines.ENVMAP_TYPE_CUBE_UV = '';
-            defines.CUBEUV_TEXEL_WIDTH = 1 / (3 * Math.max(2 ** maxMip, 7 * 16));
-            defines.CUBEUV_TEXEL_HEIGHT = 1 / height;
-            defines.CUBEUV_MAX_MIP = `${maxMip}.0`;
             // The scene's environment rotation, turned as three turns it.
             _euler.copy(this.scene.environmentRotation);
             _euler.x *= -1;

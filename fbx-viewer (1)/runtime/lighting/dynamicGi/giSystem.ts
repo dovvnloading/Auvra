@@ -3,7 +3,7 @@ import { isGpuRenderer } from '../../../renderer/gpu/frame';
 import { FramePressure, GpuSpanTimer, RayBudget } from '../../raytracing/rayBudget';
 import { RayScene, type RayFilter, type TextureMean } from '../../raytracing/rayScene';
 import { traceUniforms } from '../../raytracing/traceShader';
-import { giAtlas, holdGiAtlas, setGiGrid, stepGiNoise, DYNAMIC_GI_UNIFORMS, type RayReflectionInputs } from './giMaterials';
+import { applyEnvironmentDefines, giAtlas, holdGiAtlas, isPrefilteredEnvironment, prefilteredMaxLod, setGiGrid, stepGiNoise, DYNAMIC_GI_UNIFORMS, type RayReflectionInputs } from './giMaterials';
 import {
     CLEAR_FRAGMENT,
     FULLSCREEN_VERTEX,
@@ -599,7 +599,7 @@ export class DynamicGi {
         held.source = source;
         held.version = source?.version ?? -1;
         let prefiltered: THREE.Texture | null = null;
-        if (source && source.mapping === THREE.CubeUVReflectionMapping) {
+        if (source && isPrefilteredEnvironment(source)) {
             prefiltered = source;
         } else if (source) {
             held.pmrem ??= new THREE.PMREMGenerator(this.gl);
@@ -621,22 +621,12 @@ export class DynamicGi {
             }
             (this.common.envRotation.value as THREE.Matrix3).setFromMatrix4(_rotation.makeRotationFromEuler(_euler));
         }
-        // The shader only depends on whether there is a map, and its size: a sky captured again changes neither.
-        const form = prefiltered ? (prefiltered.image as { height: number }).height : 0;
+        // The shader only depends on whether there is a map, and its mip count: a sky captured again changes neither.
+        const form = prefiltered ? prefilteredMaxLod(prefiltered) + 1 : 0;
         if (form === held.form) return;
         held.form = form;
         for (const material of [this.traceMaterial, this.rayViewMaterial, this.reflectionMaterial]) {
-            const defines = material.defines as Record<string, string | number>;
-            for (const key of ['SKY_ENVIRONMENT', 'ENVMAP_TYPE_CUBE_UV', 'CUBEUV_TEXEL_WIDTH', 'CUBEUV_TEXEL_HEIGHT', 'CUBEUV_MAX_MIP']) delete defines[key];
-            if (prefiltered) {
-                const height = (prefiltered.image as { height: number }).height;
-                const maxMip = Math.log2(height) - 2;
-                defines.SKY_ENVIRONMENT = '';
-                defines.ENVMAP_TYPE_CUBE_UV = '';
-                defines.CUBEUV_TEXEL_WIDTH = 1 / (3 * Math.max(2 ** maxMip, 7 * 16));
-                defines.CUBEUV_TEXEL_HEIGHT = 1 / height;
-                defines.CUBEUV_MAX_MIP = `${maxMip}.0`;
-            }
+            applyEnvironmentDefines(material.defines as Record<string, string | number>, prefiltered);
             material.needsUpdate = true;
         }
         // A changed shader: compile it in the background again.
