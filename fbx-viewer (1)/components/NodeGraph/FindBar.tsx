@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { CrossIcon, SearchIcon } from '../UI/Icons';
 import { scoreEntry } from './finder';
 
@@ -17,8 +17,6 @@ export interface FindTarget {
     words: readonly string[];
 }
 
-const LIMIT = 12;
-
 export const FindBar: React.FC<{
     targets: readonly FindTarget[];
     onGo: (target: FindTarget) => void;
@@ -27,10 +25,13 @@ export const FindBar: React.FC<{
     const [query, setQuery] = useState('');
     const [active, setActive] = useState(0);
     const input = useRef<HTMLInputElement>(null);
-    /** The match last gone to, so Enter again goes on to the next. */
-    const went = useRef<number | null>(null);
+    const list = useRef<HTMLDivElement>(null);
+    /** The match last gone to (by identity, so it survives the graph changing), so Enter again goes on to the next. */
+    const went = useRef<string | null>(null);
+    const id = useId().replaceAll(':', '');
     useEffect(() => { input.current?.focus(); }, []);
 
+    // Every match, however many: the list scrolls within its own height rather than cutting any off.
     const matches = useMemo(() => {
         const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
         if (!words.length) return [];
@@ -41,14 +42,25 @@ export const FindBar: React.FC<{
             .map((item) => item.target);
     }, [query, targets]);
     useEffect(() => { setActive(0); went.current = null; }, [query]);
+    // Matches can change under an open search (nodes added or removed): the choice stays in range.
+    const current = matches.length ? Math.min(Math.max(active, 0), matches.length - 1) : -1;
+    const keyOf = (target: FindTarget) => `${target.kind}:${target.id}`;
+    const optionId = (index: number) => `${id}-match-${index}`;
+
+    // The chosen match is always in sight in the list.
+    useEffect(() => {
+        if (current < 0) return;
+        list.current?.querySelector(`#${id}-match-${current}`)?.scrollIntoView?.({ block: 'nearest' });
+    }, [current, id]);
 
     const go = (index: number) => {
         const target = matches[index];
         if (!target) return;
-        went.current = index;
+        went.current = keyOf(target);
         setActive(index);
         onGo(target);
     };
+    const wrap = (index: number) => (index + matches.length) % matches.length;
 
     return (
         <div
@@ -62,46 +74,54 @@ export const FindBar: React.FC<{
                 <SearchIcon size={13} className="shrink-0 text-ink-3" />
                 <input
                     ref={input}
+                    role="combobox"
                     aria-label="Find in graph"
+                    aria-expanded={matches.length > 0}
+                    aria-controls={`${id}-matches`}
+                    aria-autocomplete="list"
+                    aria-activedescendant={current >= 0 ? optionId(current) : undefined}
+                    aria-describedby={`${id}-count`}
                     placeholder="Find a node or frame by name or kind…"
                     value={query}
                     onChange={(event) => setQuery(event.target.value)}
                     onKeyDown={(event) => {
                         event.stopPropagation();
+                        if (event.nativeEvent.isComposing) return;
                         if (event.key === 'Escape') { event.preventDefault(); onClose(); }
                         else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'f') { event.preventDefault(); event.currentTarget.select(); }
-                        else if (event.key === 'ArrowDown') { event.preventDefault(); setActive((value) => Math.min(Math.min(matches.length, LIMIT) - 1, value + 1)); }
-                        else if (event.key === 'ArrowUp') { event.preventDefault(); setActive((value) => Math.max(0, value - 1)); }
+                        else if (event.key === 'ArrowDown') { event.preventDefault(); if (matches.length) setActive(wrap(current + 1)); }
+                        else if (event.key === 'ArrowUp') { event.preventDefault(); if (matches.length) setActive(wrap(current - 1)); }
                         else if (event.key === 'Enter' && matches.length) {
                             // The first Enter goes to the chosen match, each one after to the next (Shift: the one before).
                             event.preventDefault();
-                            const count = Math.min(matches.length, LIMIT);
-                            const from = went.current === active ? active : null;
-                            go(from === null ? active : (from + (event.shiftKey ? count - 1 : 1)) % count);
+                            const again = went.current !== null && went.current === keyOf(matches[current]);
+                            go(again ? wrap(current + (event.shiftKey ? -1 : 1)) : current);
                         }
                     }}
                     className="min-w-0 flex-1 bg-transparent text-xs text-ink outline-none placeholder:text-ink-3"
                 />
-                {query.trim() && <span className="shrink-0 text-2xs text-ink-3">{matches.length ? `${Math.min(active + 1, matches.length)} of ${matches.length}` : 'None'}</span>}
+                <span id={`${id}-count`} aria-live="polite" className="shrink-0 text-2xs text-ink-3">
+                    {query.trim() ? (matches.length ? `${current + 1} of ${matches.length}` : 'None') : ''}
+                </span>
                 <button type="button" aria-label="Close find" title="Close (Esc)" onClick={onClose} className="shrink-0 rounded p-0.5 text-ink-3 hover:bg-white/5 hover:text-ink"><CrossIcon size={12} /></button>
             </div>
             {matches.length > 0 && (
-                <div role="listbox" aria-label="Matches" className="max-h-64 overflow-y-auto border-t border-line py-1">
-                    {matches.slice(0, LIMIT).map((target, index) => (
-                        <button
-                            key={`${target.kind}:${target.id}`}
-                            type="button"
+                <div ref={list} id={`${id}-matches`} role="listbox" aria-label="Matches" className="max-h-64 overflow-y-auto overscroll-contain border-t border-line py-1">
+                    {matches.map((target, index) => (
+                        <div
+                            key={keyOf(target)}
+                            id={optionId(index)}
                             role="option"
-                            aria-selected={index === active}
+                            aria-selected={index === current}
+                            onMouseDown={(event) => event.preventDefault()}
                             onMouseEnter={() => setActive(index)}
                             onClick={() => go(index)}
-                            className={`flex h-7 w-full items-center gap-2 px-2.5 text-left text-xs ${index === active ? 'bg-accent/15 text-ink' : 'text-ink-2 hover:bg-white/5'}`}
+                            className={`flex h-7 w-full cursor-pointer items-center gap-2 px-2.5 text-left text-xs ${index === current ? 'bg-accent/15 text-ink' : 'text-ink-2 hover:bg-white/5'}`}
                         >
                             <span className="min-w-0 flex-1 truncate">{target.title}</span>
                             <span className="shrink-0 truncate text-2xs text-ink-3">{target.kind === 'frame' ? 'Frame' : target.detail}</span>
-                        </button>
+                        </div>
                     ))}
-                    {matches.length > LIMIT && <p className="px-2.5 py-1 text-2xs text-ink-3">{matches.length - LIMIT} more: type more of the name</p>}
                 </div>
             )}
         </div>
