@@ -143,7 +143,7 @@ export type UvResponse =
     | { id: number; ok: true; kind: 'setup' }
     | { id: number; ok: true; kind: 'unwrap'; seams: Float64Array; charts: ChartData[]; flat: Float64Array[] }
     | { id: number; ok: true; kind: 'pack'; placements: Array<{ uv: Float64Array; tile: number }> }
-    | { id: number; ok: true; kind: 'measure'; triangleStretch: Float32Array; stats: UvStats }
+    | { id: number; ok: true; kind: 'measure'; triangleStretch: Float32Array<ArrayBuffer>; stats: UvStats }
     | { id: number; ok: false; error: string };
 
 /** What the worker keeps between requests: the surface's topology. */
