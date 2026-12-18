@@ -243,6 +243,8 @@ export const Popover: React.FC<{
   children: React.ReactNode;
 }> = ({ anchor, open, onClose, placement = 'bottom-start', width = 320, label, children }) => {
   const panel = useRef<HTMLDivElement>(null);
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
   const id = useId();
   const [position, setPosition] = useState<React.CSSProperties>({ visibility: 'hidden' });
 
@@ -250,27 +252,38 @@ export const Popover: React.FC<{
     if (!open) return;
     const place = () => {
       const from = anchor.current?.getBoundingClientRect();
-      const height = panel.current?.offsetHeight ?? 0;
+      const height = panel.current?.scrollHeight ?? 0;
       if (!from) return;
+      // The control it edits scrolled out of sight: a popover left floating would seem to edit
+      // whatever slid under it, so it closes instead.
+      if (from.bottom < 0 || from.top > window.innerHeight || from.right < 0 || from.left > window.innerWidth) {
+        closeRef.current();
+        return;
+      }
+      const fitted = Math.min(width, window.innerWidth - WINDOW_MARGIN * 2);
       const wantsTop = placement.startsWith('top');
       const roomAbove = from.top - WINDOW_MARGIN;
       const roomBelow = window.innerHeight - from.bottom - WINDOW_MARGIN;
       const top = wantsTop ? roomAbove >= height || roomAbove >= roomBelow : roomBelow < height && roomAbove > roomBelow;
-      const left = placement.endsWith('end') ? from.right - width : from.left;
+      const left = placement.endsWith('end') ? from.right - fitted : from.left;
       setPosition({
         position: 'fixed',
-        width,
-        left: Math.max(WINDOW_MARGIN, Math.min(left, window.innerWidth - width - WINDOW_MARGIN)),
+        width: fitted,
+        left: Math.max(WINDOW_MARGIN, Math.min(left, window.innerWidth - fitted - WINDOW_MARGIN)),
         ...(top ? { bottom: window.innerHeight - from.top + POPOVER_GAP } : { top: from.bottom + POPOVER_GAP }),
-        maxHeight: (top ? roomAbove : roomBelow) - POPOVER_GAP,
+        maxHeight: Math.max(0, (top ? roomAbove : roomBelow) - POPOVER_GAP),
       });
     };
     place();
     window.addEventListener('resize', place);
+    // Any panel scrolling around the control moves it; the popover follows.
+    window.addEventListener('scroll', place, true);
     const observer = new ResizeObserver(place);
     if (panel.current) observer.observe(panel.current);
+    if (anchor.current) observer.observe(anchor.current);
     return () => {
       window.removeEventListener('resize', place);
+      window.removeEventListener('scroll', place, true);
       observer.disconnect();
     };
   }, [anchor, open, placement, width]);
@@ -304,7 +317,7 @@ export const Popover: React.FC<{
       aria-label={label}
       data-modal-portal=""
       style={position}
-      className="z-[9000] flex flex-col overflow-hidden rounded-lg border border-line bg-panel shadow-[0_12px_32px_rgb(0_0_0/0.55)]"
+      className="z-[9000] flex flex-col overflow-y-auto overflow-x-hidden overscroll-contain rounded-lg border border-line bg-panel shadow-[0_12px_32px_rgb(0_0_0/0.55)]"
     >
       {children}
     </div>,

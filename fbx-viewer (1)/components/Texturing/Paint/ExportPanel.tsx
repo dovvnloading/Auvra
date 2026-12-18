@@ -77,14 +77,14 @@ export const ExportPanel: React.FC<{ session: PaintSession; busy: boolean }> = (
         <section className="space-y-2">
             <div className="text-2xs font-semibold text-zinc-300">Export pictures</div>
             <div className="flex items-center gap-1.5">
-                <Select value={template.id} options={all.map((each) => ({ value: each.id, label: each.builtIn ? each.name : `${each.name} (this project)` }))} onChange={(id) => { setDraft(null); setTemplateId(String(id)); }} className="min-w-0 flex-1" />
+                <Select label="Export template" value={template.id} options={all.map((each) => ({ value: each.id, label: each.builtIn ? each.name : `${each.name} (this project)` }))} onChange={(id) => { setDraft(null); setTemplateId(String(id)); }} className="min-w-0 flex-1" />
                 {!template.builtIn && !draft && (
                     <IconButton label="Remove this template from the project" onClick={() => void keep(saved.filter((each) => each.id !== template.id)).then(() => setTemplateId(BUILT_IN_TEMPLATES[0].id), () => setMessage('The template could not be removed.'))}><TrashIcon size={12} /></IconButton>
                 )}
             </div>
             <div className="flex items-center gap-2">
                 <span className="w-24 shrink-0 text-2xs text-zinc-400">File kind</span>
-                <Select value={template.format} options={PICTURE_FORMATS.map((format) => ({ value: format.value, label: format.label }))} onChange={(format) => edit({ format: format as PictureFormat })} className="min-w-0 flex-1" />
+                <Select label="File kind" value={template.format} options={PICTURE_FORMATS.map((format) => ({ value: format.value, label: format.label }))} onChange={(format) => edit({ format: format as PictureFormat })} className="min-w-0 flex-1" />
             </div>
             <div className="flex items-center gap-2">
                 <span className="w-24 shrink-0 text-2xs text-zinc-400">Normal green</span>
@@ -117,7 +117,7 @@ export const ExportPanel: React.FC<{ session: PaintSession; busy: boolean }> = (
                         </div>
                         <div className="grid grid-cols-2 gap-1">
                             {picture.channels.map((channel, c) => (
-                                <Select key={c} value={sourceKey(channel)} options={SOURCE_OPTIONS.map((option) => ({ ...option, label: `${CHANNEL_NAMES[picture.channels.length === 1 ? 0 : c][0]}: ${option.label}` }))}
+                                <Select key={c} label={`${picture.name}: ${picture.channels.length === 1 ? 'grey' : CHANNEL_NAMES[c].toLowerCase()} channel`} value={sourceKey(channel)} options={SOURCE_OPTIONS.map((option) => ({ ...option, label: `${CHANNEL_NAMES[picture.channels.length === 1 ? 0 : c][0]}: ${option.label}` }))}
                                     onChange={(key) => setPicture(index, { channels: picture.channels.map((each, i) => (i === c ? sourceOf(String(key)) : each)) })} className="w-full" />
                             ))}
                         </div>

@@ -209,6 +209,7 @@ const BoneTree: React.FC<{ model: LoadedModelData; playback: ClipPlayback }> = (
                     onChange={(value: string) => { void setRole(value); }}
                     options={[{ label: 'Nothing in particular', value: NO_ROLE }, ...ALL_BONE_ROLES.map((role) => ({ label: roleLabel(role), value: role }))]}
                     className="min-w-0 flex-1"
+                    label="This bone is"
                   />
                 </div>
               )}

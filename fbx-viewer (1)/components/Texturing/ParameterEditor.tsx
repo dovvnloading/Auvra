@@ -49,7 +49,7 @@ export const ConditionEditor: React.FC<{
     };
     return (
         <div className="space-y-1">
-            <Select value={mode} options={[
+            <Select label="When it shows" value={mode} options={[
                 { value: 'always', label: 'Always' },
                 ...(others.length ? [{ value: 'when', label: 'When another parameter…' }] : []),
                 { value: 'formula', label: 'By a formula' },
@@ -60,12 +60,12 @@ export const ConditionEditor: React.FC<{
             }} className="w-full" />
             {mode === 'when' && simple && (
                 <div className="flex items-center gap-1">
-                    <Select value={simple.name} options={others.map((parameter) => ({ value: parameter.name, label: parameter.label }))} onChange={(name) => set({ name })} className="min-w-0 flex-1" />
-                    <Select value={simple.test} options={CONDITION_TESTS.map((test) => ({ value: test.value, label: test.label }))} onChange={(test) => set({ test })} className="w-[96px]" />
+                    <Select label="Condition parameter" value={simple.name} options={others.map((parameter) => ({ value: parameter.name, label: parameter.label }))} onChange={(name) => set({ name })} className="min-w-0 flex-1" />
+                    <Select label="Condition test" value={simple.test} options={CONDITION_TESTS.map((test) => ({ value: test.value, label: test.label }))} onChange={(test) => set({ test })} className="w-[96px]" />
                     {target?.kind === 'select'
-                        ? <Select value={simple.value} options={(target.options ?? []).map((option, index) => ({ value: index, label: option.label }))} onChange={(next) => set({ value: Number(next) })} className="w-[90px]" />
+                        ? <Select label="Condition value" value={simple.value} options={(target.options ?? []).map((option, index) => ({ value: index, label: option.label }))} onChange={(next) => set({ value: Number(next) })} className="w-[90px]" />
                         : target?.kind === 'bool'
-                            ? <Select value={simple.value ? 1 : 0} options={[{ value: 1, label: 'on' }, { value: 0, label: 'off' }]} onChange={(next) => set({ value: Number(next) })} className="w-[70px]" />
+                            ? <Select label="Condition value" value={simple.value ? 1 : 0} options={[{ value: 1, label: 'on' }, { value: 0, label: 'off' }]} onChange={(next) => set({ value: Number(next) })} className="w-[70px]" />
                             : <DraftNumber label="Condition value" value={simple.value} className="w-14" onCommit={(next) => set({ value: next })} />}
                 </div>
             )}
@@ -177,7 +177,7 @@ const ParameterCard: React.FC<{
                         <span className="text-2xs text-ink-2">Group</span>
                         {naming
                             ? <DraftText label="New group name" value="" allowEmpty placeholder="Group name" maxLength={64} className="w-full" onCommit={(group) => { setNaming(false); onChange(group.trim() ? { group: group.trim() } : without('group')); }} />
-                            : <Select value={parameter.group ?? ''} options={[{ value: '', label: 'None' }, ...groups.map((group) => ({ value: group, label: group })), { value: NEW_GROUP, label: 'A new group…' }]}
+                            : <Select label="Parameter group" value={parameter.group ?? ''} options={[{ value: '', label: 'None' }, ...groups.map((group) => ({ value: group, label: group })), { value: NEW_GROUP, label: 'A new group…' }]}
                                 onChange={(group: string) => (group === NEW_GROUP ? setNaming(true) : onChange(group ? { group } : without('group')))} className="w-full" />}
                         <span className="self-start pt-1 text-2xs text-ink-2">Description</span>
                         <DraftText label="Parameter description" value={parameter.description ?? ''} maxLength={256} allowEmpty placeholder="What it does, shown on hover" className="w-full"

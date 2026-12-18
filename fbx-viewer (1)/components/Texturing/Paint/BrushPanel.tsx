@@ -141,7 +141,7 @@ export const BrushPanel: React.FC<{
                 <div className="text-2xs font-semibold text-zinc-300">Brush</div>
                 <div className="flex items-center gap-2">
                     <span className="w-24 shrink-0 text-2xs text-zinc-400">What it does</span>
-                    <Select value={brush.mode ?? 'paint'} options={[{ value: 'paint', label: 'Paint' }, { value: 'blur', label: 'Blur' }, { value: 'sharpen', label: 'Sharpen' }, { value: 'smudge', label: 'Smudge' }, { value: 'clone', label: 'Clone' }]}
+                    <Select label="What the brush does" value={brush.mode ?? 'paint'} options={[{ value: 'paint', label: 'Paint' }, { value: 'blur', label: 'Blur' }, { value: 'sharpen', label: 'Sharpen' }, { value: 'smudge', label: 'Smudge' }, { value: 'clone', label: 'Clone' }]}
                         onChange={(mode) => set({ mode: mode as BrushMode })} className="min-w-0 flex-1" />
                 </div>
                 <p className="text-2xs leading-snug text-zinc-500">{modeHints[brush.mode ?? 'paint']}</p>
@@ -165,7 +165,7 @@ export const BrushPanel: React.FC<{
                             const current = brush.graphStamp;
                             return (
                                 <>
-                                    {outputs.length > 1 && <Select value={current.output || outputs[0].id} options={outputs.map((output) => ({ value: output.id, label: output.label }))} onChange={(output) => set({ graphStamp: { ...current, output: String(output) } })} className="w-full" />}
+                                    {outputs.length > 1 && <Select label="Graph output to stamp" value={current.output || outputs[0].id} options={outputs.map((output) => ({ value: output.id, label: output.label }))} onChange={(output) => set({ graphStamp: { ...current, output: String(output) } })} className="w-full" />}
                                     <Toggle label="Lay its colour (base colour and emission), not only its shape" checked={Boolean(current.colour)} onChange={(colour) => set({ graphStamp: { ...current, colour } })} />
                                     {entry && <GraphParameterPanel parameters={entry.graph.parameters} groups={entry.graph.groups} values={current.values} textures={textures} onChange={(values) => set({ graphStamp: { ...current, values } })} />}
                                     {stamp.status && <p className="text-2xs leading-snug text-zinc-500">{stamp.status}</p>}
@@ -185,7 +185,7 @@ export const BrushPanel: React.FC<{
                 </div>
                 <div className="flex items-center gap-2">
                     <span className="w-24 shrink-0 text-2xs text-zinc-400">Pressure curve</span>
-                    <Select value={curve} options={[...PRESSURE_CURVES.map((each) => ({ value: each.id, label: each.name })), ...(curve === 'custom' ? [{ value: 'custom', label: 'Its own' }] : [])]}
+                    <Select label="Pressure curve" value={curve} options={[...PRESSURE_CURVES.map((each) => ({ value: each.id, label: each.name })), ...(curve === 'custom' ? [{ value: 'custom', label: 'Its own' }] : [])]}
                         onChange={(id) => { const picked = PRESSURE_CURVES.find((each) => each.id === id); if (picked) set({ pressureCurve: [...picked.curve] as BrushSettings['pressureCurve'] }); }} className="min-w-0 flex-1" />
                     <svg viewBox="0 0 1 1" className="h-5 w-5 shrink-0 rounded-sm border border-zinc-700 bg-zinc-950" aria-hidden>
                         <path d={`M0 1 C${brush.pressureCurve?.[0] ?? 0.25} ${1 - (brush.pressureCurve?.[1] ?? 0.25)} ${brush.pressureCurve?.[2] ?? 0.75} ${1 - (brush.pressureCurve?.[3] ?? 0.75)} 1 0`} fill="none" stroke="currentColor" strokeWidth={0.08} className="text-sky-400" />
@@ -202,7 +202,7 @@ export const BrushPanel: React.FC<{
             </section>
             <section className="space-y-2">
                 <div className="text-2xs font-semibold text-zinc-300">Laying it on</div>
-                <Select value={brush.projection} options={[{ value: 'screen', label: 'From the screen' }, { value: 'surface', label: 'On the surface' }, { value: 'planar', label: 'Flat along an axis' }, { value: 'triplanar', label: 'From three sides' }]} onChange={(projection) => set({ projection: projection as BrushSettings['projection'] })} className="w-full" />
+                <Select label="Laying it on" value={brush.projection} options={[{ value: 'screen', label: 'From the screen' }, { value: 'surface', label: 'On the surface' }, { value: 'planar', label: 'Flat along an axis' }, { value: 'triplanar', label: 'From three sides' }]} onChange={(projection) => set({ projection: projection as BrushSettings['projection'] })} className="w-full" />
                 <p className="text-2xs leading-snug text-zinc-500">{{
                     screen: 'Cast onto what you see; hidden and away-facing parts are left alone.',
                     surface: 'A disc lying on the surface under the pointer: it wraps round edges.',

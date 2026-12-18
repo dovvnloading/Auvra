@@ -97,15 +97,15 @@ const BrushSection: React.FC<{ settings: TerrainToolSettings; change: (changes: 
                 <NumberRow label="Size" unit="m" value={settings.radius * 2} step={1} min={0.5} max={4000} hint="Across the brush, in metres. Keys: [ and ]" onChange={(value) => change({ radius: value / 2 })} />
                 <NumberRow label="Falloff" unit="%" value={Math.round(settings.falloff * 100)} step={1} min={0} max={100} hint="How much of the brush fades towards its edge. Keys: Shift+[ and Shift+]" onChange={(value) => change({ falloff: value / 100 })} />
                 <Row label="Falloff shape">
-                    <Select value={settings.falloffType} options={FALLOFFS} onChange={(value: TerrainBrushFalloff) => change({ falloffType: value })} />
+                    <Select label="Falloff shape" value={settings.falloffType} options={FALLOFFS} onChange={(value: TerrainBrushFalloff) => change({ falloffType: value })} />
                 </Row>
                 <Row label="Shape">
-                    <Select value={settings.shape} options={SHAPES} onChange={(value: TerrainBrushShape) => change({ shape: value })} />
+                    <Select label="Brush shape" value={settings.shape} options={SHAPES} onChange={(value: TerrainBrushShape) => change({ shape: value })} />
                 </Row>
                 {settings.shape !== 'circle' && (
                     <>
                         <Row label="Picture" hint="Its brightness sets the brush's strength">
-                            <Select value={settings.pictureTextureId ?? ''} options={[{ label: 'Choose...', value: '' }, ...pictures]} onChange={(value: string) => change({ pictureTextureId: value || undefined })} />
+                            <Select label="Brush picture" value={settings.pictureTextureId ?? ''} options={[{ label: 'Choose...', value: '' }, ...pictures]} onChange={(value: string) => change({ pictureTextureId: value || undefined })} />
                         </Row>
                         <NumberRow label="Turn" unit="°" value={settings.pictureRotation} step={5} onChange={(value) => change({ pictureRotation: value })} />
                         {settings.shape === 'pattern' && (
@@ -139,7 +139,7 @@ const ToolOptions: React.FC<{ settings: TerrainToolSettings; change: (changes: P
                 <>
                     {strength}
                     <Row label="Direction" hint="Both levels to the height; Raise only fills up to it; Lower only cuts down to it">
-                        <Select value={settings.flattenMode} options={[...THREE_WAY]} onChange={(value: TerrainToolSettings['flattenMode']) => change({ flattenMode: value })} />
+                        <Select label="Flatten direction" value={settings.flattenMode} options={[...THREE_WAY]} onChange={(value: TerrainToolSettings['flattenMode']) => change({ flattenMode: value })} />
                     </Row>
                     <Toggle label="Fixed height" checked={settings.flattenUseHeight} hint="Level to a height you set instead of the height under the first click" onChange={(flattenUseHeight) => change({ flattenUseHeight })} />
                     {settings.flattenUseHeight && (
@@ -187,7 +187,7 @@ const ToolOptions: React.FC<{ settings: TerrainToolSettings; change: (changes: P
                     {strength}
                     <NumberRow label="Scale" unit="m" value={settings.noiseScale} step={0.5} min={0.1} hint="How broad the bumps are" onChange={(noiseScale) => change({ noiseScale })} />
                     <Row label="Direction">
-                        <Select value={settings.noiseMode} options={[...THREE_WAY]} onChange={(value: TerrainToolSettings['noiseMode']) => change({ noiseMode: value })} />
+                        <Select label="Noise direction" value={settings.noiseMode} options={[...THREE_WAY]} onChange={(value: TerrainToolSettings['noiseMode']) => change({ noiseMode: value })} />
                     </Row>
                 </>
             );
@@ -213,6 +213,7 @@ const ToolOptions: React.FC<{ settings: TerrainToolSettings; change: (changes: P
                 <>
                     <Row label="Copy">
                         <Select
+                            label="Mirror copy"
                             value={settings.mirrorOperation}
                             options={[
                                 { label: '-X onto +X', value: 'x-to-plus' },
@@ -236,7 +237,7 @@ const ToolOptions: React.FC<{ settings: TerrainToolSettings; change: (changes: P
             return (
                 <>
                     <Row label="Paste">
-                        <Select value={settings.pasteMode} options={[...THREE_WAY]} onChange={(value: TerrainToolSettings['pasteMode']) => change({ pasteMode: value })} />
+                        <Select label="Paste direction" value={settings.pasteMode} options={[...THREE_WAY]} onChange={(value: TerrainToolSettings['pasteMode']) => change({ pasteMode: value })} />
                     </Row>
                     <NumberRow label="Turn" unit="°" value={settings.pasteRotation} step={5} onChange={(pasteRotation) => change({ pasteRotation })} />
                     <NumberRow label="Edge blend" unit="%" value={Math.round(settings.pasteEdge * 100)} min={0} max={50} onChange={(value) => change({ pasteEdge: value / 100 })} />
@@ -537,7 +538,7 @@ const ManageTab: React.FC<{
                         <Row label="Grid"><div className="text-right text-xs text-ink">{samples} × {samples}</div></Row>
                         <Row label="Vertex spacing"><div className="text-right text-xs text-ink">{cell.toFixed(2)} m</div></Row>
                         <Row label="Resolution" hint="Changing it keeps the terrain's shape and paint, resampled to the new grid">
-                            <Select value={resize ?? data.resolution} options={RESOLUTIONS.map(value => ({ label: `${value} cells`, value }))} onChange={(value: number) => setResize(value)} />
+                            <Select label="Resolution" value={resize ?? data.resolution} options={RESOLUTIONS.map(value => ({ label: `${value} cells`, value }))} onChange={(value: number) => setResize(value)} />
                         </Row>
                         {resize !== null && resize !== data.resolution && (
                             <Button variant="primary" size="md" className="w-full" onClick={applyResize}><ScaleIcon size={12} /> Resample to {resize} cells</Button>
@@ -565,7 +566,7 @@ const ManageTab: React.FC<{
                     <NumberRow label="Width" unit="m" value={width} step={8} min={1} max={32000} onChange={setWidth} />
                     <NumberRow label="Depth" unit="m" value={depth} step={8} min={1} max={32000} onChange={setDepth} />
                     <Row label="Resolution" hint="Cells along each side. More follows finer shapes and costs more memory">
-                        <Select value={resolution} options={RESOLUTIONS.map(value => ({ label: `${value} cells`, value }))} onChange={(value: number) => setResolution(value)} />
+                        <Select label="Resolution" value={resolution} options={RESOLUTIONS.map(value => ({ label: `${value} cells`, value }))} onChange={(value: number) => setResolution(value)} />
                     </Row>
                     <Row label="Centre (X, Z)">
                         <div className="grid grid-cols-2 gap-1">

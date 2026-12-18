@@ -184,6 +184,7 @@ export const SocketPanel: React.FC<SocketPanelProps> = ({ selectedModel, onPrevi
                                 value={sock.boneName || ''}
                                 onChange={(val) => updateSocket(sock.id, { boneName: val })}
                                 options={boneOptions}
+                                label={`${sock.name || 'Socket'} parent bone`}
                             />
                         </div>
 

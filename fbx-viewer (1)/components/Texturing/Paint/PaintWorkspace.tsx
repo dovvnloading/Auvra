@@ -407,7 +407,7 @@ export const PaintWorkspace: React.FC = () => {
                     <IconButton label="Erase" shortcut="E" active={tool === 'erase'} onClick={() => setTool('erase')}><EraserIcon size={14} /></IconButton>
                     <IconButton label="Fill a UV island" shortcut="G" active={tool === 'island'} onClick={() => setTool('island')}><BucketIcon size={14} /></IconButton>
                     <IconButton label="Fill polygons: a triangle, a quad, a mesh part, a UV piece or an edge loop" shortcut="Q" active={tool === 'polygon'} onClick={() => setTool('polygon')}><SelectBoxIcon size={14} /></IconButton>
-                    {tool === 'polygon' && !pickingParts && <Select value={pickMode} options={PICK_MODES.map((mode) => ({ value: mode, label: PICK_LABELS[mode] }))} onChange={(mode) => setPickMode(mode as PickMode)} className="w-28" />}
+                    {tool === 'polygon' && !pickingParts && <Select label="Polygons to fill" value={pickMode} options={PICK_MODES.map((mode) => ({ value: mode, label: PICK_LABELS[mode] }))} onChange={(mode) => setPickMode(mode as PickMode)} className="w-28" />}
                     <IconButton label="Draw a path on the surface: paint along it, fill it, ribbons, stitches and text" shortcut="L" active={tool === 'path'} onClick={() => { setTool('path'); setPanel('brush'); }}><SplineIcon size={14} /></IconButton>
                     <IconButton label="Place a decal: a picture wrapped onto the surface, moved by dragging" shortcut="D" active={tool === 'decal'} onClick={() => { setTool('decal'); setPanel('brush'); }}><ImageIcon size={14} /></IconButton>
                     <IconButton label="Pick a colour" shortcut="P" active={tool === 'pick'} onClick={() => setTool('pick')}><EyedropperIcon size={14} /></IconButton>
@@ -422,7 +422,7 @@ export const PaintWorkspace: React.FC = () => {
                     <Segmented value={brush.projection} options={[{ value: 'screen', label: 'Screen' }, { value: 'surface', label: 'Surface' }]} onChange={(projection) => setBrush({ ...brush, projection })} label="Brush projection" />
                     <span className="flex-1" />
                     <span className="text-2xs text-zinc-500">Show</span>
-                    <Select value={view} options={viewOptions} onChange={(value) => setView(value as ViewMode)} className="w-48" />
+                    <Select label="Show" value={view} options={viewOptions} onChange={(value) => setView(value as ViewMode)} className="w-48" />
                     <IconButton label="Paint on the UV layout beside the 3D view" active={beside} onClick={() => setBeside((value) => !value)}><CompareIcon size={14} /></IconButton>
                 </div>
                 <div className="relative flex min-h-0 flex-1">

@@ -382,19 +382,19 @@ describe('TransitionInspector', () => {
       graph: boolFirst, onDelete: () => undefined, updateTransition: patch => { updates.push(patch); },
     }));
     expect(screen.getByLabelText('Condition value')).toBeChecked();
-    const [, operator] = screen.getAllByRole('combobox', { name: 'Select...' });
+    const operator = screen.getByRole('combobox', { name: 'Condition comparison' });
     fireEvent.click(operator);
     expect(screen.getAllByRole('option').map(option => option.textContent)).toEqual(['==', '!=']);
   });
 
   it('resets operator and value when a condition switches between number and boolean variables', () => {
     const { current } = renderInspector({ conditions: [cond('speed', '>', 0.5)] });
-    const [variable] = screen.getAllByRole('combobox', { name: 'Select...' });
+    const variable = screen.getByRole('combobox', { name: 'Condition variable' });
     fireEvent.click(variable);
     fireEvent.click(screen.getByRole('option', { name: 'Grounded' }));
     expect(current().conditions[0]).toEqual({ variableId: 'grounded', operator: '==', value: true });
 
-    fireEvent.click(screen.getAllByRole('combobox', { name: 'Select...' })[0]);
+    fireEvent.click(screen.getByRole('combobox', { name: 'Condition variable' }));
     fireEvent.click(screen.getByRole('option', { name: 'Speed' }));
     expect(current().conditions[0]).toEqual({ variableId: 'speed', operator: '==', value: 1 });
   });

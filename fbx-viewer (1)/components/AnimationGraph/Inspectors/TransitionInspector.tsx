@@ -229,6 +229,7 @@ export const TransitionInspector: React.FC<TransitionInspectorProps> = ({
                                         }}
                                         options={variableOptions}
                                         className="w-24"
+                                        label="Condition variable"
                                     />
 
                                      {/* Operator */}
@@ -237,6 +238,7 @@ export const TransitionInspector: React.FC<TransitionInspectorProps> = ({
                                         onChange={(val) => updateCondition(idx, { operator: val as ConditionOperator })}
                                         options={isBoolean ? booleanOperatorOptions : operatorOptions}
                                         className="w-16"
+                                        label="Condition comparison"
                                      />
 
                                      {/* Value */}

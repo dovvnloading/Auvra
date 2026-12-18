@@ -280,8 +280,8 @@ const TextureField: React.FC<{
   return (
     <FieldRow label={label} overridden={Boolean(value)} onReset={() => onChange(undefined)}>
       {value && thumbnail && <img src={thumbnail} alt="" className="h-6 w-6 shrink-0 rounded border border-gray-700 object-cover" />}
-      <div className="flex-1 min-w-0" aria-label={label}>
-        <Select value={value ?? ''} options={options} onChange={(next: string) => onChange(next || undefined)} className="w-full" />
+      <div className="flex-1 min-w-0">
+        <Select label={label} value={value ?? ''} options={options} onChange={(next: string) => onChange(next || undefined)} className="w-full" />
       </div>
       {status && <span className="text-2xs text-amber-400 shrink-0">{status}</span>}
     </FieldRow>
@@ -340,8 +340,8 @@ const MaterialAssetField: React.FC<{
   return (
     <>
       <FieldRow label="Material asset" overridden={Boolean(value)} onReset={() => onChange(undefined)}>
-        <div className="flex-1 min-w-0" aria-label="Material asset">
-          <Select value={value ?? ''} options={options} onChange={(next: string) => onChange(next || undefined)} disabled={!takesAsset} className="w-full" />
+        <div className="flex-1 min-w-0">
+          <Select label="Material asset" value={value ?? ''} options={options} onChange={(next: string) => onChange(next || undefined)} disabled={!takesAsset} className="w-full" />
         </div>
       </FieldRow>
       {!takesAsset && (
