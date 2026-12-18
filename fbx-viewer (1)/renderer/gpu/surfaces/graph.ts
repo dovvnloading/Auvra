@@ -28,9 +28,9 @@ import { reportGpu } from "../report";
 type GraphBuffer = {
   device: GPUDevice;
   buffer: GPUBuffer;
-  data: Float32Array;
-  words: Uint32Array;
-  sent: Float32Array;
+  data: Float32Array<ArrayBuffer>;
+  words: Uint32Array<ArrayBuffer>;
+  sent: Float32Array<ArrayBuffer>;
 };
 
 const buffers = new WeakMap<THREE.Material, GraphBuffer>();

@@ -332,7 +332,7 @@ const writeWeights = (out: Uint8Array, weights: readonly number[], bits: number)
 };
 
 /** An opaque block split in two the way `split` says, in mode 8 at 4 bits or mode 6 at 8 bits; with its error. */
-const encodeSplit = (pixels: number[][], split: { seed: number; mask: number }, mode: typeof RGB_MODE | typeof RGB_SCALE_MODE): { bytes: Uint8Array; error: number } => {
+const encodeSplit = (pixels: number[][], split: { seed: number; mask: number }, mode: typeof RGB_MODE | typeof RGB_SCALE_MODE): { bytes: Uint8Array<ArrayBuffer>; error: number } => {
     const groups = [0, 1].map(part => pixels.map((_, i) => i).filter(i => ((split.mask >> i) & 1) === part));
     const weights = new Array<number>(16).fill(0);
     const values: number[] = [];

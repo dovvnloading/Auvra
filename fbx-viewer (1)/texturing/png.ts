@@ -189,10 +189,13 @@ const readRows = async (blob: Blob): Promise<PngRows> => {
     // Inflate into one pre-budgeted buffer. Never use Response.arrayBuffer():
     // the stream can expand beyond what the IHDR claims.
     let nextPart = 0;
-    const compressed = new ReadableStream<Uint8Array>({
+    const compressed = new ReadableStream<Uint8Array<ArrayBuffer>>({
         pull(controller) {
-            if (nextPart < parts.length) controller.enqueue(parts[nextPart++]);
-            else controller.close();
+            // The decompressor takes only memory the page owns: a part on a shared buffer is fed as an exact copy.
+            if (nextPart < parts.length) {
+                const part = parts[nextPart++];
+                controller.enqueue(part.buffer instanceof ArrayBuffer ? part as Uint8Array<ArrayBuffer> : part.slice());
+            } else controller.close();
         },
     });
     const reader = compressed.pipeThrough(new DecompressionStream('deflate')).getReader();

@@ -302,7 +302,7 @@ interface Resources {
   markDepth: GPUTextureView | null;
   product: VirtualShadowsProduct;
   /** The page table as the shader sees it. */
-  table: Uint32Array;
+  table: Uint32Array<ArrayBuffer>;
   /** What each table slot is held by, drawn or not. */
   owners: Int32Array;
   dirtyLow: Int32Array;
