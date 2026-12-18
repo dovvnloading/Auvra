@@ -177,12 +177,12 @@ const noise = (seed: number) => {
  * pre-delay, then noise (decorrelated between the channels) falling by 60 dB over the decay time and
  * darkening as it goes, plus the preset's discrete echoes. The same preset and rate give the same samples.
  */
-export const generateImpulseResponse = (preset: ReverbPreset, sampleRate: number): [Float32Array, Float32Array] => {
+export const generateImpulseResponse = (preset: ReverbPreset, sampleRate: number): [Float32Array<ArrayBuffer>, Float32Array<ArrayBuffer>] => {
     const { decay, preDelay, damping, echoes } = REVERB_CHARACTERS[preset];
     const rate = Math.max(1, Math.round(sampleRate));
     const offset = Math.round(preDelay * rate);
     const tail = Math.max(1, Math.round(decay * rate));
-    const channels: [Float32Array, Float32Array] = [new Float32Array(offset + tail), new Float32Array(offset + tail)];
+    const channels: [Float32Array<ArrayBuffer>, Float32Array<ArrayBuffer>] = [new Float32Array(offset + tail), new Float32Array(offset + tail)];
     const falloff = Math.pow(10, -3 / tail);
     channels.forEach((data, channel) => {
         const random = noise((REVERB_PRESETS.indexOf(preset) + 1) * 2 + channel);

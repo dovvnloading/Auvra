@@ -38,7 +38,7 @@ const blurOnce = (from: Float32Array, to: Float32Array, lines: number, length: n
 
 export const blurred = (values: Float32Array, width: number, height: number, radius: number): Float32Array => {
   let current = values;
-  let spare = new Float32Array(values.length);
+  let spare: Float32Array = new Float32Array(values.length);
   for (let pass = 0; pass < BLUR_PASSES; pass += 1) {
     blurOnce(current, spare, height, width, width, 1, radius);
     const rows = spare;

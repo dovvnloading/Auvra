@@ -9,7 +9,7 @@ import type { CharacterKit, KitClearance, KitItem, KitSkinClearance } from './ki
  * Then cloth is pushed back out wherever the skin under it has come closer than it may (see KitClearance):
  * a build that swells the skin more than the points the cloth hangs from would show the skin through it.
  */
-export const fitItem = (item: KitItem, positions: Float32Array, out = new Float32Array(item.vertexCount * 3), measureOn: Float32Array = positions): Float32Array => {
+export const fitItem = (item: KitItem, positions: Float32Array, out: Float32Array = new Float32Array(item.vertexCount * 3), measureOn: Float32Array = positions): Float32Array => {
   const scale = [1, 1, 1];
   item.scales.forEach((axisScale, axis) => {
     if (axisScale && axisScale.length > 0) scale[axis] = Math.abs(measureOn[axisScale.from * 3 + axis] - measureOn[axisScale.to * 3 + axis]) / axisScale.length;

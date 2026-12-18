@@ -31,7 +31,7 @@ export interface UvStats {
     folded: number;
 }
 
-export interface LayoutMeasure { triangleStretch: Float32Array; stats: UvStats }
+export interface LayoutMeasure { triangleStretch: Float32Array<ArrayBuffer>; stats: UvStats }
 
 /** Corner numbers 0, 1, 2… for layouts kept two values per corner, in triangle order. */
 let inOrder = new Uint32Array(0);
@@ -123,7 +123,7 @@ export const measureLayout = (topology: UvTopology, cornerUv: Float32Array, char
 };
 
 /** A chart as it travels between threads: plain typed arrays. */
-export interface ChartData { faces: Uint32Array; vertexWeld: Uint32Array; corners: Uint32Array }
+export interface ChartData { faces: Uint32Array<ArrayBuffer>; vertexWeld: Uint32Array<ArrayBuffer>; corners: Uint32Array }
 
 export const chartToData = (chart: Chart): ChartData => ({ faces: Uint32Array.from(chart.faces), vertexWeld: Uint32Array.from(chart.vertexWeld), corners: chart.corners });
 

@@ -48,9 +48,9 @@ const _color = new THREE.Color();
 export class SkidMarkBuffer {
     readonly capacity: number;
     /** Four corners per quad. */
-    readonly positions: Float32Array;
+    readonly positions: Float32Array<ArrayBuffer>;
     /** RGBA per corner (linear). */
-    readonly colors: Float32Array;
+    readonly colors: Float32Array<ArrayBuffer>;
     readonly mesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>;
     /** The next quad to write. */
     next = 0;

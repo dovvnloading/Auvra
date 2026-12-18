@@ -69,8 +69,8 @@ struct PaintOut {
 /** The part of a SkidMarkBuffer this reads. */
 export interface GpuSkidSource {
   readonly capacity: number;
-  readonly positions: Float32Array;
-  readonly colors: Float32Array;
+  readonly positions: Float32Array<ArrayBuffer>;
+  readonly colors: Float32Array<ArrayBuffer>;
   next: number;
   count: number;
 }

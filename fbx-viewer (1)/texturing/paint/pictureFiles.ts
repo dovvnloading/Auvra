@@ -81,7 +81,7 @@ const asPngPixels = <T extends Uint8Array | Uint16Array>(picture: PictureData, m
 };
 
 /** An uncompressed TGA: grey (type 3) or colour (type 2, BGR or BGRA), rows from the top. */
-export const writeTga = (picture: PictureData): Uint8Array => {
+export const writeTga = (picture: PictureData): Uint8Array<ArrayBuffer> => {
     const { width, height, channels } = picture;
     const out = new Uint8Array(18 + width * height * channels);
     out[2] = channels === 1 ? 3 : 2;
@@ -102,7 +102,7 @@ export const writeTga = (picture: PictureData): Uint8Array => {
 };
 
 /** A baseline TIFF, little-endian, one uncompressed strip: 8 or 16 bits unsigned, or 32-bit float. */
-export const writeTiff = (picture: PictureData, bits: 8 | 16 | 32): Uint8Array => {
+export const writeTiff = (picture: PictureData, bits: 8 | 16 | 32): Uint8Array<ArrayBuffer> => {
     const { width, height, channels } = picture;
     const bytes = bits / 8;
     const dataSize = width * height * channels * bytes;
@@ -147,7 +147,7 @@ export const writeTiff = (picture: PictureData, bits: 8 | 16 | 32): Uint8Array =
 };
 
 /** An OpenEXR file: one part, uncompressed scan lines of half or full floats (Y for grey, else R, G, B and A). */
-export const writeExr = (picture: PictureData, bits: 16 | 32): Uint8Array => {
+export const writeExr = (picture: PictureData, bits: 16 | 32): Uint8Array<ArrayBuffer> => {
     const { width, height, channels } = picture;
     const names = channels === 1 ? ['Y'] : channels === 3 ? ['B', 'G', 'R'] : ['A', 'B', 'G', 'R'];
     const source = (name: string) => (name === 'Y' || name === 'R' ? 0 : name === 'G' ? 1 : name === 'B' ? 2 : 3);

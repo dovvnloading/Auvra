@@ -1,7 +1,7 @@
 import type { KitSurface } from './kit';
 
 /** Each vertex's normal: the normals of the triangles around it, weighted by their size. */
-export const vertexNormals = (surface: KitSurface, positions: Float32Array, vertexCount: number, out = new Float32Array(vertexCount * 3)): Float32Array => {
+export const vertexNormals = (surface: KitSurface, positions: Float32Array, vertexCount: number, out: Float32Array = new Float32Array(vertexCount * 3)): Float32Array => {
   out.fill(0);
   const { corners, triangles } = surface;
   for (let at = 0; at < triangles.length; at += 3) {
