@@ -340,17 +340,50 @@ export const usePanelWidth = (key: string, initial: number, min: number, max: nu
   const save = () => {
     try { window.localStorage.setItem(`auvra.panel.${key}`, String(widthRef.current)); } catch { /* A remembered width is a nicety. */ }
   };
-  return { width, setWidth: (value: number) => setWidth(Math.max(min, Math.min(max, value))), save };
+  const resize = (value: number) => {
+    const next = Math.round(Math.max(min, Math.min(max, value)));
+    // Set at once so a save straight after a key press keeps the new width, not the last render's.
+    widthRef.current = next;
+    setWidth(next);
+  };
+  return { width, setWidth: resize, save, min, max };
 };
 
-/** The strip between two panels that resizes one of them. */
+/** How far one arrow press moves a panel edge; Shift moves it further. */
+const EDGE_STEP = 8;
+const EDGE_BIG_STEP = 48;
+
+/**
+ * The strip between two panels that resizes one of them: dragged, or focused with Tab and moved
+ * with the arrow keys (Shift for bigger steps, Home and End for the narrowest and widest).
+ * ``side`` is where the resized panel sits; the arrows move the edge itself, so Right always moves
+ * it right whichever panel that grows.
+ */
 export const PanelEdge: React.FC<{
   side: 'left' | 'right';
   width: number;
   onResize: (width: number) => void;
   onDone: () => void;
   label: string;
-}> = ({ side, width, onResize, onDone, label }) => {
+  min?: number;
+  max?: number;
+}> = ({ side, width, onResize, onDone, label, min, max }) => {
+  const key = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    if (event.altKey || event.ctrlKey || event.metaKey) return;
+    const step = event.shiftKey ? EDGE_BIG_STEP : EDGE_STEP;
+    // Moving the edge right widens a panel on its left and narrows one on its right.
+    const grows = side === 'left' ? 1 : -1;
+    let next: number | null = null;
+    if (event.key === 'ArrowRight') next = width + step * grows;
+    else if (event.key === 'ArrowLeft') next = width - step * grows;
+    else if (event.key === 'Home' && min !== undefined) next = min;
+    else if (event.key === 'End' && max !== undefined) next = max;
+    if (next === null) return;
+    event.preventDefault();
+    event.stopPropagation();
+    onResize(next);
+    onDone();
+  };
   const start = (event: React.PointerEvent<HTMLDivElement>) => {
     event.preventDefault();
     const from = event.clientX;
@@ -372,10 +405,18 @@ export const PanelEdge: React.FC<{
       role="separator"
       aria-orientation="vertical"
       aria-label={label}
+      aria-valuenow={Math.round(width)}
+      aria-valuemin={min}
+      aria-valuemax={max}
+      aria-valuetext={`${Math.round(width)} pixels wide`}
+      tabIndex={0}
       onPointerDown={start}
-      className="group relative z-10 w-px shrink-0 cursor-col-resize bg-ground"
+      onKeyDown={key}
+      title={`${label}: drag, or focus and use the arrow keys`}
+      className="group relative z-10 w-px shrink-0 cursor-col-resize bg-ground outline-none"
     >
-      <span className="absolute inset-y-0 -left-1 -right-1 transition-colors duration-100 group-hover:bg-accent/40 group-active:bg-accent/60" />
+      {/* Wider than the 1px line so it is easy to grab, without taking layout width. */}
+      <span className="absolute inset-y-0 -left-1.5 -right-1.5 transition-colors duration-100 group-hover:bg-accent/40 group-active:bg-accent/60 group-focus-visible:bg-accent/70" />
     </div>
   );
 };

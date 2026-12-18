@@ -24,13 +24,16 @@ interface BlueprintInspectorPanelProps {
     /** The weapon being fitted to the hands in the preview, and the point being picked on it. */
     weaponFocus?: WeaponFocus | null;
     onWeaponFocus?: (focus: WeaponFocus | null) => void;
+    /** The panel's width in pixels, set by the edge beside it. */
+    width?: number;
 }
 
 export const BlueprintInspectorPanel: React.FC<BlueprintInspectorPanelProps> = ({
     blueprint,
     onUpdate,
     weaponFocus = null,
-    onWeaponFocus
+    onWeaponFocus,
+    width = 320
 }) => {
     const { textures, audioAssets, models, attachments, sockets, updateAttachment } = useScene();
 
@@ -154,7 +157,7 @@ export const BlueprintInspectorPanel: React.FC<BlueprintInspectorPanelProps> = (
     }, [blueprint.weaponSounds, audioAssets]);
 
     return (
-        <div className="w-80 bg-gray-900 border-l border-gray-800 flex flex-col shrink-0">
+        <div style={{ width }} className="bg-gray-900 flex flex-col shrink-0">
             {/* Tabs */}
             <div role="group" aria-label="Blueprint inspector sections" className="flex border-b border-gray-800 bg-gray-950 overflow-x-auto custom-scrollbar">
                 <button 

@@ -289,7 +289,7 @@ export const RetextureEditor: React.FC = () => {
         <PanelTitle>Models</PanelTitle>
         <AssetRail models={paintable} selectedId={model?.id ?? null} onSelect={setModelId} loading={isLoading} />
       </aside>
-      <PanelEdge side="left" width={left.width} onResize={left.setWidth} onDone={left.save} label="Resize the models panel" />
+      <PanelEdge side="left" width={left.width} onResize={left.setWidth} onDone={left.save} min={left.min} max={left.max} label="Resize the models panel" />
 
       <main className="flex min-w-0 flex-1 flex-col gap-px">
         <div ref={stage} className="relative min-h-0 flex-1 overflow-hidden">
@@ -439,7 +439,7 @@ export const RetextureEditor: React.FC = () => {
         </div>
       </main>
 
-      <PanelEdge side="right" width={right.width} onResize={right.setWidth} onDone={right.save} label="Resize the parts panel" />
+      <PanelEdge side="right" width={right.width} onResize={right.setWidth} onDone={right.save} min={right.min} max={right.max} label="Resize the parts panel" />
       <aside style={{ width: right.width }} className="flex shrink-0 flex-col bg-panel">
         <PanelTitle>Parts</PanelTitle>
         <div className="min-h-0 flex-1 overflow-y-auto">
