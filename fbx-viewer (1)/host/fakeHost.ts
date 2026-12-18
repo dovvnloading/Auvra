@@ -222,7 +222,10 @@ export class FakeHost implements HostTransport {
     if (request.method.toUpperCase() !== ticket.method) throw { code: "asset_method_denied" };
     if (ticket.method === "PUT") {
       if (request.mime !== ticket.mime || !request.body || request.body.byteLength !== ticket.size) throw { code: "asset_size_or_mime_denied" };
-      const digest = await crypto.subtle.digest("SHA-256", request.body);
+      // Web Crypto takes only memory it can own: hash an exact copy of the body's bytes, never a shared view.
+      const owned = new Uint8Array(request.body.byteLength);
+      owned.set(request.body);
+      const digest = await crypto.subtle.digest("SHA-256", owned);
       const sha256 = [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
       ticket.sha256 = sha256; ticket.consumed = true; if (ticket.preparedKey) this.preparedModels.add(ticket.preparedKey); else this.uploaded.add(sha256); return { status: 204, sha256 };
     }
