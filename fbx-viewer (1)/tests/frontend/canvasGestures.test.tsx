@@ -187,7 +187,7 @@ const state = (id: string, x: number): GraphState => ({
 
 describe('Animation Graph canvas gestures', () => {
   const renderGraph = () => {
-    const graph: AnimationGraphData = { variables: [], inputs: [], states: [state('Idle', 0), state('Run', 300)], transitions: [] } as AnimationGraphData;
+    const graph: AnimationGraphData = { variables: [], inputs: [], states: [state('Idle', 0), state('Run', 300)], transitions: [], activeStateId: null };
     const updateGraph = vi.fn();
     const onMoveEnd = vi.fn();
     const view = render(<GraphCanvas graph={graph} modelId="m1" updateGraph={updateGraph} selectedNodeId={null} onSelectNode={vi.fn()} availableClips={[]} onMoveEnd={onMoveEnd} />);
