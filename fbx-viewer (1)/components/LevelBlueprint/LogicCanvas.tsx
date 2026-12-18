@@ -80,7 +80,7 @@ export const LogicCanvas: React.FC<LogicCanvasProps> = ({
     const pinLayouts = useRef<Record<string, { x: number, y: number }>>({});
     const [tick, setTick] = useState(0); 
 
-    const handleRegisterLayout = useCallback((nodeId: string, width: number, height: number, pinOffsets: Record<string, { x: number, y: number }>) => {
+    const handleRegisterLayout = useCallback((_nodeId: string, _width: number, _height: number, pinOffsets: Record<string, { x: number, y: number }>) => {
         let hasChanges = false;
         
         Object.entries(pinOffsets).forEach(([pinId, offset]) => {
