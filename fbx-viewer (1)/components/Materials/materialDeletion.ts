@@ -44,3 +44,29 @@ export const deleteMaterialQuestion = (name: string, uses: MaterialUses): { titl
         : 'Nothing uses it. You can undo this.';
     return { title: `Delete "${name}"?`, message };
 };
+
+/**
+ * The overrides to put back on a model when a deletion is undone: only the
+ * entries that named the material, on top of the model's overrides as they
+ * are now, so changes made since the deletion stay. A part given another
+ * material since is left alone and reported. Null when nothing needs writing.
+ */
+export const overridesToRestore = (
+    assetId: string,
+    captured: MaterialOverrides,
+    current: MaterialOverrides,
+): { overrides: MaterialOverrides; skipped: string[] } | null => {
+    const overrides: MaterialOverrides = { ...current };
+    const skipped: string[] = [];
+    let changed = false;
+    for (const [part, override] of Object.entries(captured)) {
+        if (override.materialId !== assetId) continue;
+        const now = current[part];
+        if (now?.materialId === assetId) continue;
+        if (now?.materialId) { skipped.push(part); continue; }
+        // What was set on the part since the deletion stays; the material and its settings come back.
+        overrides[part] = { ...structuredClone(override), ...(now ?? {}), materialId: assetId };
+        changed = true;
+    }
+    return changed || skipped.length ? { overrides: changed ? overrides : current, skipped } : null;
+};
