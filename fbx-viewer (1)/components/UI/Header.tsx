@@ -1,6 +1,6 @@
 
 import React, { useLayoutEffect, useRef, useState } from 'react';
-import { BlueprintIcon, BrushIcon, GamepadIcon, GearIcon, GraphIcon, GridIcon, HistoryIcon, LanguagesIcon, LayoutIcon, MaterialIcon, PersonIcon, RetextureIcon, SaveIcon, SlidersIcon, TreesIcon } from './Icons';
+import { BlueprintIcon, BrushIcon, GamepadIcon, GearIcon, GraphIcon, GridIcon, HistoryIcon, LanguagesIcon, LayoutIcon, MaterialIcon, PersonIcon, RetextureIcon, SaveIcon, SlidersIcon, TilesIcon, TreesIcon } from './Icons';
 import { useScene } from '../../context/SceneContext';
 import type { ProjectTemplate } from '../../types';
 import { NewProjectMenu } from './NewProjectMenu';
@@ -45,26 +45,53 @@ export const Header: React.FC<HeaderProps> = ({ activeTab, onTabChange }) => {
   const roomyRuler = useRef<HTMLDivElement>(null);
   const compactRuler = useRef<HTMLDivElement>(null);
   const [density, setDensity] = useState<TabDensity>('roomy');
+  // Where even icons do not fit, the strip scrolls: a fade marks each side with views out of sight,
+  // and the views menu beside it lists them all, so no view is ever only reachable by scrolling.
+  const [hidden, setHidden] = useState({ before: false, after: false });
   useLayoutEffect(() => {
     const strip = tabStrip.current;
     const roomy = roomyRuler.current;
     const compact = compactRuler.current;
     if (!strip || !roomy || !compact) return undefined;
+    const measure = () => {
+      const before = strip.scrollLeft > 1;
+      const after = strip.scrollLeft + strip.clientWidth < strip.scrollWidth - 1;
+      setHidden((last) => (last.before === before && last.after === after ? last : { before, after }));
+    };
     const fit = () => {
       const room = strip.clientWidth;
       setDensity(roomy.scrollWidth <= room ? 'roomy' : compact.scrollWidth <= room ? 'compact' : 'icons');
+      measure();
     };
     fit();
-    const observer = new ResizeObserver(fit);
-    for (const element of [strip, roomy, compact]) observer.observe(element);
-    return () => observer.disconnect();
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(fit);
+    for (const element of [strip, roomy, compact]) observer?.observe(element);
+    strip.addEventListener('scroll', measure, { passive: true });
+    return () => {
+      observer?.disconnect();
+      strip.removeEventListener('scroll', measure);
+    };
   }, []);
+  // The open view's tab is always in sight, whichever way it was opened.
+  useLayoutEffect(() => {
+    const strip = tabStrip.current;
+    const tab = strip?.querySelector<HTMLElement>('[aria-current="page"]');
+    if (!strip || !tab) return;
+    if (tab.offsetLeft < strip.scrollLeft) strip.scrollLeft = tab.offsetLeft;
+    else if (tab.offsetLeft + tab.offsetWidth > strip.scrollLeft + strip.clientWidth) strip.scrollLeft = tab.offsetLeft + tab.offsetWidth - strip.clientWidth;
+  }, [activeTab, density]);
+  const overflowing = hidden.before || hidden.after;
+  const viewItems: MenuButtonItem[] = TABS.map((tab) => ({
+    label: tab.label,
+    description: activeTab === tab.id ? 'Open now' : undefined,
+    onSelect: () => onTabChange?.(tab.id),
+  }));
 
   const tabLook = (tab: (typeof TABS)[number], look: TabDensity): { named: boolean; className: string } => {
     const active = activeTab === tab.id;
     return {
       named: active || look !== 'icons',
-      className: `relative flex shrink-0 items-center gap-1.5 ${TAB_PADDING[look]} text-xs transition-colors duration-75 ${active ? 'font-medium text-ink' : 'text-ink-2 hover:text-ink'}`,
+      className: `relative flex shrink-0 items-center gap-1.5 ${TAB_PADDING[look]} text-xs outline-none transition-colors duration-75 focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent ${active ? 'font-medium text-ink' : 'text-ink-2 hover:text-ink'}`,
     };
   };
   const ruler = (look: TabDensity, ref: React.RefObject<HTMLDivElement | null>) => (
@@ -122,6 +149,7 @@ export const Header: React.FC<HeaderProps> = ({ activeTab, onTabChange }) => {
          <MenuButton label="Build" title="Build the game to run outside the editor" disabled={isLoading} items={buildItems} />
        </div>
 
+       <div className="relative flex min-w-0 flex-1 items-stretch">
        <nav ref={tabStrip} aria-label="Editor views" className="scrollbar-none flex min-w-0 flex-1 items-stretch overflow-x-auto">
          {TABS.map((tab) => {
            const active = activeTab === tab.id;
@@ -143,6 +171,14 @@ export const Header: React.FC<HeaderProps> = ({ activeTab, onTabChange }) => {
            );
          })}
        </nav>
+       {hidden.before && <span aria-hidden className="pointer-events-none absolute inset-y-0 left-0 w-5 bg-gradient-to-r from-panel to-transparent" />}
+       {hidden.after && <span aria-hidden className="pointer-events-none absolute inset-y-0 right-0 w-5 bg-gradient-to-l from-panel to-transparent" />}
+       </div>
+       {overflowing && (
+         <div className="flex shrink-0 items-center">
+           <MenuButton label="All views" hideLabel icon={<TilesIcon size={13} />} title="Some views are out of sight: open any view from this list" items={viewItems} />
+         </div>
+       )}
 
        <div className="ml-auto flex min-w-0 shrink-0 items-center gap-1">
          {typeof projectStatus.progress === 'number' && <div className="text-2xs tabular-nums text-accent">{Math.round(projectStatus.progress * 100)}%</div>}

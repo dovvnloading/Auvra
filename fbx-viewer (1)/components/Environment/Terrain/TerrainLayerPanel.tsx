@@ -293,28 +293,28 @@ export const TerrainLayerPanel: React.FC<TerrainLayerPanelProps> = ({ terrain, s
                             />
                         </Row>
                         <Row label="Colour" hint="Its colour texture">
-                            <Select value={layer.textureId ?? NOT_CHOSEN} options={textureOptions} onChange={(value: string) => commitLayers(layers.map((current, index) => {
+                            <Select label="Colour texture" value={layer.textureId ?? NOT_CHOSEN} options={textureOptions} onChange={(value: string) => commitLayers(layers.map((current, index) => {
                                 if (index !== selected) return current;
                                 const { textureId: _gone, ...rest } = current;
                                 return value ? { ...rest, textureId: value } : rest;
                             }))} />
                         </Row>
                         <Row label="Normal" hint="Its normal map: the bumps light catches">
-                            <Select value={layer.normalTextureId ?? NOT_CHOSEN} options={textureOptions} onChange={(value: string) => commitLayers(layers.map((current, index) => {
+                            <Select label="Normal map" value={layer.normalTextureId ?? NOT_CHOSEN} options={textureOptions} onChange={(value: string) => commitLayers(layers.map((current, index) => {
                                 if (index !== selected) return current;
                                 const { normalTextureId: _gone, ...rest } = current;
                                 return value ? { ...rest, normalTextureId: value } : rest;
                             }))} />
                         </Row>
                         <Row label="Roughness" hint="Its roughness map">
-                            <Select value={layer.roughnessTextureId ?? NOT_CHOSEN} options={textureOptions} onChange={(value: string) => commitLayers(layers.map((current, index) => {
+                            <Select label="Roughness map" value={layer.roughnessTextureId ?? NOT_CHOSEN} options={textureOptions} onChange={(value: string) => commitLayers(layers.map((current, index) => {
                                 if (index !== selected) return current;
                                 const { roughnessTextureId: _gone, ...rest } = current;
                                 return value ? { ...rest, roughnessTextureId: value } : rest;
                             }))} />
                         </Row>
                         <Row label="Height" hint="Its height map: with Height blend, the taller of two layers shows first where they meet">
-                            <Select value={layer.heightTextureId ?? NOT_CHOSEN} options={textureOptions} onChange={(value: string) => commitLayers(layers.map((current, index) => {
+                            <Select label="Height map" value={layer.heightTextureId ?? NOT_CHOSEN} options={textureOptions} onChange={(value: string) => commitLayers(layers.map((current, index) => {
                                 if (index !== selected) return current;
                                 const { heightTextureId: _gone, ...rest } = current;
                                 return value ? { ...rest, heightTextureId: value } : rest;

@@ -37,7 +37,7 @@ export const TextureCard: React.FC<TextureCardProps> = ({ texture, onDelete, nam
                 </div>
 
                 {/* Actions Overlay */}
-                <div className="absolute inset-0 bg-black/60 backdrop-blur-[1px] opacity-0 group-hover:opacity-100 transition-opacity flex flex-col items-center justify-center gap-2">
+                <div className="absolute inset-0 bg-black/60 backdrop-blur-[1px] opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity flex flex-col items-center justify-center gap-2">
                     <button
                         type="button"
                         aria-label={`Preview ${texture.name}`}
@@ -48,8 +48,10 @@ export const TextureCard: React.FC<TextureCardProps> = ({ texture, onDelete, nam
                         <ExpandIcon size={14} />
                     </button>
                     <button
+                        type="button"
+                        aria-label={`Delete ${texture.name}`}
                         onClick={(e) => { e.stopPropagation(); onDelete(); }}
-                        className="p-2 bg-red-600 hover:bg-red-500 text-white rounded-full transition-colors"
+                        className="focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white p-2 bg-red-600 hover:bg-red-500 text-white rounded-full transition-colors"
                         title="Delete Texture"
                     >
                         <TrashIcon size={14} />

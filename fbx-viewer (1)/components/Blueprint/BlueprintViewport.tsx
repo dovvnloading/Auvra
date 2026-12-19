@@ -1,5 +1,5 @@
 
-import React, { useState, useMemo } from 'react';
+import React, { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { CheckIcon, ChevronUpIcon, CubeIcon, EyeIcon, RedoIcon, SearchIcon, ShieldIcon, SkullIcon, TrashIcon, UndoIcon, WandIcon } from '../UI/Icons';
 import { Blueprint, LoadedModelData } from '../../types';
@@ -25,6 +25,9 @@ interface BlueprintViewportProps {
     onWeaponPoint?: (point: [number, number, number]) => void;
 }
 
+/** Below this width the toolbar is compact. */
+const COMPACT_TOOLBAR_WIDTH = 600;
+
 export const BlueprintViewport: React.FC<BlueprintViewportProps> = ({
     blueprint,
     linkedModel,
@@ -40,6 +43,18 @@ export const BlueprintViewport: React.FC<BlueprintViewportProps> = ({
     const { textures, attachments } = useScene();
     const { addNotification } = useNotification();
     const [isMeshSelectorOpen, setIsMeshSelectorOpen] = useState(false);
+    // Narrow, the toolbar drops its mode label and words: the name, undo, redo and delete stay in reach.
+    const toolbarRef = useRef<HTMLDivElement>(null);
+    const [compactToolbar, setCompactToolbar] = useState(false);
+    useLayoutEffect(() => {
+        const toolbar = toolbarRef.current;
+        if (!toolbar || typeof ResizeObserver === 'undefined') return undefined;
+        const fit = () => setCompactToolbar(toolbar.clientWidth > 0 && toolbar.clientWidth < COMPACT_TOOLBAR_WIDTH);
+        fit();
+        const observer = new ResizeObserver(fit);
+        observer.observe(toolbar);
+        return () => observer.disconnect();
+    }, []);
     const [meshSearch, setMeshSearch] = useState('');
     // A player with weapons previews them as play shows them once every weapon is carried: the first
     // one carried from the start held, at rest (carried) or in use (in hand), the others at their
@@ -124,24 +139,30 @@ export const BlueprintViewport: React.FC<BlueprintViewportProps> = ({
     return (
         <div className="flex-1 flex flex-col min-w-0 bg-gray-900 relative">
             {/* Blueprint Toolbar */}
-            <div className="h-12 border-b border-gray-800 bg-gray-900 shrink-0 flex items-center justify-between px-4 z-20">
-                <div className="flex items-center gap-4">
-                    <div className="flex items-center gap-2">
-                        {blueprint.type === 'Player Character' ? <ShieldIcon size={18} className="text-blue-400" /> : <SkullIcon size={18} className="text-red-400" />}
+            <div ref={toolbarRef} className={`h-12 border-b border-gray-800 bg-gray-900 shrink-0 flex items-center justify-between z-20 ${compactToolbar ? 'gap-2 px-2' : 'gap-4 px-4'}`}>
+                <div className="flex min-w-0 items-center gap-4">
+                    <div className="flex min-w-0 items-center gap-2">
+                        {blueprint.type === 'Player Character' ? <ShieldIcon size={18} className="shrink-0 text-blue-400" /> : <SkullIcon size={18} className="shrink-0 text-red-400" />}
                         <input 
                             value={blueprint.name}
+                            aria-label="Blueprint name"
+                            title={blueprint.name}
                             onChange={(e) => onUpdate(blueprint.id, { name: e.target.value }, { coalesce: 'name' })}
-                            className="bg-transparent text-sm font-bold text-white focus:outline-none focus:border-b border-gray-600 w-48"
+                            className="bg-transparent text-sm font-bold text-white focus:outline-none focus:border-b border-gray-600 w-48 min-w-16 shrink"
                         />
                     </div>
-                    <div className="h-6 w-px bg-gray-800"></div>
-                    <div className="flex items-center gap-2 text-xs text-gray-500">
-                        <CubeIcon size={12} />
-                        <span>Setup Mode</span>
-                    </div>
+                    {!compactToolbar && (
+                        <>
+                            <div className="h-6 w-px shrink-0 bg-gray-800"></div>
+                            <div className="flex shrink-0 items-center gap-2 text-xs text-gray-500">
+                                <CubeIcon size={12} />
+                                <span>Setup Mode</span>
+                            </div>
+                        </>
+                    )}
                 </div>
 
-                <div className="flex items-center gap-3">
+                <div className="flex shrink-0 items-center gap-3">
                     <div className="flex items-center gap-1">
                         <button
                             type="button"
@@ -171,9 +192,11 @@ export const BlueprintViewport: React.FC<BlueprintViewportProps> = ({
                             e.stopPropagation();
                             onRemove(blueprint.id);
                         }}
-                        className="flex items-center gap-2 text-xs font-bold bg-red-900/20 hover:bg-red-900/50 text-red-400 hover:text-red-200 px-3 py-1.5 rounded border border-red-900/50 transition-colors"
+                        aria-label={compactToolbar ? 'Delete blueprint' : undefined}
+                        title={compactToolbar ? 'Delete blueprint' : undefined}
+                        className={`flex items-center gap-2 text-xs font-bold bg-red-900/20 hover:bg-red-900/50 text-red-400 hover:text-red-200 py-1.5 rounded border border-red-900/50 transition-colors ${compactToolbar ? 'px-2' : 'px-3'}`}
                     >
-                        <TrashIcon size={12} /> Delete Blueprint
+                        <TrashIcon size={12} />{!compactToolbar && ' Delete Blueprint'}
                     </button>
                 </div>
             </div>

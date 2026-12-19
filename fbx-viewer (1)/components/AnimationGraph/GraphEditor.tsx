@@ -158,6 +158,7 @@ export const GraphEditor: React.FC<GraphEditorProps> = ({ visible }) => {
                     setSelectedNodeId(null); 
                 }}
                 options={contextOptions}
+                label={contextType === 'blueprint' ? 'Blueprint graph' : 'Model graph'}
               />
           </div>
 

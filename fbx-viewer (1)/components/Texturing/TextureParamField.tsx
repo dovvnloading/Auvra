@@ -203,7 +203,7 @@ export const ParamControl: React.FC<{
             );
         }
         case 'select':
-            return <Select value={String(value ?? param.default)} options={(param.options ?? []).map((option) => ({ value: option.value, label: option.label }))} onChange={(next) => onChange(next)} className="w-full" />;
+            return <Select label={param.label} value={String(value ?? param.default)} options={(param.options ?? []).map((option) => ({ value: option.value, label: option.label }))} onChange={(next) => onChange(next)} className="w-full" />;
         case 'ramp': {
             // Stops keep their alpha: a gradient map can fade to see-through.
             const stops = readRamp(value, (param.default as { stops: RampStop[] }).stops);
@@ -221,7 +221,7 @@ export const ParamControl: React.FC<{
         case 'curve':
             return <CurveEditor value={value} onChange={onChange} histogram={extras?.histogram} />;
         case 'texture':
-            return <Select value={String(value ?? '')} options={[{ value: '', label: 'No picture' }, ...textures.map((texture) => ({ value: texture.id, label: texture.name }))]} onChange={(next) => onChange(next)} className="w-full" />;
+            return <Select label={param.label} value={String(value ?? '')} options={[{ value: '', label: 'No picture' }, ...textures.map((texture) => ({ value: texture.id, label: texture.name }))]} onChange={(next) => onChange(next)} className="w-full" />;
         case 'code':
             return <CodeEditor label={param.label} code={String(value ?? '')} onChange={onChange} error={extras?.error} names={extras?.names} />;
         case 'string':
@@ -241,7 +241,7 @@ export const ParamControl: React.FC<{
         case 'font': {
             const current = String(value ?? param.default ?? '');
             const fonts = availableFonts();
-            return <Select value={current} options={[...(fonts.includes(current) || !current ? [] : [{ value: current, label: `${current} (not on this computer)` }]), ...fonts.map((font) => ({ value: font, label: font }))]} onChange={(next) => onChange(next)} className="w-full" />;
+            return <Select label={param.label} value={current} options={[...(fonts.includes(current) || !current ? [] : [{ value: current, label: `${current} (not on this computer)` }]), ...fonts.map((font) => ({ value: font, label: font }))]} onChange={(next) => onChange(next)} className="w-full" />;
         }
         default:
             return null;

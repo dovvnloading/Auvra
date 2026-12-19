@@ -261,7 +261,7 @@ export const MaterialPreview: React.FC<{
             </button>
             <div className="absolute bottom-1.5 left-1.5 right-1.5 flex items-center gap-1.5">
                 <div className="w-28" aria-label="Lighting">
-                    <Select value={lighting} options={PREVIEW_LIGHTINGS.map(option => ({ ...option }))} onChange={(next: string) => pickLighting(next as PreviewLighting)} className="w-full" />
+                    <Select value={lighting} options={PREVIEW_LIGHTINGS.map(option => ({ ...option }))} onChange={(next: string) => pickLighting(next as PreviewLighting)} className="w-full" label="Lighting" />
                 </div>
                 <span className="flex-1" />
                 <Button size="sm" variant={backgroundShown ? 'primary' : 'default'} aria-pressed={backgroundShown} onClick={toggleBackground} disabled={seesThrough}

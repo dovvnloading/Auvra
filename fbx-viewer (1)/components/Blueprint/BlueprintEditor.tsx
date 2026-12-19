@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BlueprintIcon } from '../UI/Icons';
+import { PanelEdge, usePanelWidth } from '../UI/kit';
 import { useScene } from '../../context/SceneContext';
 import { Blueprint } from '../../types';
 import { useEditorHistory } from '../../utils/history';
@@ -101,6 +102,10 @@ export const BlueprintEditor: React.FC<BlueprintEditorProps> = ({ visible }) => 
     // Memoize the array of raw clips to prevent mixer churn
     const rawClips = useMemo(() => allSceneClips.map(c => c.clip), [allSceneClips]);
 
+    // Both side panels can be narrowed to leave the preview room in a small window, and are remembered.
+    const files = usePanelWidth('blueprint.files', 256, 180, 360);
+    const inspector = usePanelWidth('blueprint.inspector', 320, 260, 480);
+
     return (
         <div className="flex h-full w-full bg-gray-950 text-white font-sans overflow-hidden">
             
@@ -112,7 +117,9 @@ export const BlueprintEditor: React.FC<BlueprintEditorProps> = ({ visible }) => 
                 onAdd={addBlueprint}
                 isCreatingPlayer={isCreatingPlayerBlueprint}
                 onRemove={removeBlueprint}
+                width={files.width}
             />
+            <PanelEdge side="left" width={files.width} onResize={files.setWidth} onDone={files.save} min={files.min} max={files.max} label="Resize the blueprint files panel" />
 
             {/* CENTER & RIGHT: Editor Content */}
             {selectedBlueprint ? (
@@ -133,7 +140,9 @@ export const BlueprintEditor: React.FC<BlueprintEditorProps> = ({ visible }) => 
                     />
 
                     {/* RIGHT: Properties */}
+                    <PanelEdge side="right" width={inspector.width} onResize={inspector.setWidth} onDone={inspector.save} min={inspector.min} max={inspector.max} label="Resize the blueprint properties panel" />
                     <BlueprintInspectorPanel
+                        width={inspector.width}
                         blueprint={selectedBlueprint}
                         onUpdate={handleUpdate}
                         weaponFocus={weaponFocus}

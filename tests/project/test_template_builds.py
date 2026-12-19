@@ -279,8 +279,9 @@ class TemplateBuildTests(unittest.TestCase):
             self.assertEqual((len(data), sha256(data)), (reference.size, asset_id), file_name)
             with store.open(asset_id) as stream:
                 self.assertEqual(data, stream.read(), file_name)
+            # Source assets are named by their content hash, which is also the checksum the player checks.
             self.assertEqual(shipped[asset_id], {"id": asset_id, "file": file_name, "mime": reference.mime,
-                                                 "size": reference.size})
+                                                 "size": reference.size, "sha256": asset_id})
 
         # References: startup level, player blueprint, level travel and object links resolve in the export.
         level_ids = [item["id"] for item in content["levels"]]

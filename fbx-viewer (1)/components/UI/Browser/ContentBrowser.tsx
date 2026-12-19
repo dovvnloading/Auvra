@@ -1,5 +1,5 @@
 import React, { useState, useRef, useMemo, useCallback, useEffect } from 'react';
-import { BlueprintIcon, FilterIcon, FolderOpenIcon } from '../Icons';
+import { BlueprintIcon, ChevronDownIcon, FilterIcon, FolderOpenIcon } from '../Icons';
 import { useScene } from '../../../context/SceneContext';
 import { useNotification } from '../../../context/NotificationContext';
 import { AssetCategory, AudioData, DEFAULT_MODEL_IMPORT_SETTINGS, LoadedModelData, ModelImportSettings, TextureData } from '../../../types';
@@ -144,7 +144,15 @@ export const ContentBrowser: React.FC = () => {
     }, [models, selectedModelId]);
 
     const [menu, setMenu] = useState<{ x: number; y: number; kind: BrowserAssetKind; id: string } | null>(null);
-    const closeMenu = useCallback(() => setMenu(null), []);
+    // Where the menu was opened from, given focus back when it closes (unless an action moved focus on).
+    const menuOrigin = useRef<HTMLElement | null>(null);
+    const closeMenu = useCallback(() => {
+        const origin = menuOrigin.current;
+        menuOrigin.current = null;
+        setMenu(null);
+        const focused = document.activeElement;
+        if (origin?.isConnected && (!focused || focused === document.body || focused.closest('[role="menu"]'))) origin.focus();
+    }, []);
 
     // --- Hover Logic for Live Preview ---
     const [hoveredModel, setHoveredModel] = useState<LoadedModelData | null>(null);
@@ -378,7 +386,15 @@ export const ContentBrowser: React.FC = () => {
     const openMenu = (event: React.MouseEvent, item: LibraryItem) => {
         event.preventDefault();
         handleHoverEnd();
+        menuOrigin.current = document.activeElement instanceof HTMLElement && document.activeElement !== document.body ? document.activeElement : null;
         setMenu({ x: event.clientX, y: event.clientY, kind: item.kind, id: item.id });
+    };
+    /** Opens an asset's menu below the control it was asked for from (its actions button, Shift+F10 or the menu key). */
+    const openMenuFrom = (origin: HTMLElement, item: LibraryItem) => {
+        handleHoverEnd();
+        menuOrigin.current = origin;
+        const box = origin.getBoundingClientRect();
+        setMenu({ x: box.left, y: box.bottom, kind: item.kind, id: item.id });
     };
 
     const actionState = (available: boolean, unavailableReason: string): AssetMenuAction => ({ available, unavailableReason });
@@ -557,8 +573,29 @@ export const ContentBrowser: React.FC = () => {
                 draggable={!isRenamingItem}
                 onDragStart={(event) => handleDragStart(event, item)}
                 onContextMenu={(event) => openMenu(event, item)}
+                onKeyDown={(event) => {
+                    // The keyboard's own way to the menu, from any control in the card.
+                    if (isRenamingItem || !(event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10'))) return;
+                    event.preventDefault();
+                    event.stopPropagation();
+                    openMenuFrom(event.target as HTMLElement, item);
+                }}
+                className="group/asset relative"
             >
                 {card}
+                {!isRenamingItem && (
+                    <button
+                        type="button"
+                        aria-label={`${item.name} actions`}
+                        aria-haspopup="menu"
+                        aria-expanded={menu?.kind === item.kind && menu.id === item.id}
+                        title="Rename, move and other actions (Shift+F10)"
+                        onClick={(event) => { event.stopPropagation(); openMenuFrom(event.currentTarget, item); }}
+                        className="absolute right-0.5 top-0.5 z-20 rounded bg-gray-900/90 p-1 text-gray-300 opacity-0 transition-opacity hover:text-white focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-blue-400 group-hover/asset:opacity-100 aria-expanded:opacity-100"
+                    >
+                        <ChevronDownIcon size={10} />
+                    </button>
+                )}
             </div>
         );
     };

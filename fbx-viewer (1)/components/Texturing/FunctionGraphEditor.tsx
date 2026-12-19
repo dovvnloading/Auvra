@@ -395,7 +395,7 @@ export const FunctionNodeInspector: React.FC<{
                     return (
                         <div key={param.key} className="space-y-1">
                             <span className="text-2xs text-ink-2">{param.label}</span>
-                            <Select value={String(value)} options={pictures.map((key) => ({ value: key, label: `Picture ${key.toUpperCase()}` }))} onChange={(next) => set(param.key, next)} className="w-full" />
+                            <Select label={param.label} value={String(value)} options={pictures.map((key) => ({ value: key, label: `Picture ${key.toUpperCase()}` }))} onChange={(next) => set(param.key, next)} className="w-full" />
                         </div>
                     );
                 }
@@ -461,7 +461,7 @@ export const NamedSettingsEditor: React.FC<{
                 <div key={setting.key} className="space-y-1 rounded border border-line bg-well p-1.5">
                     <div className="flex items-center gap-1">
                         <DraftText label="Setting name" value={setting.label} maxLength={48} className="min-w-0 flex-1" onCommit={(label) => onChange(index, { ...setting, label: label.trim() || setting.label })} />
-                        <Select value={setting.kind} options={NAMED_SETTING_KINDS.map((kind) => ({ value: kind.value, label: kind.label }))}
+                        <Select label={`${setting.label} kind`} value={setting.kind} options={NAMED_SETTING_KINDS.map((kind) => ({ value: kind.value, label: kind.label }))}
                             onChange={(kind: NamedSetting['kind']) => {
                                 const { min: _min, max: _max, ...rest } = setting;
                                 const ranged = kind === 'float' || kind === 'int' || kind === 'vec2';

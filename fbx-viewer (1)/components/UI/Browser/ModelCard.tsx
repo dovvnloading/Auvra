@@ -80,18 +80,22 @@ export const ModelCard: React.FC<ModelCardProps> = ({
 
                 {/* Add To Scene Overlay (Hidden for Animations) */}
                 {model.category !== 'Animation' && (
-                    <div className="absolute inset-0 bg-black/60 backdrop-blur-[1px] opacity-0 group-hover:opacity-100 transition-opacity flex flex-col items-center justify-center gap-2">
+                    <div className="absolute inset-0 bg-black/60 backdrop-blur-[1px] opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity flex flex-col items-center justify-center gap-2">
                         {!model.isPlacedInScene ? (
                             <button
+                                type="button"
+                                aria-label={`Add ${model.name} to the scene`}
                                 onClick={(e) => { e.stopPropagation(); onPlaceInScene(); }}
-                                className="px-3 py-1.5 bg-white hover:bg-blue-500 hover:text-white text-black text-2xs font-bold rounded shadow-lg transition-all transform hover:scale-105"
+                                className="focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400 px-3 py-1.5 bg-white hover:bg-blue-500 hover:text-white text-black text-2xs font-bold rounded shadow-lg transition-all transform hover:scale-105"
                             >
                                 Add to Scene
                             </button>
                         ) : (
                             <button
+                                type="button"
+                                aria-label={`Select ${model.name}`}
                                 onClick={(e) => { e.stopPropagation(); onSelect(); }}
-                                className="px-3 py-1.5 bg-blue-600 hover:bg-blue-500 text-accent-ink text-2xs font-bold rounded shadow-lg transition-all"
+                                className="focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400 px-3 py-1.5 bg-blue-600 hover:bg-blue-500 text-accent-ink text-2xs font-bold rounded shadow-lg transition-all"
                             >
                                 Select
                             </button>

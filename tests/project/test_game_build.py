@@ -4,6 +4,7 @@ import hashlib
 import io
 import json
 import os
+import shutil
 import tempfile
 import tracemalloc
 import unittest
@@ -110,7 +111,10 @@ class GameBuildTests(unittest.TestCase):
         self.assertEqual(manifest["settings"]["navigation"], {"agentRadius": 0.4, "agentHeight": 1.8, "maxSlopeDegrees": 40, "maxStepHeight": 0.35})
         self.assertEqual(manifest["levels"], [{"id": "level-1", "name": "First"}, {"id": "level-2", "name": "Second"}])
         self.assertEqual(manifest["domains"], list(DOMAIN_NAMES))
-        self.assertEqual(manifest["assets"], sorted([
+        # Every shipped asset carries the checksum of the file written, for the player to check.
+        for entry in manifest["assets"]:
+            self.assertEqual(entry["sha256"], sha256((self.destination / "game/assets" / entry["file"]).read_bytes()))
+        self.assertEqual([{key: value for key, value in entry.items() if key != "sha256"} for entry in manifest["assets"]], sorted([
             {"id": MODEL_ID, "file": f"{MODEL_ID}.fbx", "mime": "model/fbx", "size": 9},
             {"id": TEXTURE_ID, "file": f"{TEXTURE_ID}.png", "mime": "image/png", "size": 9},
             {"id": HEIGHTFIELD_ID, "file": f"{HEIGHTFIELD_ID}.ahf", "mime": "application/vnd.auvra.heightfield", "size": 7},
@@ -199,7 +203,7 @@ class GameBuildTests(unittest.TestCase):
         with asset_path.open("rb") as reader:
             self.assertEqual(hashlib.file_digest(reader, "sha256").hexdigest(), asset_id)
         self.assertEqual(self.load("game/game.json")["assets"], [
-            {"id": asset_id, "file": f"{asset_id}.fbx", "mime": "model/fbx", "size": byte_count},
+            {"id": asset_id, "file": f"{asset_id}.fbx", "mime": "model/fbx", "size": byte_count, "sha256": asset_id},
         ])
         record = next(item for item in self.load(BUILD_MARKER)["files"] if item["path"].endswith(f"{asset_id}.fbx"))
         self.assertEqual((record["size"], record["sha256"]), (byte_count, asset_id))
@@ -467,7 +471,7 @@ class GameBuildTests(unittest.TestCase):
 
         with mock.patch.object(game_build_module.os, "replace", side_effect=replace):
             report = self.build("build-2")
-        backups = list(self.output.glob(f".{self.destination.name}.previous-*"))
+        backups = list(self.output.glob(f".{self.destination.name}.previous*"))
         self.assertEqual(len(backups), 1)
         self.assertEqual((backups[0] / "late-user-notes.txt").read_bytes(), b"added during swap")
         self.assertTrue(any("changed during the build and was kept" in msg for msg in report.warnings))
@@ -533,7 +537,8 @@ class GameBuildTests(unittest.TestCase):
         manifest = self.load("game/game.json")
         self.assertEqual(manifest["schema"], 1)
         self.assertEqual(manifest["prepared"], {"version": 1, "textures": "bc", "models": [{"source": MODEL_ID, "asset": prepared_id}]})
-        self.assertIn({"id": prepared_id, "file": f"{prepared_id}.glb", "mime": "model/gltf-binary", "size": 9}, manifest["assets"])
+        self.assertIn({"id": prepared_id, "file": f"{prepared_id}.glb", "mime": "model/gltf-binary", "size": 9,
+                       "sha256": sha256(b"glb-bytes")}, manifest["assets"])
         self.assertIn(MODEL_ID, [asset["id"] for asset in manifest["assets"]])
         self.assertEqual((self.destination / "game/assets" / f"{prepared_id}.glb").read_bytes(), b"glb-bytes")
         self.assertIn(f"game/assets/{prepared_id}.glb", [item["path"] for item in self.load(BUILD_MARKER)["files"]])
@@ -582,6 +587,119 @@ class GameBuildTests(unittest.TestCase):
         # Nothing usable leaves the field out altogether.
         self.build("build-2", prepared={"version": 1, "textures": "bc", "models": [{"source": MODEL_ID, "asset": unusable}]}, read_prepared=read_prepared)
         self.assertNotIn("prepared", self.load("game/game.json"))
+
+    def test_prepared_models_stream_into_the_build_in_bounded_chunks(self):
+        prepared_id = "e" * 64
+        model = bytes(range(256)) * 4096  # 1 MiB
+        chunks = []
+
+        def copy_prepared(asset, write):
+            self.assertEqual(asset, prepared_id)
+            for start in range(0, len(model), 64 * 1024):
+                chunk = model[start:start + 64 * 1024]
+                chunks.append(len(chunk))
+                write(chunk)
+            return len(model), sha256(model)
+
+        report = self.build(
+            prepared={"version": 1, "textures": "bc", "models": [{"source": MODEL_ID, "asset": prepared_id}]},
+            copy_prepared=copy_prepared,
+        )
+        self.assertEqual(report.prepared_models, 1)
+        self.assertEqual(max(chunks), 64 * 1024)
+        self.assertEqual((self.destination / "game/assets" / f"{prepared_id}.glb").read_bytes(), model)
+        self.assertIn({"id": prepared_id, "file": f"{prepared_id}.glb", "mime": "model/gltf-binary",
+                       "size": len(model), "sha256": sha256(model)}, self.load("game/game.json")["assets"])
+
+    def test_a_prepared_model_that_fails_its_check_leaves_no_copy_and_the_source_is_used(self):
+        corrupt, lying, too_big = "e" * 64, "f" * 64, "9" * 64
+
+        def copy_prepared(asset, write):
+            write(b"half a model")
+            if asset == corrupt:
+                return None  # the store found it damaged part way through
+            if asset == lying:
+                return 12, "0" * 64  # says a digest the bytes do not have
+            write(b"x" * (game_build_module._CHUNK + 1))
+            return 0, "0" * 64
+
+        report = self.build(
+            prepared={"version": 1, "textures": "bc", "models": [
+                {"source": MODEL_ID, "asset": corrupt},
+                {"source": TEXTURE_ID, "asset": lying},
+                {"source": HEIGHTFIELD_ID, "asset": too_big},
+            ]},
+            copy_prepared=copy_prepared,
+        )
+        self.assertEqual(report.prepared_models, 0)
+        self.assertEqual(len(report.warnings), 3)
+        self.assertNotIn("prepared", self.load("game/game.json"))
+        for asset in (corrupt, lying, too_big):
+            self.assertFalse((self.destination / "game/assets" / f"{asset}.glb").exists())
+
+    def test_a_failure_writing_the_build_still_fails_it(self):
+        def copy_prepared(asset, write):
+            raise OSError("disk full")
+
+        with self.assertRaises(GameBuildError):
+            self.build(prepared={"version": 1, "textures": "bc", "models": [{"source": MODEL_ID, "asset": "e" * 64}]},
+                       copy_prepared=copy_prepared)
+        self.assertFalse(self.destination.exists())
+
+    def test_a_build_interrupted_between_the_renames_is_put_back_by_the_next_one(self):
+        self.build("build-1")
+        real_replace = os.replace
+
+        class Crash(BaseException):
+            pass
+
+        def replace(source, target):
+            # The process dies after moving the previous build aside, before publishing.
+            if Path(source).name.startswith(f".{self.destination.name}.staging-"):
+                raise Crash()
+            return real_replace(source, target)
+
+        with mock.patch.object(game_build_module.os, "replace", side_effect=replace):
+            with self.assertRaises(Crash):
+                self.build("build-2")
+        aside = self.output / f".{self.destination.name}.previous"
+        self.assertFalse(self.destination.exists())
+        self.assertTrue(aside.is_dir())
+
+        # The next build finds it under its one known name and puts it back first.
+        self.assertEqual(game_build_module.recover_interrupted_publish(self.destination),
+                         ["an earlier build was interrupted; the previous build was put back first"])
+        self.assertEqual(self.load("game/game.json")["buildId"], "build-1")
+        self.assertFalse(aside.exists())
+        report = self.build("build-3")
+        self.assertEqual(self.load("game/game.json")["buildId"], "build-3")
+        self.assertEqual(report.warnings, ())
+
+    def test_a_build_puts_back_the_previous_build_itself_and_clears_one_left_after_publishing(self):
+        self.build("build-1")
+        aside = self.output / f".{self.destination.name}.previous"
+        os.replace(self.destination, aside)
+        report = self.build("build-2")
+        self.assertIn("an earlier build was interrupted; the previous build was put back first", report.warnings)
+        self.assertEqual(self.load("game/game.json")["buildId"], "build-2")
+        self.assertFalse(aside.exists())
+
+        # Published, but the old build's removal was cut short: the next build clears it.
+        self.build("build-3")
+        leftover = self.output / f".{self.destination.name}.previous"
+        shutil.copytree(self.destination, leftover)
+        self.build("build-4")
+        self.assertFalse(leftover.exists())
+        self.assertEqual(self.load("game/game.json")["buildId"], "build-4")
+
+    def test_recovery_leaves_alone_a_folder_aside_that_is_not_an_unmodified_build(self):
+        self.build("build-1")
+        aside = self.output / f".{self.destination.name}.previous"
+        aside.mkdir()
+        (aside / "mine.txt").write_text("user file", encoding="utf-8")
+        self.build("build-2")
+        self.assertEqual((aside / "mine.txt").read_text(encoding="utf-8"), "user file")
+        self.assertEqual(self.load("game/game.json")["buildId"], "build-2")
 
 
 if __name__ == "__main__":

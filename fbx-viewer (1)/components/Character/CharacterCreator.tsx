@@ -305,7 +305,7 @@ export const CharacterCreator: React.FC = () => {
           )}
         </div>
       </aside>
-      <PanelEdge side="left" width={left.width} onResize={left.setWidth} onDone={left.save} label="Resize the characters panel" />
+      <PanelEdge side="left" width={left.width} onResize={left.setWidth} onDone={left.save} min={left.min} max={left.max} label="Resize the characters panel" />
 
       <main className="flex min-w-0 flex-1 flex-col gap-px">
         <div className="relative min-h-0 flex-1 overflow-hidden">
@@ -369,7 +369,7 @@ export const CharacterCreator: React.FC = () => {
         </div>
       </main>
 
-      <PanelEdge side="right" width={right.width} onResize={right.setWidth} onDone={right.save} label="Resize the settings panel" />
+      <PanelEdge side="right" width={right.width} onResize={right.setWidth} onDone={right.save} min={right.min} max={right.max} label="Resize the settings panel" />
       <aside style={{ width: right.width }} className="flex shrink-0 flex-col bg-panel">
         <div className="flex h-8 shrink-0 items-center border-b border-line px-2">
           <Segmented label="Settings" value={page} onChange={choosePage} options={PAGES} />

@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { createElement } from 'react';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import type { LoadedModelData } from '../../types';
 
@@ -30,7 +30,7 @@ describe('a map the texture library does not list yet', () => {
     };
     render(createElement(MaterialEditor, { model, textures: [], onSave: async () => undefined }));
     fireEvent.click(screen.getByRole('button', { name: /Body/ }));
-    await waitFor(() => expect(within(screen.getByLabelText('Base map')).getByRole('combobox').textContent).toContain('Painted Body.png'));
+    await waitFor(() => expect(screen.getByRole('combobox', { name: 'Base map' }).textContent).toContain('Painted Body.png'));
     expect(mocks.getSnapshotAll).toHaveBeenCalledTimes(1);
     expect(mocks.getSnapshotAll).toHaveBeenCalledWith('textures');
   });

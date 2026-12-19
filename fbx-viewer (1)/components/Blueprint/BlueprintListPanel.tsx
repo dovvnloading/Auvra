@@ -9,6 +9,8 @@ interface BlueprintListPanelProps {
     onAdd: (type: BlueprintType) => void;
     isCreatingPlayer: boolean;
     onRemove: (id: string) => void;
+    /** The panel's width in pixels, set by the edge beside it. */
+    width?: number;
 }
 
 export const BlueprintListPanel: React.FC<BlueprintListPanelProps> = ({
@@ -17,7 +19,8 @@ export const BlueprintListPanel: React.FC<BlueprintListPanelProps> = ({
     onSelect,
     onAdd,
     isCreatingPlayer,
-    onRemove
+    onRemove,
+    width = 256
 }) => {
     const hasPlayerCharacter = blueprints.some(bp => bp.type === 'Player Character');
     const handleBlueprintKeyDown = (event: React.KeyboardEvent<HTMLDivElement>, id: string) => {
@@ -28,7 +31,7 @@ export const BlueprintListPanel: React.FC<BlueprintListPanelProps> = ({
     };
 
     return (
-        <div className="w-64 bg-gray-900 border-r border-gray-800 flex flex-col shrink-0 z-20">
+        <div style={{ width }} className="bg-gray-900 flex flex-col shrink-0 z-20">
             <div className="p-3 border-b border-gray-800 shrink-0 flex items-center justify-between bg-gray-950">
                 <span className="text-xs font-bold text-gray-400 tracking-wider flex items-center gap-2">
                     <BlueprintIcon size={12} /> File manager

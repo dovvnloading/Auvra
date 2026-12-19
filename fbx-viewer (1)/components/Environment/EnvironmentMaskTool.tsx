@@ -213,6 +213,7 @@ export const EnvironmentMaskTool: React.FC<EnvironmentMaskToolProps> = ({ modelI
                     onChange={setInternalModelId}
                     options={[{ label: '-- Select Model --', value: '' }, ...modelOptions]}
                     disabled={!!modelId} // Lock if passed via prop
+                    label="Target mesh"
                 />
             </div>
 

@@ -89,7 +89,7 @@ const ValueField: React.FC<{ channel: PaintChannel; value: [number, number, numb
 /** How a fill's picture is laid on: along the UVs or from three sides, its repeats, turn and side blending. */
 const ProjectionFields: React.FC<{ value: FillProjection; onChange: (value: FillProjection) => void }> = ({ value, onChange }) => (
     <>
-        <Select value={value.projection} options={(Object.keys(PROJECTION_LABELS) as ProjectionMode[]).map((mode) => ({ value: mode, label: PROJECTION_LABELS[mode] }))}
+        <Select label="Projection" value={value.projection} options={(Object.keys(PROJECTION_LABELS) as ProjectionMode[]).map((mode) => ({ value: mode, label: PROJECTION_LABELS[mode] }))}
             onChange={(projection) => onChange({ ...value, projection: projection as ProjectionMode, scale: projection === 'uv' ? 1 : 4 })} className="w-full" />
         {(value.projection === 'planar' || value.projection === 'spherical' || value.projection === 'cylindrical') && (
             <div className="flex items-center gap-2 text-2xs text-zinc-400">
@@ -486,13 +486,13 @@ const LayerSettings: React.FC<{
         const readsFirst: PaintChannel = !CHANNEL_IS_COLOR[channel] && channel !== 'height' && document.channels.includes('height') ? 'height' : channel;
         return (
             <div className="space-y-1.5">
-                <Select value={source.kind} options={[{ value: 'value', label: 'A value' }, { value: 'texture', label: 'A picture' }, { value: 'graph', label: 'A texture graph' }, { value: 'below', label: 'The layers below' }, { value: 'current', label: 'What it wore before' }]}
+                <Select label={`${CHANNEL_LABELS[channel]} fill from`} value={source.kind} options={[{ value: 'value', label: 'A value' }, { value: 'texture', label: 'A picture' }, { value: 'graph', label: 'A texture graph' }, { value: 'below', label: 'The layers below' }, { value: 'current', label: 'What it wore before' }]}
                     onChange={(kind) => set(kind === 'value' ? { kind, value: [0.5, 0.5, 0.5] } : kind === 'texture' ? { kind, textureId: textures[0]?.id ?? '', projection: 'triplanar', scale: 4, rotation: 0, sharpness: 4 } : kind === 'graph' ? { kind, graphId: graphChoices[0]?.value ?? '', output: 'custom', values: {} } : kind === 'below' ? { kind, channel: readsFirst } : { kind: 'current' })}
                     className="w-full" />
                 {source.kind === 'value' && <ValueField channel={channel} value={source.value} onChange={(value) => set({ ...source, value })} />}
                 {source.kind === 'below' && (
                     <>
-                        <Select value={source.channel} options={channelChoices} onChange={(below) => set({ kind: 'below', channel: below as PaintChannel })} className="w-full" />
+                        <Select label={`${CHANNEL_LABELS[channel]} reads from the layers below`} value={source.channel} options={channelChoices} onChange={(below) => set({ kind: 'below', channel: below as PaintChannel })} className="w-full" />
                         <p className="text-2xs leading-snug text-zinc-500">What the layers below make of that channel, here{CHANNEL_IS_COLOR[source.channel] && !CHANNEL_IS_COLOR[channel] ? ' (its brightness)' : ''}. Blend modes and masks work on it as on any fill.</p>
                     </>
                 )}
@@ -503,12 +503,12 @@ const LayerSettings: React.FC<{
                     </>
                 )}
                 {source.kind === 'graph' && source.graphId === materialGraph && (
-                    <Select value={source.output} options={graphOutputs(resolve, source.graphId)} onChange={(output) => set({ ...source, output: String(output) })} className="w-full" />
+                    <Select label={`${CHANNEL_LABELS[channel]} graph output`} value={source.output} options={graphOutputs(resolve, source.graphId)} onChange={(output) => set({ ...source, output: String(output) })} className="w-full" />
                 )}
                 {source.kind === 'graph' && source.graphId !== materialGraph && (
                     <>
-                        <Select value={source.graphId} options={graphChoices} onChange={(graphId) => set({ ...source, graphId: String(graphId), output: graphOutputs(resolve, String(graphId))[0]?.value ?? 'custom', values: {} })} className="w-full" />
-                        <Select value={source.output} options={graphOutputs(resolve, source.graphId)} onChange={(output) => set({ ...source, output: String(output) })} className="w-full" />
+                        <Select label={`${CHANNEL_LABELS[channel]} texture graph`} value={source.graphId} options={graphChoices} onChange={(graphId) => set({ ...source, graphId: String(graphId), output: graphOutputs(resolve, String(graphId))[0]?.value ?? 'custom', values: {} })} className="w-full" />
+                        <Select label={`${CHANNEL_LABELS[channel]} graph output`} value={source.output} options={graphOutputs(resolve, source.graphId)} onChange={(output) => set({ ...source, output: String(output) })} className="w-full" />
                         {/* A material's channels move together: its settings and how it is laid on change every channel drawn from the same graph. */}
                         <GraphValues resolve={resolve} graphId={source.graphId} values={source.values} textures={textures} onChange={(values) => setSameGraph(source.graphId, { values }, 'Change graph settings')} />
                         <ProjectionFields value={{ projection: source.projection ?? 'uv', scale: source.scale ?? 1, rotation: source.rotation ?? 0, sharpness: source.sharpness ?? 4, axis: source.axis, mirror: source.mirror }}
@@ -560,7 +560,7 @@ const LayerSettings: React.FC<{
                     <button aria-label="Remove effect" onClick={(event) => { event.stopPropagation(); update({ mask: (layer.mask ?? []).filter((_, i) => i !== index) }, 'Remove mask effect'); }} className="rounded p-0.5 text-zinc-500 hover:text-red-400"><TrashIcon size={11} /></button>
                 </div>
                 {effect.kind !== 'levels' && effect.kind !== 'invert' && effect.kind !== 'blur' && (
-                    <Select value={effect.blend} options={[...MASK_BLENDS]} onChange={(blend) => setEffect({ blend: blend as MaskBlend }, 'Change mask blend')} className="w-full" />
+                    <Select label={`${effect.kind === 'generator' ? graphName : MASK_KIND_LABELS[effect.kind]} blend`} value={effect.blend} options={[...MASK_BLENDS]} onChange={(blend) => setEffect({ blend: blend as MaskBlend }, 'Change mask blend')} className="w-full" />
                 )}
                 <Slider label="Strength" value={effect.opacity} onChange={(opacity) => setEffect({ opacity }, 'Change mask strength')} />
                 {effect.kind === 'fill' && <Slider label="Value" value={effect.value ?? 0.5} onChange={(value) => setEffect({ value }, 'Change mask fill')} />}
@@ -574,7 +574,7 @@ const LayerSettings: React.FC<{
                 {effect.kind === 'blur' && <Slider label="Radius" value={effect.radius ?? 0.004} max={0.05} step={0.0005} limits={[0, 0.1]} onChange={(radius) => setEffect({ radius }, 'Change mask blur')} />}
                 {effect.kind === 'below' && (
                     <>
-                        <Select value={effect.channel ?? document.channels[0]} options={channelChoices} onChange={(channel) => setEffect({ channel: channel as PaintChannel }, 'Change mask source')} className="w-full" />
+                        <Select label="Channel below to read" value={effect.channel ?? document.channels[0]} options={channelChoices} onChange={(channel) => setEffect({ channel: channel as PaintChannel }, 'Change mask source')} className="w-full" />
                         <Segmented value={effect.edges ? 'edges' : 'value'} options={[{ value: 'value', label: 'How bright it is' }, { value: 'edges', label: 'Where it changes' }]}
                             onChange={(read) => setEffect({ edges: read === 'edges' }, 'Change mask source')} label="Read" />
                         <Slider label="Black at" value={effect.low ?? 0} onChange={(low) => setEffect({ low }, 'Change mask levels')} />
@@ -583,7 +583,7 @@ const LayerSettings: React.FC<{
                 )}
                 {effect.kind === 'polygon' && (
                     <>
-                        <label className="flex items-center gap-2 text-2xs text-zinc-400"><span className="w-20 shrink-0">A click picks</span><Select value={effect.pick ?? 'mesh'} options={PICK_MODES.map((mode) => ({ value: mode, label: PICK_LABELS[mode] }))} onChange={(pick) => setEffect({ pick: pick as PickMode }, 'Change how parts are picked')} className="min-w-0 flex-1" /></label>
+                        <label className="flex items-center gap-2 text-2xs text-zinc-400"><span className="w-20 shrink-0">A click picks</span><Select label="A click picks" value={effect.pick ?? 'mesh'} options={PICK_MODES.map((mode) => ({ value: mode, label: PICK_LABELS[mode] }))} onChange={(pick) => setEffect({ pick: pick as PickMode }, 'Change how parts are picked')} className="min-w-0 flex-1" /></label>
                         <div className="flex items-center gap-2 text-2xs text-zinc-400">
                             <span className="flex-1">{countTriangles(effect.triangles)} triangle{countTriangles(effect.triangles) === 1 ? '' : 's'} picked</span>
                             {countTriangles(effect.triangles) > 0 && <Button size="sm" variant="ghost" onClick={(event) => { event.stopPropagation(); setEffect({ triangles: [] }, 'Clear picked parts'); }}>Clear</Button>}
@@ -606,7 +606,7 @@ const LayerSettings: React.FC<{
                     </>
                 )}
                 {effect.kind === 'generator' && (
-                    <Select value={effect.graphId ?? ''} options={graphChoices} onChange={(graphId) => setEffect({ graphId: String(graphId), output: graphOutputs(resolve, String(graphId))[0]?.value ?? 'custom', values: {} }, 'Change smart mask')} className="w-full" />
+                    <Select label="Smart mask" value={effect.graphId ?? ''} options={graphChoices} onChange={(graphId) => setEffect({ graphId: String(graphId), output: graphOutputs(resolve, String(graphId))[0]?.value ?? 'custom', values: {} }, 'Change smart mask')} className="w-full" />
                 )}
                 {effect.kind === 'generator' && effect.graphId && (
                     <GraphValues resolve={resolve} graphId={effect.graphId} values={effect.values ?? {}} textures={textures} onChange={(values) => setEffect({ values }, 'Change smart mask')} />
@@ -635,7 +635,7 @@ const LayerSettings: React.FC<{
                     {opacity}
                     <label className="flex items-center gap-2 text-2xs text-zinc-400">
                         <span className="w-20 shrink-0">Blend</span>
-                        <Select value={layer.blend ?? 'normal'} options={BLEND_OPTIONS} onChange={(mode) => update({ blend: mode === 'normal' ? undefined : mode as BlendMode }, 'Change folder blend')} className="min-w-0 flex-1" />
+                        <Select label="Folder blend" value={layer.blend ?? 'normal'} options={BLEND_OPTIONS} onChange={(mode) => update({ blend: mode === 'normal' ? undefined : mode as BlendMode }, 'Change folder blend')} className="min-w-0 flex-1" />
                     </label>
                     <p className="text-2xs leading-snug text-zinc-500">How what the folder makes is laid over the layers below it, in every channel but the normal.</p>
                 </div>
@@ -680,7 +680,7 @@ const LayerSettings: React.FC<{
                                 </label>
                                 {blend && (
                                     <>
-                                        {channel !== 'normal' && <Select value={blend.mode} options={BLEND_OPTIONS} onChange={(mode) => update({ channels: { ...layer.channels, [channel]: { ...blend, mode } } }, 'Change blend mode')} className="w-full" />}
+                                        {channel !== 'normal' && <Select label={`${CHANNEL_LABELS[channel]} blend mode`} value={blend.mode} options={BLEND_OPTIONS} onChange={(mode) => update({ channels: { ...layer.channels, [channel]: { ...blend, mode } } }, 'Change blend mode')} className="w-full" />}
                                         <Slider label="Opacity" value={blend.opacity} onChange={(value) => update({ channels: { ...layer.channels, [channel]: { ...blend, opacity: value } } }, 'Change channel opacity')} />
                                         {layer.kind === 'fill' && layer.fill?.[channel] && fillEditor(channel, layer.fill[channel]!)}
                                     </>
