@@ -146,7 +146,9 @@ class SurfaceWorldResources {
     const volume = lightVolumeFor(scene);
     if (volume) {
       if (this.sentProbes !== volume.sh) {
-        device.queue.writeBuffer(this.probes, 0, volume.sh);
+        // WebGPU uploads only memory the page owns: a volume on a shared buffer goes up as an exact copy.
+        const probes = volume.sh.buffer instanceof ArrayBuffer ? volume.sh as Float32Array<ArrayBuffer> : new Float32Array(volume.sh);
+        device.queue.writeBuffer(this.probes, 0, probes);
         this.sentProbes = volume.sh;
       }
       const [nx, ny, nz] = volume.counts;

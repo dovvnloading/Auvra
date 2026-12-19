@@ -262,7 +262,7 @@ export class TargetCopy {
 export class UniformSlices {
   readonly stride: number;
   buffer: GPUBuffer;
-  readonly data: Float32Array;
+  readonly data: Float32Array<ArrayBuffer>;
   readonly words: Uint32Array;
   private capacity: number;
   /** Goes up when `buffer` is replaced. */

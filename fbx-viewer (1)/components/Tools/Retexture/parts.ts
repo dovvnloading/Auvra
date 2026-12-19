@@ -133,7 +133,7 @@ const fillTriangle = (used: Uint8Array, width: number, height: number, ax: numbe
   if (ix >= 0 && ix < width && iy >= 0 && iy < height) used[iy * width + ix] = 255;
 };
 
-const grownByOne = (area: Uint8Array, width: number, height: number): Uint8Array => {
+const grownByOne = (area: Uint8Array, width: number, height: number): Uint8Array<ArrayBuffer> => {
   const grown = area.slice();
   for (let y = 0; y < height; y += 1) {
     for (let x = 0; x < width; x += 1) {

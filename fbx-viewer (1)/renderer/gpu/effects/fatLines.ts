@@ -168,7 +168,9 @@ class WideLinePass implements GpuPass {
     const start = geometry.getAttribute("instanceStart") as THREE.InterleavedBufferAttribute | undefined;
     if (!start?.data) return null;
     const { data } = start;
-    const source = data.array as Float32Array;
+    const attribute = data.array as Float32Array;
+    // WebGPU uploads only memory the page owns: a view on a shared buffer goes up as an exact copy.
+    const source = attribute.buffer instanceof ArrayBuffer ? attribute as Float32Array<ArrayBuffer> : new Float32Array(attribute);
     const count = Math.floor(source.length / 6);
     const known = this.segments.get(geometry);
     if (known && known.version === data.version && known.count === count) return known;

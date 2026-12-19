@@ -228,7 +228,7 @@ export class SkyOverlay {
   private boltIndices: GPUBuffer | null = null;
   private boltIndexCount = 0;
   private boltVersion = -1;
-  private boltInterleaved: Float32Array | null = null;
+  private boltInterleaved: Float32Array<ArrayBuffer> | null = null;
 
   constructor(private readonly device: GPUDevice) {
     this.buffer = device.createBuffer({ label: "sky overlay", size: OVERLAY_BYTES, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });

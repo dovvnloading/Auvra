@@ -204,9 +204,10 @@ export const openZip = async (archive: Blob | Uint8Array) => {
         } else {
             if (typeof DecompressionStream === 'undefined') throw new Error('the ZIP compression format is unavailable');
             // Feed the existing bounded compressed view without creating another Blob copy.
-            const stream = new ReadableStream<Uint8Array>({
+            const stream = new ReadableStream<Uint8Array<ArrayBuffer>>({
                 start(controller) {
-                    controller.enqueue(packed);
+                    // The decompressor takes only memory the page owns: a view on a shared buffer is fed as an exact copy.
+                    controller.enqueue(packed.buffer instanceof ArrayBuffer ? packed as Uint8Array<ArrayBuffer> : packed.slice());
                     controller.close();
                 },
             }).pipeThrough(new DecompressionStream('deflate-raw'));

@@ -343,7 +343,7 @@ export const decodePicture = async (bytes: Uint8Array, name = ''): Promise<Decod
  * (a floating-point picture read as colour, which holds light rather than sRGB values) is encoded to sRGB
  * for showing. Other pictures, normal and data maps among them, keep their values.
  */
-export const pictureToRgba8 = (picture: DecodedPicture, linearColour = false): Uint8Array => {
+export const pictureToRgba8 = (picture: DecodedPicture, linearColour = false): Uint8Array<ArrayBuffer> => {
     const out = new Uint8Array(picture.width * picture.height * 4);
     const { rgba, hdr } = picture;
     for (let i = 0; i < rgba.length; i++) {

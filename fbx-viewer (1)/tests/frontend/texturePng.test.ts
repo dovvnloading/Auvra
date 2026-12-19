@@ -12,7 +12,7 @@ import { decodePicture } from '../../texturing/textureDecode';
 globalThis.Blob = NodeBlob as unknown as typeof Blob;
 
 /** A PNG chunk, as the format lays it out. */
-const chunk = (type: string, data: Uint8Array): Uint8Array => {
+const chunk = (type: string, data: Uint8Array): Uint8Array<ArrayBuffer> => {
     const out = new Uint8Array(12 + data.length);
     const view = new DataView(out.buffer);
     view.setUint32(0, data.length);
@@ -44,7 +44,7 @@ const keyedPng = (
     });
     const keyed = transparency ? chunk('tRNS', transparency) : null;
     const image = chunk('IDAT', new Uint8Array(deflateSync(pixels)));
-    const parts: Uint8Array[] = [chunk('IHDR', header)];
+    const parts: Uint8Array<ArrayBuffer>[] = [chunk('IHDR', header)];
     if (keyed && placement !== 'after') parts.push(keyed);
     parts.push(image);
     if (keyed && placement !== 'before') parts.push(keyed);

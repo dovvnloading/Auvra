@@ -90,7 +90,7 @@ export class GpuHeightGrid {
   readonly view: GPUTextureView;
   readonly cells: number;
   private readonly texture: GPUTexture;
-  private readonly scratch: Float32Array;
+  private readonly scratch: Float32Array<ArrayBuffer>;
   private version = -1;
 
   constructor(private readonly device: GPUDevice, cells: number, private readonly open: number) {
