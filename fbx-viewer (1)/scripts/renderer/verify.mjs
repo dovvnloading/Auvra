@@ -22,7 +22,7 @@ async function rendererSources() {
 
 async function typecheck(files) {
   const tsc = join(frontend, "node_modules", "typescript", "bin", "tsc");
-  const result = run(process.execPath, [tsc, "--noEmit", "--strict", "--target", "ES2022", "--module", "ESNext", "--moduleResolution", "bundler", "--jsx", "react-jsx", "--skipLibCheck", ...files.map((name) => join("renderer", name))]);
+  const result = run(process.execPath, [tsc, "--noEmit", "--strict", "--target", "ES2022", "--module", "ESNext", "--moduleResolution", "bundler", "--jsx", "react-jsx", "--skipLibCheck", ...files.map((name) => join("renderer", name)), join("runtime", "threeElements.d.ts")]);
   check(result.status === 0, `strict renderer typecheck failed:\n${result.stdout || ""}${result.stderr || ""}`);
 }
 

@@ -552,6 +552,8 @@ const stackEffects = (settings: PostProcessSettings, cameraId: string, antialias
                 worldFocusDistance={settings.focusDistance}
                 worldFocusRange={settings.focusDistance * FOCUS_RANGE_RATIO}
                 bokehScale={settings.bokehScale}
+                // Blurred at the picture's own size, as it always was: the library now halves it unless told.
+                resolutionScale={1}
             />
         );
     }

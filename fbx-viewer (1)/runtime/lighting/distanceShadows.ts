@@ -69,7 +69,7 @@ const CASCADE_SEARCH = /* glsl */ `
 			if ( shadowCascadeEdge > ${BLEND} ) shadowCoveredDirection = directionalLights[ i ].direction;
 		} else if ( receiveShadow && shadowCascadeEdge > 0.002 && dot( directionalLights[ i ].direction, shadowCoveredDirection ) < 0.999 && ( ! shadowCascadeFound || ( ! shadowCascadeBlended && shadowCascadeFirstEdge < ${BLEND} && dot( directionalLights[ i ].direction, shadowCascadeDirection ) > 0.999 ) ) ) {
 			directionalLightShadow = directionalLightShadows[ i ];
-			shadowCascadeSample = getShadow( directionalShadowMap[ i ], directionalLightShadow.shadowMapSize, directionalLightShadow.shadowBias, directionalLightShadow.shadowRadius, vDirectionalShadowCoord[ i ] );
+			shadowCascadeSample = getShadow( directionalShadowMap[ i ], directionalLightShadow.shadowMapSize, directionalLightShadow.shadowIntensity, directionalLightShadow.shadowBias, directionalLightShadow.shadowRadius, vDirectionalShadowCoord[ i ] );
 			if ( shadowCascadeFound ) {
 				// Near the nearer cascade's edge, eased into this farther one: cascades meet without a seam.
 				shadowCascade = mix( shadowCascadeSample, shadowCascade, smoothstep( 0.0, ${BLEND}, shadowCascadeFirstEdge ) );
@@ -96,7 +96,7 @@ const CASCADED_SHADOW = /* glsl */ `
 			shadowCascadeEdge = shadowCascadeCoord.z > 1.0 ? - 1.0 : min( min( shadowCascadeCoord.x, 1.0 - shadowCascadeCoord.x ), min( shadowCascadeCoord.y, 1.0 - shadowCascadeCoord.y ) );
 			directLight.color *= ( directLight.visible && receiveShadow ) ? mix(
 				( shadowCascadeFound && dot( directionalLight.direction, shadowCascadeDirection ) > 0.999 ) ? shadowCascade : 1.0,
-				getShadow( directionalShadowMap[ i ], directionalLightShadow.shadowMapSize, directionalLightShadow.shadowBias, directionalLightShadow.shadowRadius, vDirectionalShadowCoord[ i ] ),
+				getShadow( directionalShadowMap[ i ], directionalLightShadow.shadowMapSize, directionalLightShadow.shadowIntensity, directionalLightShadow.shadowBias, directionalLightShadow.shadowRadius, vDirectionalShadowCoord[ i ] ),
 				smoothstep( 0.0, ${BLEND}, shadowCascadeEdge )
 			) : 1.0;
 			#ifdef AUVRA_SKY

@@ -343,7 +343,7 @@ export const TextureView3D: React.FC<{
         }
 
         gpu.renderer.shadowMap.enabled = true;
-        gpu.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+        gpu.renderer.shadowMap.type = THREE.PCFShadowMap;
         world.sun.castShadow = shadows;
         world.floor.visible = shadows && layout === 'model';
 

@@ -143,7 +143,7 @@ interface RendererState {
     cloudFresh: number;
     tile: number;
     pmrem: THREE.PMREMGenerator | null;
-    environment: THREE.WebGLRenderTarget | null;
+    environment: THREE.WebGLCubeRenderTarget | null;
     /** The clock of the frame that last captured: views share a capture. */
     captureTime: number;
     /** The visibility map now in this renderer's atlas: its centre, side and height origin. */

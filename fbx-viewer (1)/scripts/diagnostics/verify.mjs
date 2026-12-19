@@ -529,7 +529,6 @@ const EXEMPT = new Map(Object.entries({
   'runtime/raytracing/rayBudget.ts': 'hot-loop',
   'runtime/raytracing/rayScene.ts': 'hot-loop',
   'runtime/raytracing/traceShader.ts': 'pure-utility',
-  'runtime/passDispose.ts': 'hot-loop',
   'components/Scene/LocalEnvironment.tsx': 'hot-loop',
   'components/Scene/localEnvironmentCapture.ts': 'hot-loop',
   'runtime/temporal/mipBias.ts': 'pure-utility',
@@ -621,6 +620,7 @@ const EXEMPT = new Map(Object.entries({
   'workers/basisTranscode.worker.ts': 'worker-protocol',
   'workers/dracoDecode.worker.ts': 'worker-protocol',
   'workers/texturePipeline.worker.ts': 'worker-protocol',
+  'runtime/threeElements.d.ts': 'type-declaration',
   'texturing/utif.d.ts': 'type-declaration',
   'workers/gltfDecoders.d.ts': 'type-declaration',
 }));

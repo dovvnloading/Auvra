@@ -127,7 +127,7 @@ const capture = async (name: string) => {
   const started = realNow();
   let latest: RootState | null = null;
   root.render(
-    <AuvraCanvas surfaceId={`visual-${name}`} role="runtime" backend={renderer} shadows dpr={1} frameloop="never" camera={scene.camera}>
+    <AuvraCanvas surfaceId={`visual-${name}`} role="runtime" backend={renderer} shadows="percentage" dpr={1} frameloop="never" camera={scene.camera}>
       <StateProbe onState={(state) => { latest = state; }} />
       <scene.Scene />
     </AuvraCanvas>,

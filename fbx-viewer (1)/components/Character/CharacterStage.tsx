@@ -150,7 +150,7 @@ export const CharacterStage: React.FC<CharacterStageProps> = ({ figure, view, li
   const rig = LIGHTING[lighting];
   return (
     <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_50%_62%,#6d6f74_0%,#505257_42%,#2b2c30_100%)]">
-      <AuvraCanvas surfaceId="preview-character-creator" role="preview" frameloop="demand" shadows="soft" camera={{ position: [0.8, 1.3, 4], fov: 30, near: 0.01, far: 200 }} className="absolute inset-0">
+      <AuvraCanvas surfaceId="preview-character-creator" role="preview" frameloop="demand" shadows="percentage" camera={{ position: [0.8, 1.3, 4], fov: 30, near: 0.01, far: 200 }} className="absolute inset-0">
         <LocalEnvironment intensity={rig.environment} />
         <ambientLight intensity={rig.ambient} />
         {rig.lights.map((light, index) => <StageLight key={light.from.join()} from={light.from} intensity={light.intensity} color={light.color} unit={STAGE_UNIT} casts={floor && index === 0} />)}

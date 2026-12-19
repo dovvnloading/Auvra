@@ -64,6 +64,21 @@ export const holdGiAtlas = (): (() => void) => {
     };
 };
 
+/**
+ * A sampler array every material's copy of the uniforms shares, for a render target's texture. three
+ * copies a uniform's array element by element when it holds textures, and a render target's texture
+ * copies to one nothing draws into; a list it does not take for an array it hands on as it is, and
+ * uploads like the GLSL array it stands for.
+ */
+export class SharedTextureList {
+    [index: number]: THREE.Texture;
+    readonly length: number;
+    constructor(...textures: THREE.Texture[]) {
+        textures.forEach((texture, index) => { this[index] = texture; });
+        this.length = textures.length;
+    }
+}
+
 /** A value every material's copy of the uniforms shares: three copies uniform values per material. */
 class SharedVector4 extends THREE.Vector4 {
     override clone(): this { return this; }
@@ -78,8 +93,7 @@ const params = new SharedVector4(1, 0, 0, 0);
 const rays = new SharedVector4(0, 0, 0, 0);
 
 export const DYNAMIC_GI_UNIFORMS = {
-    // One texture in an array: three copies arrays by reference to what they hold, and never a render target otherwise.
-    auvraGiAtlas: { value: [giAtlas.texture] },
+    auvraGiAtlas: { value: new SharedTextureList(giAtlas.texture) },
     auvraGiGrid: { value: grids },
     auvraGiParams: { value: params },
     auvraGiCorners: { value: 8 },
@@ -103,6 +117,37 @@ export const RAY_REFLECTION_ROUGHNESS = [0.35, 0.6] as const;
  * Reads the volume. Needs only `auvraGiAtlas`, `auvraGiGrid` and GLSL ES 3.00, so the passes that gather light
  * use it too, for the light that comes back round after bouncing.
  */
+/**
+ * The scene's environment, prefiltered as three prefilters it for its own materials: a cube texture
+ * whose mip levels are ever rougher blurs of the sky. Radiance at a roughness is read at the level
+ * three's own materials read (the inverse of the generator's level-to-roughness curve).
+ */
+export const ENV_RADIANCE_GLSL = /* glsl */ `
+uniform samplerCube envMap;
+vec4 auvraEnvRadiance( vec3 direction, float roughness ) {
+    float r = clamp( roughness, 0.0, 1.0 );
+    return textureLod( envMap, direction, AUVRA_ENV_MAX_LOD * r * ( 2.0 - r ) );
+}
+`;
+
+/** True for a map three has already prefiltered (a PMREM), which is used as it is. */
+export const isPrefilteredEnvironment = (texture: THREE.Texture): boolean =>
+    (texture as THREE.Texture & { isPMREMTexture?: boolean }).isPMREMTexture === true;
+
+/** The roughest mip level of a prefiltered map: the one read for fully rough (diffuse) light. */
+export const prefilteredMaxLod = (texture: THREE.Texture): number => Math.max(0, texture.mipmaps.length - 1);
+
+/** Every define the environment lookup sets, cleared before setting them for a new map. */
+export const ENV_DEFINE_KEYS = ['SKY_ENVIRONMENT', 'AUVRA_ENV_MAX_LOD'] as const;
+
+/** Sets the environment lookup's defines for ``prefiltered`` (or clears them when there is no map). */
+export const applyEnvironmentDefines = (defines: Record<string, string | number>, prefiltered: THREE.Texture | null): void => {
+    for (const key of ENV_DEFINE_KEYS) delete defines[key];
+    if (!prefiltered) return;
+    defines.SKY_ENVIRONMENT = '';
+    defines.AUVRA_ENV_MAX_LOD = `${prefilteredMaxLod(prefiltered)}.0`;
+};
+
 export const GI_SAMPLE_GLSL = /* glsl */ `
 uniform highp sampler2D auvraGiAtlas[ 1 ];
 uniform vec4 auvraGiGrid[ ${GI_CASCADES} ];

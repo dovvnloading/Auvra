@@ -1,5 +1,5 @@
 import { TRACE_GLSL } from '../../raytracing/traceShader';
-import { GI_SAMPLE_GLSL, MIRROR_RAY_GLSL, RAY_REFLECTION_ROUGHNESS } from './giMaterials';
+import { ENV_RADIANCE_GLSL, GI_SAMPLE_GLSL, MIRROR_RAY_GLSL, RAY_REFLECTION_ROUGHNESS } from './giMaterials';
 import {
     ATLAS_OFFSET_Y,
     ATLAS_ROWS,
@@ -90,8 +90,7 @@ uniform vec4 local[ ${MAX_LOCAL_LIGHTS * 3} ];
 uniform float bounce;
 uniform float frame;
 #ifdef SKY_ENVIRONMENT
-uniform sampler2D envMap;
-#include <cube_uv_reflection_fragment>
+${ENV_RADIANCE_GLSL}
 #endif
 
 uint giRng;
@@ -108,7 +107,7 @@ vec3 giSky( vec3 direction ) {
     float weight = clamp( 0.5 + 0.75 * dot( direction, hemiUp ), 0.0, 1.0 );
     vec3 light = ( ambientLight + mix( hemiGround, hemiSky, weight ) ) * RECIPROCAL_PI;
     #ifdef SKY_ENVIRONMENT
-    light += textureCubeUV( envMap, envRotation * direction, 1.0 ).rgb * envIntensity;
+    light += auvraEnvRadiance( envRotation * direction, 1.0 ).rgb * envIntensity;
     #endif
     return light;
 }
@@ -269,7 +268,7 @@ float noiseAt( vec2 pixel ) {
 // The environment as a mirror shows it, in the renderer's own terms: the fill only where there is no map to show.
 vec3 giSkyMirror( vec3 direction, float roughness ) {
     #ifdef SKY_ENVIRONMENT
-    return textureCubeUV( envMap, envRotation * direction, roughness ).rgb * envIntensity;
+    return auvraEnvRadiance( envRotation * direction, roughness ).rgb * envIntensity;
     #else
     float weight = clamp( 0.5 + 0.75 * dot( direction, hemiUp ), 0.0, 1.0 );
     return ( ambientLight + mix( hemiGround, hemiSky, weight ) ) * RECIPROCAL_PI;
