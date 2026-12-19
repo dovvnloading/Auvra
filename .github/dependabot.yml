@@ -7,11 +7,29 @@ updates:
     directory: "/fbx-viewer (1)"
     schedule:
       interval: weekly
-    open-pull-requests-limit: 3
+    # One pull request per group below, with room for one more.
+    open-pull-requests-limit: 5
     ignore:
       - dependency-name: "*"
         update-types: ["version-update:semver-major"]
+    # A package goes to the first group that names it, so the routine group comes last. Three.js and the libraries
+    # built on it, TypeScript, and the sandbox frames' esbuild each break on minor 0.x releases and move as their own
+    # migration with their own pull request (#502), instead of failing the routine update for everything else.
     groups:
+      renderer:
+        patterns:
+          - "three"
+          - "@types/three"
+          - "three-stdlib"
+          - "@react-three/*"
+          - "postprocessing"
+      typescript:
+        patterns:
+          - "typescript"
+          - "typescript-eslint"
+      esbuild:
+        patterns:
+          - "esbuild"
       frontend:
         patterns: ["*"]
 
