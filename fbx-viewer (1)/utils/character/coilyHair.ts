@@ -1,7 +1,7 @@
-import { COLUMN_LENGTH, FULL_MAT, MATS, TUFTS_OF_COILS, columnPart, type CoilColumn, type PicturePart } from './coilPictures';
+import { COLUMN_DOTS, COLUMN_HALF, COLUMN_LENGTH, DRAWN_TO_MIDDLE, DRAWN_TO_ROW, FINE_HAIRS, FULL_MAT, MATS, TUFTS_OF_COILS, WOUND, columnPart, type CoilColumn, type PicturePart } from './coilPictures';
 import type { CharacterKit, GrownHair, KitItem, KitScale } from './kit';
 import type { CharacterRecipe } from './recipe';
-import { HEAD_MIDDLE, boxAt, headOf, insideHairline, mix, noiseAt, rowAt, rowWay, smooth, type Hairline, type Head, type Rooted } from './scalp';
+import { HEAD_MIDDLE, boxAt, headOf, insideHairline, mix, noiseAt, rowAt, rowWay, smooth, wayToBox, type Hairline, type Head, type Parting, type Rooted, type ScalpBox } from './scalp';
 import { cross, dot, minus, plus, steadyRandom, unit, type Vector } from './vectors';
 
 /**
@@ -33,6 +33,14 @@ const UP: Vector = [0, 1, 0];
 const around = (random: () => number): Vector => unit([random() - 0.5, random() - 0.5, random() - 0.5]);
 /** Any direction across another. */
 const acrossFrom = (way: Vector, like: Vector = Math.abs(way[1]) < 0.9 ? UP : [1, 0, 0]): Vector => unit(cross(like, way));
+
+interface CordLook { up: Vector; deep?: number; column: CoilColumn; sides?: number; light: number | ((at: number) => number); wide: number; /** Where in the picture it starts. */ far?: number }
+
+/** Where the strands of something wound are across it, and how thick, where the picture of it is `far` down. */
+const strandsAt = ({ turns, strands, across, thick, deep, twice }: (typeof WOUND)[keyof typeof WOUND], far: number): Vector[] => Array.from({ length: strands }, (_, strand) => {
+  const angle = (far * turns + strand / strands) * 2 * Math.PI;
+  return [(Math.sin(angle) * across) / COLUMN_HALF, ((twice ? Math.sin(2 * angle) : Math.cos(angle)) * deep) / COLUMN_HALF, thick / COLUMN_HALF];
+});
 
 /** A style being grown: its points, what each hangs from, and the triangles between them. */
 class Growth {
@@ -133,10 +141,11 @@ class Growth {
     });
   }
 
-  /** A cord along a path: a braid, a twist or a loc, `deep` as thick as it is wide, its broad side turned to `up` where it starts. */
-  cord(path: readonly Vector[], holds: readonly Hold[], half: (down: number) => number, { up, deep = 1, column, sides = 6, light, wide }: { up: Vector; deep?: number; column: CoilColumn; sides?: number; light: number; wide: number }): void {
+  /** A cord along a path, its broad side turned to `up` where it starts: `half` as wide at each point, and shaped by what it is wound of. */
+  cord(path: readonly Vector[], holds: readonly Hold[], half: (down: number) => number, { up, deep = 1, column, sides = 6, light, wide, far: start }: CordLook): void {
     const [left, right] = columnPart(column);
-    let far = this.random();
+    const wound = column === 'braid' || column === 'twist' ? WOUND[column] : null;
+    let far = start ?? this.random();
     let over = up;
     const first = this.tints.length;
     path.forEach((place, at) => {
@@ -145,13 +154,21 @@ class Growth {
       const across = cross(over, way);
       if (at) far += Math.hypot(...minus(place, path[at - 1])) / (2 * wide * COLUMN_LENGTH);
       const reach = half(at / (path.length - 1));
+      const strands = wound && strandsAt(wound, far);
+      const lit = typeof light === 'number' ? light : light(at);
       for (let side = 0; side < sides; side += 1) {
-        const angle = ((side + 0.5) / sides) * 2 * Math.PI;
+        const angle = (side / sides) * 2 * Math.PI;
         const [x, y] = [Math.cos(angle), Math.sin(angle)];
-        this.point(
-          plus(plus(place, across, x * reach), over, y * reach * deep), unit(plus(across.map((value) => value * x * deep) as Vector, over, y)),
-          light, mix(left, right, 0.5 + 0.47 * x), far, holds[at],
-        );
+        const normal = unit(plus(across.map((value) => value * x * deep) as Vector, over, y));
+        // Out to the farthest of its strands that way.
+        const out = strands ? Math.max(0.34, ...strands.map(([sx, sy, thick]) => {
+          const along = sx * x + sy * y;
+          const under = thick * thick - (sx * sx + sy * sy - along * along);
+          return under > 0 ? along + Math.sqrt(under) : 0;
+        })) : 1;
+        // Not quite as deep as they are: the picture has the rest, and few points would make spikes of it.
+        const round = mix(1, out, 0.62);
+        this.point(plus(plus(place, across, x * round * reach), over, y * round * reach * deep), normal, lit, mix(left, right, 0.5 + (x * out * COLUMN_HALF) / COLUMN_DOTS), far, holds[at]);
       }
       if (!at) return;
       const here = first + at * sides;
@@ -184,7 +201,7 @@ class Growth {
   /** What was grown, as the parts of an add-on. */
   finish(scales: readonly (KitScale | null)[]): Pick<KitItem, 'vertexCount' | 'anchorVertices' | 'anchorWeights' | 'anchorOffsets' | 'surface'> & { grown: GrownHair } {
     const count = this.tints.length;
-    if (count > 65535) throw new Error('A hair style has grown too large.');
+    if (count > 65535) throw new Error(`A hair style has grown too large: ${count}.`);
     const { basePositions } = this.head.kit;
     const offsets = Float32Array.from(this.places, (value, at) => {
       const [vertex, axis] = [Math.floor(at / 3) * 3, at % 3];
@@ -277,84 +294,88 @@ const puff = (into: Growth, root: Rooted, middle: Vector, reach: Vector, count: 
 };
 
 /** Something that hangs from the head, before it falls. */
-interface Hanging { root: Rooted; length: number; thick: number; /** Which way it leaves the head. */ start: Vector; /** Laid along these places first. */ laid?: readonly Vector[] }
+interface Hanging {
+  root: Rooted;
+  thick: number;
+  /** Which way it leaves the head. */
+  start: Vector;
+  /** How long it is, or how far down it reaches. */
+  length?: number;
+  level?: number;
+  /** How far the hair under it holds it off the head, once it has come some way. */
+  lift?: number;
+  /** Which side of the face it goes to, if not the one it is on; 0 for one that may fall over the forehead. */
+  side?: number;
+  /** Laid along these places first. */
+  laid?: readonly Vector[];
+}
 
 /** The face is kept clear: what would fall over it goes to its side. */
-const offFace = (place: Vector, side: number): Vector => {
-  const [x, y, z] = place;
-  if (y > 7.95 || z < 0.85) return place;
-  const least = 0.76 * smooth(0.85, 1.05, z) * smooth(7.98, 7.7, y);
-  return x * side < least ? [x + (least * side - x) * 0.5, y, z] : place;
+const offFace = ([x, y, z]: Vector, side: number): Vector => {
+  if (!side || y > 8.1 || y < 6 || z < 0.85) return [x, y, z];
+  // What comes down by the temple hangs beside the cheek, not on it.
+  const back = 0.014 * smooth(0.92, 1.12, z) * smooth(8, 7.7, y) * smooth(6.2, 6.6, y);
+  const least = 0.8 * smooth(0.85, 1.15, z) * smooth(8.1, 7.75, y) * smooth(6, 6.4, y);
+  return x * side < least ? [x + (least * side - x) * 0.35, y, z - 0.012 - back] : [x, y, z - back];
 };
 
-/** Lets things hang: each falls, lies on the skin and on what is beside it, and comes to rest. */
-const settle = (into: Growth, hangings: readonly Hanging[], { stiff = 3, gap = 0.13, steps = 110, sweep = 0.5 }: { stiff?: number; gap?: number; steps?: number; sweep?: number } = {}): Vector[][] => {
+/** The top of the shoulder, front to back: what comes down on it slides off before it or behind it. */
+const SHOULDER_TOP = 0.14;
+
+/**
+ * Lets things hang. Each is first laid out from its root as it would fall alone, over the head and the hair under it, and
+ * then all of them together come to rest: they bend but have no corners, keep off the skin, the clothes and each other.
+ */
+const hang = (into: Growth, hangings: readonly Hanging[], { stiff = 0.25, droop = 2.2, gap = 0.1, passes = 60 }: { stiff?: number; droop?: number; gap?: number; passes?: number } = {}): Vector[][] => {
   const { head } = into;
-  const strands = hangings.map(({ root, length, thick, start, laid }) => {
-    const count = Math.max(4, Math.round(length / gap) + 1);
-    const step = length / (count - 1);
-    const from = laid ? laid[laid.length - 1] : plus(root.place, root.out, -0.015);
-    const points = Array.from({ length: count }, (_, at) => plus(from, start, at * step));
-    const side = sideOf(root);
-    // Past the jaw it goes before the shoulder or behind it.
-    const fore = root.place[2] + 0.3 * (into.random() - 0.5) > 0.75 ? 1 : -1;
-    return { points, before: points.map((point) => point), step, thick, start, side, fore };
-  });
-  for (let pass = 0; pass < steps; pass += 1) {
-    const slack = 0.9;
-    for (const { points, before, step, thick, start, side, fore } of strands) {
-      for (let at = 2; at < points.length; at += 1) {
-        const here = points[at];
-        const own = Math.max(0, 1 - (at - 2) / stiff);
-        const [x, y, z] = here;
-        // It falls, and what is over the forehead is swept to the side and back.
-        const front = smooth(0.6, 1.2, z) * smooth(7.5, 8, y);
-        const past = smooth(6.7, 6.1, y);
-        const pull: Vector = [
-          side * front * 0.006 * sweep - Math.sign(x) * past * 0.005 * smooth(0.55, 1.1, Math.abs(x)),
-          -0.0085 * (1 - 0.7 * own),
-          past * fore * 0.005 * (fore > 0 ? smooth(1.3, 0.8, z) : smooth(-0.7, -0.2, z)) - front * 0.004 * sweep,
-        ];
-        points[at] = plus(plus(plus(here, minus(here, before[at]), slack), pull), start, own * 0.012);
-        before[at] = [x, y, z];
-      }
-      for (let turn = 0; turn < 3; turn += 1) {
-        for (let at = 1; at < points.length; at += 1) {
-          const apart = minus(points[at], points[at - 1]);
-          const far = Math.hypot(...apart) || 1;
-          if (at === 1) points[1] = plus(points[0], start, step);
-          else if (at === 2) points[2] = plus(points[1], apart, step / far);
-          else {
-            points[at] = plus(points[at], apart, (0.5 * (step - far)) / far);
-            points[at - 1] = plus(points[at - 1], apart, (-0.5 * (step - far)) / far);
-          }
-        }
-      }
-      for (let at = 2; at < points.length; at += 1) {
-        // Clothes lie on the shoulders under it.
-        const low = smooth(6.35, 6, points[at][1]);
-        const from = offFace(points[at], side);
-        const kept = head.keepOff(from, thick + 0.012 + (0.13 + 0.1 * smooth(0, -0.3, points[at][2])) * low);
-        // What lies on a shoulder stays there: it does not slide off.
-        points[at] = low && kept !== from ? [mix(kept[0], before[at][0], 0.6 * low), kept[1], mix(kept[2], before[at][2], 0.6 * low)] : kept;
-      }
+  /** Moves a place clear of the skin, and of the clothes on it. */
+  const clear = (place: Vector, by: number, fore: number): Vector => {
+    const found = head.offSkin(place);
+    if (!found) return place;
+    const { out, above } = found;
+    const low = smooth(6.45, 6.05, place[1]);
+    const wanted = by + (0.13 + 0.09 * smooth(0, -0.3, place[2])) * low;
+    if (above >= wanted) return place;
+    const most = Math.min(0.12, wanted - above);
+    if (!low) return plus(place, out, most);
+    // Pushed up and forward or back, but hardly out along the shoulder.
+    const slide = low * smooth(0.35, 0.8, out[1]);
+    return plus(plus(place, [out[0] * (1 - 0.85 * low), out[1], out[2]], most), [0, 0, fore], 0.05 * slide);
+  };
+  const strands = hangings.map(({ root, length = Infinity, level = -Infinity, thick, start, lift = 0, side = sideOf(root), laid }) => {
+    const from = laid ? laid[laid.length - 1] : plus(root.place, root.out, thick * 0.35);
+    const points: Vector[] = [from];
+    let fore = 0;
+    let way = start;
+    for (let gone = gap; gone <= length + gap / 2 && points.length < 64; gone += gap) {
+      const last = points[points.length - 1];
+      if (last[1] < level && gone > 0.3) break;
+      way = unit(plus(way, [0, -1, 0], droop * gap));
+      let next = plus(last, way, gap);
+      if (!fore && next[1] < 6.7) fore = next[2] > SHOULDER_TOP + 0.05 ? 1 : -1;
+      next = clear(offFace(next, side), offAt(thick, lift, gone), fore);
+      way = unit(minus(next, last));
+      points.push(plus(last, way, gap));
     }
-    if (pass % 2 || pass < 10) continue;
-    // Pushed apart where they lie in one another.
-    const cell = Math.max(...strands.map(({ thick }) => thick)) * 2;
+    // None falls quite straight, or those of every other row would hang one before the other with gaps between.
+    return { points, thick, lift, start, side, fore: fore || 1, sway: 0.004 * (into.random() - 0.5), level };
+  });
+  const widest = Math.max(...strands.map(({ thick }) => thick)) * 2;
+  const cellOf = (point: Vector) => (Math.floor(point[0] / widest) + 500) * 1e6 + (Math.floor(point[1] / widest) + 500) * 1e3 + Math.floor(point[2] / widest) + 500;
+  for (let pass = 0; pass < passes; pass += 1) {
+    // Pushed apart where they lie in one another; at the end each only evens out the bends that has left in it.
     const near = new Map<number, { points: Vector[]; at: number; thick: number }[]>();
-    const cellOf = (point: Vector) => (Math.floor(point[0] / cell) + 500) * 1e6 + (Math.floor(point[1] / cell) + 500) * 1e3 + Math.floor(point[2] / cell) + 500;
-    for (const { points, thick } of strands) {
+    if (pass < passes - 8) for (const { points, thick } of strands) {
       for (let at = 2; at < points.length; at += 1) {
         const key = cellOf(points[at]);
-        for (const [x, y, z] of [[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1], [-1, 0, 0], [0, -1, 0], [0, 0, -1]]) {
+        for (let x = -1; x <= 1; x += 1) for (let y = -1; y <= 1; y += 1) for (let z = -1; z <= 1; z += 1) {
           for (const other of near.get(key + x * 1e6 + y * 1e3 + z) ?? []) {
             if (other.points === points) continue;
             const apart = minus(points[at], other.points[other.at]);
             const far = Math.hypot(...apart) || 1;
-            const wanted = (thick + other.thick) * 0.92;
+            const wanted = (thick + other.thick) * 0.94;
             if (far >= wanted) continue;
-            const push = (0.3 * (wanted - far)) / far;
+            const push = (0.35 * (wanted - far)) / far;
             points[at] = plus(points[at], apart, push);
             other.points[other.at] = plus(other.points[other.at], apart, -push);
           }
@@ -363,9 +384,49 @@ const settle = (into: Growth, hangings: readonly Hanging[], { stiff = 3, gap = 0
         near.get(key)!.push({ points, at, thick });
       }
     }
+    // Down the back they close up side by side, so that the neck is not seen between them.
+    const levels = new Map<number, { points: Vector[]; at: number; thick: number }[]>();
+    for (const { points, thick, fore } of strands) {
+      if (fore > 0) continue;
+      points.forEach(([x, y], at) => {
+        if (at < 2 || y > 7.3 || Math.abs(x) > 0.95) return;
+        const level = Math.floor(y / gap);
+        if (!levels.has(level)) levels.set(level, []);
+        levels.get(level)!.push({ points, at, thick });
+      });
+    }
+    for (const row of levels.values()) {
+      row.sort((one, other) => one.points[one.at][0] - other.points[other.at][0]);
+      for (let at = 1; at < row.length; at += 1) {
+        const [one, other] = [row[at - 1], row[at]];
+        const open = other.points[other.at][0] - one.points[one.at][0] - (one.thick + other.thick) * 0.68;
+        if (open <= 0) continue;
+        one.points[one.at] = plus(one.points[one.at], [1, 0, 0], open * 0.38);
+        other.points[other.at] = plus(other.points[other.at], [-1, 0, 0], open * 0.38);
+      }
+    }
+    for (const { points, thick, lift, start, side, fore, sway } of strands) {
+      for (let at = 1; at < points.length; at += 1) {
+        const before = points[at - 1];
+        const ahead = at > 1 ? unit(minus(before, points[at - 2])) : start;
+        // It falls, but would rather go on the way it came: most of all where it leaves the head, or a corner would be left in it.
+        const past = smooth(7.1, 6.3, points[at][1]);
+        let here = plus(points[at], [at * gap > 0.5 ? sway : 0, -0.012 - 0.02 * past, 0], 1);
+        here = plus(here, minus(plus(before, ahead, gap), here), at === 1 ? 0.7 : stiff * (1 - 0.6 * past));
+        // It comes down before the shoulder or behind it, not on it; and what falls down the back falls together.
+        if (past) here = [here[0] * (1 - 0.0024 * past), here[1], here[2] + 0.012 * past * fore * smooth(0.5, 0.2, (here[2] - SHOULDER_TOP) * fore)];
+        here = clear(offFace(here, side), offAt(thick, lift, at * gap), fore);
+        points[at] = plus(before, unit(minus(here, before)), gap);
+      }
+      // Evened out along its length.
+      for (let at = 2; at < points.length - 1; at += 1) points[at] = points[at].map((value, axis) => value * 0.7 + 0.15 * (points[at - 1][axis] + points[at + 1][axis])) as Vector;
+    }
   }
-  return strands.map(({ points }, at) => [...(hangings[at].laid?.slice(0, -1) ?? []), ...points]);
+  // Some have come to hang lower than they were to.
+  return strands.map(({ points, level }, at) => [...(hangings[at].laid?.slice(0, -1) ?? []), ...points.filter(([, y], one) => one < 6 || y > level - 0.04)]);
 };
+/** How far off the skin something is kept that has come so far from its root. */
+const offAt = (thick: number, lift: number, gone: number): number => thick * 0.8 + 0.006 + lift * smooth(0.1, 1.3, gone);
 
 /** A path with more points along it, curving through those it has. */
 const finer = (path: readonly Vector[], step: number): Vector[] => {
@@ -381,48 +442,193 @@ const finer = (path: readonly Vector[], step: number): Vector[] => {
   return out;
 };
 
+/** A path cut where the strands of a braid or twist that starts `far` down its picture stand out most to one side and then the other, so that few points show each: `coarse` ones only every third time. */
+const cutToStrands = (path: readonly Vector[], column: 'braid' | 'twist', wide: number, far: number, coarse = false): Vector[] => {
+  const { turns, strands, twice } = WOUND[column];
+  const picture = 2 * wide * COLUMN_LENGTH;
+  // A braid's go out to the left and the right in turn; a twist's to both at once, and then to neither.
+  const every = 1 / (turns * strands * 2);
+  const least = twice ? every / 2 : 0;
+  const out: Vector[] = [path[0]];
+  let gone = far;
+  let next = (Math.floor((far - least) / every) + 1) * every + least;
+  for (let at = 1; at < path.length; at += 1) {
+    const [from, to] = [path[at - 1], path[at]];
+    const long = Math.hypot(...minus(to, from)) / picture;
+    while (next <= gone + long) {
+      if (next - far > every * 0.3) out.push(plus(from, minus(to, from), (next - gone) / long));
+      next += coarse ? every * 3 : every;
+    }
+    gone += long;
+  }
+  return out;
+};
+
+/** What cords are made of. */
+interface Corded {
+  column: 'braid' | 'twist' | 'loc';
+  deep?: number;
+  sides?: number;
+  /** How far apart the points of a loc are. */
+  step?: number;
+  stiff?: number;
+  droop?: number;
+}
+
 /** Hangs cords of a kind from places on the scalp. */
-const cords = (into: Growth, hangings: readonly Hanging[], { column, deep, sides, step = 0.09, frizz = 1.7, ...rest }: { column: CoilColumn; deep?: number; sides?: number; step?: number; frizz?: number; stiff?: number; gap?: number; sweep?: number }): void => {
+const cords = (into: Growth, hangings: readonly Hanging[], { column, deep, sides, step = 0.09, ...rest }: Corded): void => {
   const { random } = into;
-  settle(into, hangings, rest).forEach((path, one) => {
-    const { root, thick } = hangings[one];
-    // It leaves the skin in a bend, not at a corner.
-    path[1] = plus(path[0].map((value, axis) => (value + path[2][axis]) / 2) as Vector, root.out, thick * 0.9);
-    const points = finer(path, step);
+  const paths = hang(into, hangings, rest);
+  paths.forEach((path, one) => {
+    const { root, thick, lift = 0 } = hangings[one];
+    const far = random();
+    // Those that start low down lie under all the others.
+    const points = column === 'loc' ? finer(path, step) : cutToStrands(finer(path, 0.03), column, thick, far, root.place[1] < 7.6);
     const holds = into.hangs(root, points);
-    const light = 0.78 + 0.3 * random();
+    // Darker near the head, and what lies under the rest of it darker all the way.
+    const own = (0.82 + 0.26 * random()) * mix(0.72, 1, smooth(0, 0.12, lift));
     const uneven = random() * 40;
+    const whole = points.length - 1;
     // A loc is nowhere quite as thick as it is elsewhere.
-    const half = (down: number) => thick * (0.6 + 0.4 * smooth(0, 0.1, down)) * (1 - 0.5 * smooth(0.93, 1, down))
-      * (column === 'loc' ? 0.86 + 0.28 * noiseAt([down * points.length * 0.45, uneven, 0], 9) : 1 - 0.18 * down);
-    into.cord(points, holds, half, { up: root.out, deep, column, sides, light, wide: thick });
-    if (!frizz) return;
-    const few = points.filter((_, at) => at % 3 === 0 || at === points.length - 1);
-    const fewHolds = holds.filter((_, at) => at % 3 === 0 || at === points.length - 1);
-    into.strip(few, fewHolds, () => thick * frizz, (_, way) => acrossFrom(way, root.out), (at) => unit([few[at][0], 0.25, few[at][2] - 0.4]), light, 'frizz', thick * frizz);
+    const half = (down: number) => thick * (0.3 + 0.7 * smooth(0, 0.12 / (whole * 0.04), down)) * (1 - 0.5 * smooth(0.95, 1, down))
+      * (column === 'loc' ? 0.84 + 0.32 * noiseAt([down * whole * step * 4.5, uneven, 0], 9) : 1 - 0.14 * down);
+    into.cord(points, holds, half, { up: root.out, deep, column, sides, light: (at) => own * (0.7 + 0.3 * smooth(0, 0.16, at / whole)), wide: thick, far });
   });
 };
 
-/** A root for each box the scalp is parted into, where most of the box is hair. */
-const boxRoots = (into: Growth, line: Hairline, size: number, turned = 0): Rooted[] => {
-  const best = new Map<number, { root: Rooted; inside: number }>();
+/** A box of the scalp that hair hangs from. */
+interface BoxRoot { root: Rooted; box: ScalpBox }
+
+/** A root for each box the scalp is parted into, where enough of the box is hair. */
+const boxRoots = (into: Growth, line: Hairline, parting: Parting): BoxRoot[] => {
+  const best = new Map<number, BoxRoot & { inside: number }>();
   for (const root of into.head.spread(9000, 11, ({ place }) => (insideHairline(line, place) > 0.02 ? 1 : 0))) {
-    const box = boxAt(root.place, size, turned);
+    const box = boxAt(root.place, parting);
     const inside = Math.min(box.inside, insideHairline(line, root.place) - 0.02);
-    if (inside > size * 0.16 && inside > (best.get(box.id)?.inside ?? 0)) best.set(box.id, { root, inside });
+    if (inside > parting.size * 0.16 && inside > (best.get(box.id)?.inside ?? 0)) best.set(box.id, { root, box, inside });
   }
-  return [...best.values()].map(({ root }) => root);
+  return [...best.values()];
 };
 
-/** Roots drawn from the edges of a box to its middle, with a clean parting between boxes. */
-const boxCover = (line: Hairline, size: number, turned = 0) => (place: Vector): number => {
+const bald = new WeakMap<Parting, Map<number, boolean>>();
+/** Whether the hair of a box is too little for something to hang from it, as at the edge of the hair. It is drawn into the boxes beside it. */
+const isSliver = (line: Hairline, parting: Parting, box: ScalpBox, far: number): boolean => {
+  let known = bald.get(parting);
+  if (!known) bald.set(parting, known = new Map());
+  let sliver = known.get(box.id);
+  if (sliver === undefined) {
+    const steps = [-0.32, -0.16, 0, 0.16, 0.32];
+    known.set(box.id, sliver = !steps.some((down) => steps.some((round) => insideHairline(line, plus(HEAD_MIDDLE, wayToBox(parting, box, down, round), far)) - 0.02 > parting.size * 0.16)));
+  }
+  return sliver;
+};
+
+/** The hair of a box drawn together from all over it to where what hangs from it starts, `thick` as that is and going off its own `way`: it lies flat at the parting and rises to the middle. */
+const drawnUp = (into: Growth, line: Hairline, parting: Parting, { root, box }: BoxRoot, thick: number, way: Vector = [0, 0, 0]): void => {
+  const { head, random } = into;
+  const around = 12;
+  const [left, right, top, bottom] = DRAWN_TO_MIDDLE[Math.floor(random() * DRAWN_TO_MIDDLE.length)];
+  // No two boxes are alike: each has the picture turned its own way.
+  const [turned, across, down] = [random() < 0.5, random() < 0.5 ? -1 : 1, random() < 0.5 ? -1 : 1];
+  const rings = [0, 0.3, 0.62, 0.9];
+  const middle = unit(minus(root.place, HEAD_MIDDLE));
+  const light = 0.92 + 0.16 * random();
+  const add = (place: Vector, normal: Vector, x: number, y: number, hold: Hold): number => {
+    const [u, v] = turned ? [y * across, x * down] : [x * across, y * down];
+    return into.point(place, normal, light, mix(left, right, 0.5 + 0.5 * u), mix(top, bottom, 0.5 + 0.5 * v), hold);
+  };
+  let first = 0;
+  for (let at = 0; at < around; at += 1) {
+    // From the edge of a square, or where the hair ends, to its middle. A few hairs lie over the parting.
+    const [corner1, corner2] = [0, 1].map((next) => [[1, 1], [-1, 1], [-1, -1], [1, -1]][(Math.floor(at / 3) + next) % 4]);
+    const [x, y] = [0, 1].map((axis) => mix(corner1[axis], corner2[axis], (at % 3) / 3));
+    const corner = unit(wayToBox(parting, box, y * 0.505, x * 0.505));
+    let reach = 1;
+    const on = (share: number): Rooted | null => head.meet(unit(mixed(corner, middle, 1 - reach * (1 - share))));
+    // Hair does not all start on one line.
+    const least = 0.002 + 0.045 * random();
+    const ends = (edge: Rooted | null) => !edge || insideHairline(line, edge.place) < least;
+    // It takes in the hair before it that is too little for a box of its own.
+    for (reach = 1.06; reach < 2; reach += 0.06) {
+      const edge = on(0);
+      if (ends(edge)) break;
+      const next = boxAt(edge!.place, parting);
+      if (next.id !== box.id && !isSliver(line, parting, next, Math.hypot(...minus(edge!.place, HEAD_MIDDLE)))) break;
+    }
+    reach -= 0.06;
+    while (reach > 0.15 && ends(on(0))) reach -= 0.06;
+    for (const [ring, share] of rings.entries()) {
+      const under = on(share) ?? root;
+      const outward = minus(under.place, root.place);
+      const slope = Math.hypot(...outward) > 1e-4 ? unit(outward) : [0, 0, 0] as Vector;
+      const made = add(plus(plus(under.place, under.out, 0.004 + thick * 0.95 * share ** 2.4), way, thick * 1.4 * share ** 3), unit(plus(under.out, slope, 0.25 + 0.75 * share)), x * (1 - share), y * (1 - share), into.hold(under));
+      if (!at && !ring) first = made;
+    }
+  }
+  const last = add(plus(plus(root.place, root.out, thick * 1.1), way, thick * 2), root.out, 0, 0, into.hold(root));
+  const many = rings.length;
+  for (let at = 0; at < around; at += 1) {
+    const [here, next] = [first + at * many, first + ((at + 1) % around) * many];
+    for (let ring = 0; ring < many - 1; ring += 1) {
+      into.triangle(here + ring, next + ring, here + ring + 1);
+      into.triangle(next + ring, next + ring + 1, here + ring + 1);
+    }
+    into.triangle(here + many - 1, next + many - 1, last);
+  }
+};
+
+/** Hangs cords from the boxes the scalp is parted into, with the hair of each drawn up into it. */
+const hangFrom = (into: Growth, line: Hairline, parting: Parting, boxes: readonly BoxRoot[], hangings: readonly Hanging[], look: Corded): void => {
+  boxes.forEach((box, at) => drawnUp(into, line, parting, box, hangings[at].thick, hangings[at].start));
+  cords(into, hangings, look);
+};
+
+/** The fine short hairs that grow a little way out over the forehead and by the ears, too short to be braided in: they lie back towards the hair. */
+const fineHairs = (into: Growth, line: Hairline, count = 90): void => {
+  const { head, random } = into;
+  // Not to its very edges, where the picture beside it would show.
+  const [left, right, top, bottom] = FINE_HAIRS.map((edge, at) => edge + (at % 2 ? -0.006 : 0.006));
+  for (const root of head.spread(count, 43, ({ place }) => (Math.abs(insideHairline(line, place) - 0.012) < 0.028 && place[2] > 0.55 && place[1] > 7.05 ? 1 : 0))) {
+    const { place, out } = root;
+    const [one, other] = [acrossFrom(out), cross(out, acrossFrom(out))];
+    // Which way is in.
+    const at = (way: Vector) => insideHairline(line, plus(place, way, 0.03)) - insideHairline(line, plus(place, way, -0.03));
+    const steep = plus(one.map((value) => value * at(one)) as Vector, other, at(other));
+    if (Math.hypot(...steep) < 1e-4) continue;
+    const back = unit(plus(unit(steep), around(random), 0.32));
+    // Swept away from the middle of the forehead.
+    const over = unit(cross(out, back));
+    const aside = over.map((value) => value * (Math.sign(over[0] * place[0]) || 1)) as Vector;
+    const [half, long, hold, light] = [0.07 + 0.04 * random(), 0.15 + 0.08 * random(), into.hold(root), 0.75 + 0.25 * random()];
+    const made = [[-1, 0], [1, 0], [1, 1], [-1, 1]].map(([x, y]) => {
+      const near = plus(plus(place, aside, x * half), back, (y - 0.4) * long);
+      const met = head.meet(unit(minus(near, HEAD_MIDDLE)));
+      const on = met && Math.hypot(...minus(met.place, near)) < 0.06 ? met : { place: near, out };
+      return into.point(plus(on.place, on.out, 0.005), on.out, light, x < 0 ? left : right, y ? bottom : top, hold);
+    });
+    into.triangle(made[0], made[1], made[2]);
+    into.triangle(made[0], made[2], made[3]);
+  }
+};
+const mixed = (from: Vector, to: Vector, share: number): Vector => from.map((value, axis) => mix(value, to[axis], share)) as Vector;
+
+/** The scalp under hair that is drawn up from boxes: skin at the partings and between the hairs near them, and in shade where they come together. */
+const boxCover = (line: Hairline, parting: Parting) => (place: Vector): number => {
   const edge = insideHairline(line, place);
   if (edge < -0.03) return 0;
-  const box = boxAt(place, size, turned);
-  const off = minus(unit(minus(place, HEAD_MIDDLE)), box.middle);
-  // Drawn tight, so that fine streaks run to the middle.
-  const streak = noiseAt([Math.atan2(off[0], off[2] + off[1] * 0.3) * 9, box.id, 0], 21);
-  return smooth(0.004, 0.015, box.inside) * smooth(-0.01, 0.03, edge) * (0.86 + 0.14 * mix(streak, 1, smooth(size * 0.18, size * 0.4, box.inside)));
+  // The parting is not ruled: it wavers a little.
+  const about = plus(place, [noiseAt(place.map((value) => value * 14) as Vector, 5) - 0.5, 0, noiseAt(place.map((value) => value * 14) as Vector, 6) - 0.5], 0.014);
+  const box = boxAt(about, parting);
+  const out = minus(about, HEAD_MIDDLE);
+  const far = Math.hypot(...out);
+  const middle = wayToBox(parting, box);
+  // There is none before hair that is too little for a box of its own.
+  const beyond = () => boxAt(plus(HEAD_MIDDLE, unit(plus(out, minus(out, middle.map((value) => value * far) as Vector), 0.3)), far), parting);
+  const inside = isSliver(line, parting, box, far) || (box.inside < 0.03 && isSliver(line, parting, beyond(), far)) ? 0.05 : box.inside;
+  // Roots are little dark dots, more or fewer here and there.
+  const roots = 0.7 + 0.6 * noiseAt(place.map((value) => value * 60) as Vector, 21);
+  const deep = smooth(0, Math.min(0.07, parting.size * 0.3), Math.min(inside, edge));
+  return Math.min(1, mix(0.22, 0.6, smooth(0, 0.007, inside)) * roots + 0.4 * deep) * smooth(-0.03, 0.07, edge + 0.05 * (roots - 1));
 };
 
 /** Roots everywhere inside a hairline: cut off by clippers, or thinning out as they grew. */
@@ -519,10 +725,15 @@ const tied = (into: Growth, root: Rooted, axis: Vector, reach: number): void => 
 };
 
 const ROWS = 12;
-const BRAIDS = 0.158;
-const TWISTS = 0.145;
-const LOCS = 0.168;
-const KNOTS = 0.6;
+/** How far a cornrow and its hair reach, from parting to parting. */
+const HALF_ROW = 0.2;
+/** Parted down the middle from the forehead to the crown, and from there in rows. */
+const BRAIDS: Parting = { size: 0.235, front: [0, 0.42, 0.9], back: [0, 1, -0.22] };
+/** The same to one side. */
+const LONG_LOCS: Parting = { size: 0.19, front: [0.34, 0.42, 0.84], back: [0.1, 1, -0.24] };
+const LOCS: Parting = { size: 0.185, front: [-0.2, 0.42, 0.88], back: [-0.05, 1, -0.2] };
+const TWISTS: Parting = { size: 0.16, back: [0, 1, -0.3] };
+const KNOTS: Parting = { size: 0.6, back: [0, 1, 0.08] };
 
 /** The side a hair falls to. By the middle of the head that is either, or a bare line would run down it. */
 const sideOf = ({ place }: Rooted): number => Math.sign(place[0] + 1.1 * (noiseAt(place.map((value) => value * 23) as Vector, 12) - 0.5)) || 1;
@@ -534,6 +745,16 @@ const leaving = (root: Rooted, stand: number): Vector => {
   const falls: Vector = [mix(place[0] * 0.5, sideOf(root) * 0.8, smooth(0.1, 0.9, place[2])), -0.55, -0.75 * smooth(-0.3, 0.6, place[2])];
   return unit(plus(unit(plus(falls, out, -dot(falls, out))), out, stand));
 };
+/** The same from a box: away from the parting, across the boxes below it, and at the front back off the face as well. */
+const fromBox = (parting: Parting, { root, box }: BoxRoot, stand: number, back = 0.8): Vector => {
+  const { place, out } = root;
+  const down = minus(wayToBox(parting, box, 0.6), wayToBox(parting, box, 0));
+  const falls = plus(unit(down), [0, -0.1, -1], back * smooth(0.7, 1.25, place[2]) * (1 + 0.9 * smooth(8.05, 7.6, place[1])));
+  return unit(plus(unit(plus(falls, out, -dot(falls, out))), out, stand));
+};
+const sideOfBox = ({ root, box }: BoxRoot): number => Math.sign(box.along) || sideOf(root);
+/** How far what hangs from a place lies over the hair under it, `most` from the crown. */
+const liftAt = ({ place }: Rooted, most: number): number => most * smooth(6.7, 8.35, place[1]);
 
 export const COILY_STYLES: readonly CoilyStyle[] = [
   {
@@ -614,7 +835,7 @@ export const COILY_STYLES: readonly CoilyStyle[] = [
         root, thick: 0.085, length: at < roots.length ? (1.3 + 0.8 * smooth(7, 8.3, root.place[1])) * (0.8 + 0.3 * random()) : 0.45 + 0.4 * random(),
         start: unit(plus(leaving(root, at < roots.length ? 1.5 : 2.4), around(random), at < roots.length ? 0.3 : 0.9)),
       }));
-      settle(into, hangings, { stiff: 4, gap: 0.18, steps: 70, sweep: 0.9 }).forEach((path, at) => {
+      hang(into, hangings, { stiff: 0.3, droop: 2.4, gap: 0.12, passes: 40 }).forEach((path, at) => {
         const { root, thick } = hangings[at];
         // Each is a spring of its own, wound one way or the other.
         const axis = finer(path, 0.024);
@@ -639,41 +860,60 @@ export const COILY_STYLES: readonly CoilyStyle[] = [
     },
   },
   {
-    id: 'hair-twists', label: 'Short twists', shine: 0.7,
+    id: 'hair-twists', label: 'Short twists', shine: 0.5,
     cover: boxCover('soft', TWISTS),
-    grow: (into) => cords(into, boxRoots(into, 'soft', TWISTS).map((root) => ({
-      root, thick: 0.038, length: (0.55 + 0.25 * smooth(7, 8.2, root.place[1])) * (0.85 + 0.3 * into.random()), start: unit(plus(plus(root.out, UP, 0.35), around(into.random), 0.35)),
-    })), { column: 'twist', sides: 6, gap: 0.09, step: 0.07, stiff: 5, sweep: 0.3 }),
+    grow: (into) => {
+      const boxes = boxRoots(into, 'soft', TWISTS);
+      fineHairs(into, 'soft');
+      hangFrom(into, 'soft', TWISTS, boxes, boxes.map(({ root, box }) => ({
+        // Those at the front fall over the forehead, and are cut above the brows.
+        root, side: 0, thick: 0.041, length: (0.45 + 0.28 * smooth(7, 8.2, root.place[1])) * (0.86 + 0.28 * into.random()), level: root.place[2] > 0.8 ? 7.84 + 0.1 * into.random() : undefined, lift: liftAt(root, 0.12),
+        start: unit(plus(fromBox(TWISTS, { root, box }, 0.85, 0), around(into.random), 0.25)),
+      })), { column: 'twist', stiff: 0.35, droop: 2.4 });
+    },
   },
   {
-    id: 'hair-short-locs', label: 'Short locs', shine: 0.5,
+    id: 'hair-short-locs', label: 'Short locs', shine: 0.42,
     cover: boxCover('soft', LOCS),
-    grow: (into) => cords(into, boxRoots(into, 'soft', LOCS).map((root) => ({
-      root, thick: 0.046, length: (0.95 + 0.4 * smooth(7, 8.2, root.place[1])) * (0.8 + 0.4 * into.random()), start: unit(plus(leaving(root, 1), around(into.random), 0.35)),
-    })), { column: 'loc', sides: 7, gap: 0.11, step: 0.08, stiff: 4 }),
+    grow: (into) => {
+      const boxes = boxRoots(into, 'soft', LOCS);
+      fineHairs(into, 'soft');
+      hangFrom(into, 'soft', LOCS, boxes, boxes.map(({ root, box }) => ({
+        root, side: sideOfBox({ root, box }), thick: 0.043, level: 6.75 + 0.28 * into.random(), length: 1.75, lift: liftAt(root, 0.17),
+        start: unit(plus(fromBox(LOCS, { root, box }, 0.7), around(into.random), 0.2)),
+      })), { column: 'loc', sides: 6, step: 0.07, stiff: 0.32 });
+    },
   },
   {
-    id: 'hair-long-locs', label: 'Long locs', shine: 0.5,
-    cover: boxCover('soft', LOCS),
-    grow: (into) => cords(into, boxRoots(into, 'soft', LOCS).map((root) => ({
-      root, thick: 0.047, length: (2.5 + 0.9 * smooth(6.8, 8.3, root.place[1])) * (0.85 + 0.25 * into.random()), start: unit(plus(leaving(root, 0.55), around(into.random), 0.15)),
-    })), { column: 'loc', sides: 5, step: 0.15, gap: 0.16 }),
+    id: 'hair-long-locs', label: 'Long locs', shine: 0.42,
+    cover: boxCover('soft', LONG_LOCS),
+    grow: (into) => {
+      const boxes = boxRoots(into, 'soft', LONG_LOCS);
+      fineHairs(into, 'soft');
+      hangFrom(into, 'soft', LONG_LOCS, boxes, boxes.map(({ root, box }) => ({
+        root, side: sideOfBox({ root, box }), thick: 0.045, level: 4.95 + 0.6 * into.random(), lift: liftAt(root, 0.2), start: unit(plus(fromBox(LONG_LOCS, { root, box }, 0.6), around(into.random), 0.16)),
+      })), { column: 'loc', sides: 6, step: 0.1 });
+    },
   },
   {
-    id: 'hair-box-braids', label: 'Box braids', shine: 0.9,
+    id: 'hair-box-braids', label: 'Box braids', shine: 0.5,
     cover: boxCover('soft', BRAIDS),
-    grow: (into) => cords(into, boxRoots(into, 'soft', BRAIDS).map((root) => ({
-      root, thick: 0.037, length: (2.7 + 1.1 * smooth(6.8, 8.3, root.place[1])) * (0.96 + 0.08 * into.random()), start: unit(plus(leaving(root, 0.5), around(into.random), 0.1)),
-    })), { column: 'braid', deep: 0.8, sides: 5, step: 0.15, gap: 0.16, frizz: 1.45 }),
+    grow: (into) => {
+      const boxes = boxRoots(into, 'soft', BRAIDS);
+      fineHairs(into, 'soft');
+      hangFrom(into, 'soft', BRAIDS, boxes, boxes.map(({ root, box }) => ({
+        root, side: sideOfBox({ root, box }), thick: 0.053, level: 4.5 + 0.13 * into.random(), lift: liftAt(root, 0.18), start: unit(plus(fromBox(BRAIDS, { root, box }, 0.5), around(into.random), 0.14)),
+      })), { column: 'braid' });
+    },
   },
   {
-    id: 'hair-cornrows', label: 'Cornrows', shine: 0.9,
+    id: 'hair-cornrows', label: 'Cornrows', shine: 0.5,
     cover: (place) => {
       const edge = insideHairline('soft', place);
-      const { row, off, half } = rowAt(place, ROWS);
-      // Combed from each parting back into the braid beside it.
-      const streak = noiseAt([(place[2] * 1.1 - place[1] * 0.45 + Math.abs(off) * 0.9) * 34, row * 7, 0], 13);
-      return smooth(0.008, 0.024, half - Math.abs(off)) * smooth(-0.02, 0.05, edge) * (place[2] > 0.62 ? smooth(7.3, 7.46, place[1]) : 1) * (0.55 + 0.45 * mix(streak, 1, smooth(0.1, 0.05, Math.abs(off))));
+      const { off, half } = rowAt(place, ROWS);
+      const inside = half - Math.abs(off);
+      const roots = 0.7 + 0.6 * noiseAt(place.map((value) => value * 60) as Vector, 21);
+      return Math.min(1, mix(0.22, 0.6, smooth(0, 0.007, inside)) * roots + 0.4 * smooth(0, 0.06, Math.min(inside, edge))) * smooth(-0.03, 0.07, edge + 0.05 * (roots - 1)) * (place[2] > 0.62 ? smooth(7.3, 7.46, place[1]) : 1);
     },
     grow: (into) => {
       const { head, random } = into;
@@ -689,6 +929,65 @@ export const COILY_STYLES: readonly CoilyStyle[] = [
         }
         return path;
       }).filter((path) => path.length > 5);
+      fineHairs(into, 'soft');
+      // Between the braids the hair is combed from each parting back into them.
+      const [left, right, top, bottom] = DRAWN_TO_ROW;
+      for (let row = 0; row < ROWS; row += 1) {
+        const long = (HALF_ROW * (bottom - top)) / (right - left);
+        const start = random();
+        const across = [-1, -0.55, -0.22, 0.22, 0.55, 1];
+        // Hair does not all start on one line.
+        const least = across.map(() => 0.02 + 0.035 * random());
+        let before: number[] | null = null;
+        let last: Vector | null = null;
+        let gone = start;
+        for (let round = 0.05; round < 3.1; round += 0.055) {
+          const centre = rowWay(row, ROWS, round);
+          const middle = head.meet(centre.way, centre.from)?.place;
+          const made = across.map((x, at) => {
+            const on = (by: number): Rooted | null => {
+              const { from, way } = rowWay(row + x * 0.505, ROWS, round + by * 0.055);
+              const root = head.meet(way, from);
+              return root && insideHairline('soft', root.place) > least[at] && (root.place[2] < 0.62 || root.place[1] > 7.4) ? root : null;
+            };
+            const root = on(0);
+            if (root) return { root, x, by: 0 };
+            // Where the hair starts or ends between this place and the next, it does so there.
+            const next = on(1) ? 1 : on(-1) ? -1 : 0;
+            if (!next) return null;
+            let [without, within] = [0, next];
+            for (let turn = 0; turn < 5; turn += 1) {
+              const half = (without + within) / 2;
+              if (on(half)) within = half;
+              else without = half;
+            }
+            return { root: on(within)!, x, by: within };
+          });
+          if (!middle || made.every((one) => !one)) {
+            before = null;
+            last = null;
+            continue;
+          }
+          const step = last ? Math.hypot(...minus(middle, last)) / long : 0;
+          // The picture is used from its top to its bottom, over and over.
+          const wraps = Math.floor(gone + step) > Math.floor(gone);
+          const line = (down: number) => made.map((one) => {
+            if (!one) return -1;
+            const { root, x, by } = one;
+            return into.point(plus(root.place, root.out, 0.004 + 0.03 * (1 - Math.abs(x)) ** 1.5), unit(plus(root.out, unit(minus(root.place, middle)), 0.001)), 0.95, mix(left, right, 0.5 + 0.5 * x), mix(top, bottom, Math.min(1, Math.max(0, down + (by * 0.075) / long))), into.hold(root));
+          });
+          const from = gone - Math.floor(gone);
+          const here = line(wraps ? 1 : from + step);
+          if (before) for (let at = 0; at < here.length - 1; at += 1) {
+            const [one, two, three, four] = [before[at], before[at + 1], here[at], here[at + 1]];
+            if (one >= 0 && two >= 0 && three >= 0) into.triangle(one, two, three);
+            if (two >= 0 && four >= 0 && three >= 0) into.triangle(two, four, three);
+          }
+          gone = wraps ? Math.ceil(gone + 1e-6) : gone + step;
+          before = wraps ? line(0) : here;
+          last = middle;
+        }
+      }
       const laid = rows.map((path) => path.map(({ place, out }) => plus(place, out, half * deep * 0.5)));
       const hangings = rows.map((path, at): Hanging => {
         const last = laid[at].length - 1;
@@ -696,8 +995,9 @@ export const COILY_STYLES: readonly CoilyStyle[] = [
           // The ones that end behind an ear are tucked in there.
           length: path[last].place[2] > 0.02 ? 0.22 : 1.15 + 0.3 * random(), start: unit(plus(plus(minus(laid[at][last], laid[at][last - 1]), path[last].out, 0.02), [0, -0.05, 0])), laid: laid[at] };
       });
-      settle(into, hangings, { gap: 0.12 }).forEach((path, at) => {
-        const points = finer(path, 0.075);
+      hang(into, hangings).forEach((path, at) => {
+        const far = random();
+        const points = cutToStrands(finer(path, 0.03), 'braid', half * 0.92, far);
         const count = rows[at].length - 1;
         let near = 0;
         const roots = points.map((point) => {
@@ -708,19 +1008,21 @@ export const COILY_STYLES: readonly CoilyStyle[] = [
         const free = roots.findIndex((root) => root === rows[at][count]) / whole;
         // Thin where it starts at the hairline and hair is fed into it, and again where it hangs.
         const wide = (down: number) => half * (0.45 + 0.55 * smooth(0, 0.16, down)) * (1 - 0.32 * smooth(free - 0.1, free + 0.15, down)) * (1 - 0.5 * smooth(0.96, 1, down));
-        // It bulges where its strands cross.
         const loose = into.hangs(rows[at][count], points);
-        into.cord(points, points.map((_, one) => (one / whole > free ? loose[one] : into.hold(roots[one]))), (down) => wide(down) * (1 + 0.07 * Math.sin(down * whole * 2.1)), { up: rows[at][0].out, deep, column: 'braid', sides: 8, light: 0.85 + 0.2 * random(), wide: half * 0.92 });
+        into.cord(points, points.map((_, one) => (one / whole > free ? loose[one] : into.hold(roots[one]))), wide, { up: rows[at][0].out, deep, column: 'braid', sides: 8, light: 0.85 + 0.2 * random(), wide: half * 0.92, far });
       });
     },
   },
   {
-    id: 'hair-bantu-knots', label: 'Bantu knots', shine: 0.8,
+    id: 'hair-bantu-knots', label: 'Bantu knots', shine: 0.55,
     // The nape is too short to wind up, and is brushed into the lowest ones.
-    cover: (place) => boxCover('soft', KNOTS, 0.25)(place) * smooth(6.72, 6.8, place[1]),
+    cover: (place) => boxCover('soft', KNOTS)(place) * smooth(6.72, 6.8, place[1]),
     grow: (into) => {
       const { random } = into;
-      for (const root of boxRoots(into, 'soft', KNOTS, 0.25)) {
+      fineHairs(into, 'soft');
+      for (const box of boxRoots(into, 'soft', KNOTS)) {
+        const { root } = box;
+        drawnUp(into, 'soft', KNOTS, box, 0.1);
         const { place, out } = root;
         const [one, other] = [acrossFrom(out), cross(out, acrossFrom(out))];
         const start = random() * 2 * Math.PI;
