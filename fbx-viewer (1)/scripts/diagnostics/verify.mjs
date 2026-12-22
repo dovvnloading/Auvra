@@ -345,6 +345,7 @@ const EXEMPT = new Map(Object.entries({
   'utils/character/loadKit.ts': 'pure-utility',
   'utils/character/looks.ts': 'pure-utility',
   'utils/character/recipe.ts': 'pure-utility',
+  'utils/character/shaping.ts': 'pure-utility',
   'utils/character/skeleton.ts': 'pure-utility',
   'utils/character/skin.ts': 'pure-utility',
   'utils/character/skinPainter.ts': 'pure-utility',

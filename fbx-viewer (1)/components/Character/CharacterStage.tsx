@@ -7,6 +7,8 @@ import { isGpuRenderer } from '../../renderer/gpu/frame';
 import { captureLightPanels, type LightPanel } from '../Scene/localEnvironmentCapture';
 import { StageLight, type StageLighting } from '../Tools/Retexture/RetextureStage';
 import type { CharacterFigure } from '../../utils/character/figure';
+import type { KitSlider } from '../../utils/character/kit';
+import { ShapeByHand, type HandAt, type ShapeByHandProps } from './ShapeByHand';
 
 export type CharacterView = 'body' | 'face';
 
@@ -119,7 +121,7 @@ type Controls = THREE.EventDispatcher<{ start: object }> & { target: THREE.Vecto
  * Moves the camera to frame the view asked for, on a new view and whenever `frameSignal` changes, and
  * keeps what it looks at in sight as the character changes shape, at the angle and distance it was left.
  */
-const CameraRig: React.FC<{ figure: CharacterFigure; view: CharacterView; frameSignal: number }> = ({ figure, view, frameSignal }) => {
+const CameraRig: React.FC<{ figure: CharacterFigure; view: CharacterView; frameSignal: number; holding: React.MutableRefObject<boolean> }> = ({ figure, view, frameSignal, holding }) => {
   const camera = useThree((state) => state.camera) as THREE.PerspectiveCamera;
   const controls = useThree((state) => state.controls) as unknown as Controls | null;
   const invalidate = useThree((state) => state.invalidate);
@@ -162,7 +164,8 @@ const CameraRig: React.FC<{ figure: CharacterFigure; view: CharacterView; frameS
     if (figure.revision !== seen.current) {
       seen.current = figure.revision;
       const next = focusOf(figure, viewNow.current);
-      if (focus.current) {
+      // While a part of the body is held the view stays put, or what is held would slip from under the pointer.
+      if (focus.current && !holding.current) {
         const shift = next.clone().sub(focus.current);
         if (goal.current) {
           goal.current.target.add(shift);
@@ -213,11 +216,25 @@ export interface CharacterStageProps {
   floor: boolean;
   turntable: boolean;
   frameSignal: number;
+  /** Shaping by hand, while it is on. */
+  hand: Omit<ShapeByHandProps, 'figure' | 'holding' | 'onHand'> | null;
+  /** The name of the part of the body a slider shapes. */
+  partName: (slider: KitSlider) => string;
 }
 
 /** The character on a lit stage with a floor. */
-export const CharacterStage: React.FC<CharacterStageProps> = ({ figure, view, lighting, floor, turntable, frameSignal }) => {
+export const CharacterStage: React.FC<CharacterStageProps> = ({ figure, view, lighting, floor, turntable, frameSignal, hand, partName }) => {
   const rig = PORTRAIT[lighting];
+  const holding = useRef(false);
+  const label = useRef<HTMLDivElement>(null);
+  // Follows the pointer, so it is moved without drawing the stage's React tree again.
+  const nameBeside = (at: HandAt | null) => {
+    if (!label.current) return;
+    label.current.style.opacity = at ? '1' : '0';
+    if (!at) return;
+    label.current.textContent = partName(at.slider);
+    label.current.style.transform = `translate(${Math.round(at.x + 16)}px, ${Math.round(at.y + 14)}px)`;
+  };
   return (
     <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_50%_62%,#6d6f74_0%,#505257_42%,#2b2c30_100%)]">
       <AuvraCanvas surfaceId="preview-character-creator" role="preview" frameloop="demand" shadows="soft" camera={{ position: [0.8, 1.3, 4], fov: 30, near: 0.01, far: 200 }} className="absolute inset-0">
@@ -249,9 +266,11 @@ export const CharacterStage: React.FC<CharacterStageProps> = ({ figure, view, li
         )}
 
         <OrbitControls makeDefault enableDamping autoRotate={turntable} autoRotateSpeed={1.1} minDistance={0.15} maxDistance={40} minPolarAngle={0} maxPolarAngle={Math.PI / 2.02} />
-        <CameraRig figure={figure} view={view} frameSignal={frameSignal} />
+        <CameraRig figure={figure} view={view} frameSignal={frameSignal} holding={holding} />
         <DrawOnChange figure={figure} lighting={lighting} floor={floor} turntable={turntable} />
+        {hand && <ShapeByHand {...hand} figure={figure} holding={holding} onHand={nameBeside} />}
       </AuvraCanvas>
+      <div ref={label} aria-hidden style={{ opacity: 0 }} className="pointer-events-none absolute left-0 top-0 whitespace-nowrap rounded bg-ground/90 px-1.5 py-0.5 text-2xs text-ink" />
     </div>
   );
 };

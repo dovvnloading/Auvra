@@ -110,12 +110,12 @@ export const wornItemIds = (recipe: CharacterRecipe): string[] => [
   ...[recipe.brows, recipe.lashes, recipe.hair, recipe.outfit, recipe.shoes, recipe.hat].filter((id): id is string => !!id),
 ];
 
+/** The settings two recipes differ in, by name. */
+export const changedSettings = (a: CharacterRecipe, b: CharacterRecipe): string[] => [
+  ...(Object.keys(DEFAULT_MACROS) as (keyof BodyMacros)[]).filter((key) => a.macros[key] !== b.macros[key]),
+  ...[...new Set([...Object.keys(a.details), ...Object.keys(b.details)])].filter((id) => (a.details[id] ?? 0) !== (b.details[id] ?? 0)).sort(),
+  ...(['skinTone', 'eyeColour', 'hairColour', ...Object.keys(RECIPE_ITEM_KINDS) as RecipeItemKey[]] as const).filter((key) => a[key] !== b[key]),
+];
+
 /** Whether two recipes make the same character. */
-export const sameRecipe = (a: CharacterRecipe, b: CharacterRecipe): boolean => {
-  if ((Object.keys(DEFAULT_MACROS) as (keyof BodyMacros)[]).some((key) => a.macros[key] !== b.macros[key])) return false;
-  for (const id of new Set([...Object.keys(a.details), ...Object.keys(b.details)])) {
-    if ((a.details[id] ?? 0) !== (b.details[id] ?? 0)) return false;
-  }
-  return a.skinTone === b.skinTone && a.eyeColour === b.eyeColour && a.hairColour === b.hairColour
-    && (Object.keys(RECIPE_ITEM_KINDS) as RecipeItemKey[]).every((key) => a[key] === b[key]);
-};
+export const sameRecipe = (a: CharacterRecipe, b: CharacterRecipe): boolean => a === b || changedSettings(a, b).length === 0;

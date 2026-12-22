@@ -4,15 +4,18 @@ import type { LoadedModelData } from '../../types';
 import { appConfirm } from '../../utils/appDialogs';
 import { buildCharacterGlb, isCharacterModel, recipeOfModel } from '../../utils/character/characterGlb';
 import { CharacterFigure } from '../../utils/character/figure';
-import type { CharacterKit } from '../../utils/character/kit';
+import type { CharacterKit, KitSlider } from '../../utils/character/kit';
 import { loadCharacterKit, textureUrl } from '../../utils/character/loadKit';
-import { sameRecipe, startingRecipe, type CharacterRecipe } from '../../utils/character/recipe';
+import { changedSettings, sameRecipe, startingRecipe, type CharacterRecipe } from '../../utils/character/recipe';
+import { BodyPulls } from '../../utils/character/shaping';
 import { editorSession } from '../../utils/editorSession';
-import { CrossIcon, FrameIcon, GridIcon, PersonIcon, RotateIcon, UserPlusIcon, WarningIcon } from '../UI/Icons';
+import { isEditableTarget, useEditorHistory } from '../../utils/history';
+import { CrossIcon, FrameIcon, GridIcon, HandIcon, PersonIcon, RedoIcon, RotateIcon, UndoIcon, UserPlusIcon, WarningIcon } from '../UI/Icons';
 import { Button, IconButton, PanelEdge, PanelTitle, Popover, Segmented, Spinner, TextInput, usePanelWidth } from '../UI/kit';
 import type { StageLighting } from '../Tools/Retexture/RetextureStage';
 import { CharacterSettings, type SettingsPage } from './CharacterSettings';
 import { CharacterStage, type CharacterView } from './CharacterStage';
+import { groupOfSliders, partOfSlider } from './sliderWords';
 
 const PAGES: readonly { value: SettingsPage; label: string; hint: string }[] = [
   { value: 'body', label: 'Body', hint: 'Build, age, height, ancestry, skin and body shape' },
@@ -40,11 +43,6 @@ const CHARACTER_IMPORT = { normalize: false, targetSize: 2 } as const;
 
 const FILE_ENDING = '.glb';
 
-const isTyping = (target: EventTarget | null): boolean => {
-  const element = target as HTMLElement | null;
-  return Boolean(element && (element.tagName === 'INPUT' || element.tagName === 'TEXTAREA' || element.tagName === 'SELECT' || element.isContentEditable));
-};
-
 /** A character's name as typed, fit to be a file's name. */
 const cleanName = (name: string): string => name.replace(/[\\/:*?"<>|]/g, '').replace(/\s+/g, ' ').trim().slice(0, 64);
 
@@ -59,11 +57,25 @@ interface Draft {
   name: string;
   /** As it was last saved or opened, to tell what has changed since; null if it has nothing to go back to. */
   saved: { recipe: CharacterRecipe; name: string } | null;
+  /** Which sitting this is: a new one for each character opened or begun, whose changes can be undone. */
+  sitting: number;
 }
+
+let sittings = 0;
+const nextSitting = (): number => {
+  sittings += 1;
+  return sittings;
+};
 
 /** Kept while the tab is closed, so a character half made is there on coming back. */
 let keptDraft: Draft | null = null;
 let keptPage: SettingsPage = 'body';
+let keptByHand = true;
+/** Whether a part of the character has been pulled or clicked yet: until then the stage says it can be. */
+let handUsed = false;
+
+/** Moves of one setting this close together, in milliseconds, are one change to undo: a slider being dragged. */
+const SAME_CHANGE = 700;
 
 const freeName = (models: readonly LoadedModelData[]): string => {
   const taken = new Set(models.map((model) => model.name));
@@ -76,7 +88,7 @@ const freeName = (models: readonly LoadedModelData[]): string => {
 const newDraft = (body: 'female' | 'male', models: readonly LoadedModelData[]): Draft => {
   const recipe = startingRecipe(body);
   const name = freeName(models);
-  return { recipe, modelId: null, name, saved: { recipe, name } };
+  return { recipe, modelId: null, name, saved: { recipe, name }, sitting: nextSitting() };
 };
 
 /** Starts a new character from a woman or a man. */
@@ -130,11 +142,54 @@ export const CharacterCreator: React.FC = () => {
     setView(PAGE_VIEW[next]);
   };
 
+  const [saving, setSaving] = useState(false);
+  const setRecipe = useCallback((recipe: CharacterRecipe) => setDraft((current) => ({ ...current, recipe })), []);
+  /** The settings last changed, and when, to tell one drag of a slider from two changes. */
+  const lastChange = useRef<{ settings: string; at: number } | null>(null);
+  const history = useEditorHistory<CharacterRecipe>({
+    value: draft.recipe,
+    apply: (recipe) => {
+      lastChange.current = null;
+      setRecipe(recipe);
+    },
+    active: !saving,
+    resetKey: draft.sitting,
+  });
+  const changeRecipe = (recipe: CharacterRecipe) => {
+    const settings = changedSettings(draft.recipe, recipe).join();
+    if (!settings) return;
+    const at = performance.now();
+    if (lastChange.current?.settings !== settings || at - lastChange.current.at > SAME_CHANGE) history.record();
+    lastChange.current = { settings, at };
+    setRecipe(recipe);
+  };
+
+  const [byHand, setByHand] = useState(keptByHand);
+  const toggleByHand = useCallback(() => {
+    keptByHand = !keptByHand;
+    setByHand(keptByHand);
+  }, []);
+  const pulls = useMemo(() => (kit && byHand ? new BodyPulls(kit) : null), [kit, byHand]);
+  const [handHint, setHandHint] = useState(!handUsed);
+  const noteHandUsed = () => {
+    handUsed = true;
+    setHandHint(false);
+  };
+  /** The settings group to show, asked for by clicking a part of the body. */
+  const [reveal, setReveal] = useState<{ group: string } | null>(null);
+  const pickPart = (slider: KitSlider) => {
+    noteHandUsed();
+    const found = groupOfSliders(slider.group);
+    if (!found) return;
+    keptPage = found.page;
+    setPage(found.page);
+    setReveal({ group: found.id });
+  };
+
   const [lighting, setLighting] = useState<StageLighting>('studio');
   const [floor, setFloor] = useState(true);
   const [turntable, setTurntable] = useState(false);
   const [frameSignal, setFrameSignal] = useState(0);
-  const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
 
   // The character as shown.
@@ -197,7 +252,7 @@ export const CharacterCreator: React.FC = () => {
     }
     setMessage(null);
     setMovement(null);
-    setDraft({ recipe, modelId: character.id, name: shownName(character), saved: { recipe, name: shownName(character) } });
+    setDraft({ recipe, modelId: character.id, name: shownName(character), saved: { recipe, name: shownName(character) }, sitting: nextSitting() });
   };
 
   // A new character's model, once its import has put it in the project.
@@ -257,13 +312,14 @@ export const CharacterCreator: React.FC = () => {
   const frame = useCallback(() => setFrameSignal((value) => value + 1), []);
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (isTyping(event.target) || event.ctrlKey || event.metaKey || event.altKey) return;
+      if (isEditableTarget(event.target) || event.ctrlKey || event.metaKey || event.altKey) return;
       if (event.key.toLowerCase() === 'f') frame();
       else if (event.key.toLowerCase() === 't') setTurntable((value) => !value);
+      else if (event.key.toLowerCase() === 'h') toggleByHand();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [frame]);
+  }, [frame, toggleByHand]);
 
   const status = saving
     ? 'Making the model'
@@ -312,7 +368,38 @@ export const CharacterCreator: React.FC = () => {
         <div className="relative min-h-0 flex-1 overflow-hidden">
           {figure ? (
             <>
-              <CharacterStage figure={figure} view={view} lighting={lighting} floor={floor} turntable={turntable} frameSignal={frameSignal} />
+              <CharacterStage
+                figure={figure}
+                view={view}
+                lighting={lighting}
+                floor={floor}
+                turntable={turntable}
+                frameSignal={frameSignal}
+                partName={partOfSlider}
+                hand={pulls && {
+                  pulls,
+                  details: () => draft.recipe.details,
+                  onStart: () => {
+                    noteHandUsed();
+                    history.record();
+                    lastChange.current = null;
+                  },
+                  onShape: (details) => setDraft((current) => ({ ...current, recipe: { ...current.recipe, details } })),
+                  onEnd: () => undefined,
+                  onPick: pickPart,
+                }}
+              />
+              <div role="toolbar" aria-label="Change the character" className="absolute left-2 top-2 flex items-center gap-0.5 rounded bg-ground/80 p-0.5">
+                <IconButton label="Shape by hand: pull a part of the character, or click it for its settings" shortcut="H" active={byHand} onClick={toggleByHand}><HandIcon size={14} /></IconButton>
+                <span className="mx-0.5 h-4 w-px bg-line" />
+                <IconButton label="Undo" shortcut="Ctrl+Z" disabled={!history.canUndo} onClick={history.undo}><UndoIcon size={14} /></IconButton>
+                <IconButton label="Redo" shortcut="Ctrl+Y" disabled={!history.canRedo} onClick={history.redo}><RedoIcon size={14} /></IconButton>
+              </div>
+              {byHand && handHint && (
+                <p className="pointer-events-none absolute bottom-3 left-1/2 -translate-x-1/2 whitespace-nowrap rounded bg-ground/80 px-2.5 py-1 text-2xs text-ink-2">
+                  Pull any part of the character to shape it, or click it for its settings. Drag beside it to turn the view.
+                </p>
+              )}
               <div role="toolbar" aria-label="View" className="absolute right-2 top-2 flex items-center gap-0.5 rounded bg-ground/80 p-0.5">
                 <Segmented label="Look at" value={view} onChange={setView} options={VIEWS} className="!bg-transparent" />
                 <span className="mx-0.5 h-4 w-px bg-line" />
@@ -380,7 +467,8 @@ export const CharacterCreator: React.FC = () => {
             <CharacterSettings
               kit={kit}
               recipe={draft.recipe}
-              onChange={(recipe) => setDraft((current) => ({ ...current, recipe }))}
+              onChange={changeRecipe}
+              reveal={reveal}
               page={page}
               heightCm={heightCm}
               movement={movement}

@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { SearchIcon } from '../UI/Icons';
 import { ColourField } from '../UI/ColourPicker';
 import { Section, TextInput } from '../UI/kit';
@@ -59,6 +59,8 @@ export interface CharacterSettingsProps {
   recipe: CharacterRecipe;
   onChange: (recipe: CharacterRecipe) => void;
   page: SettingsPage;
+  /** A group of shape settings to open and bring into view. */
+  reveal: { group: string } | null;
   /** The body's height as made, in centimetres, once known. */
   heightCm: number | null;
   /** The face movement being shown, by kit expression id, and how far. */
@@ -69,10 +71,19 @@ export interface CharacterSettingsProps {
 }
 
 /** The settings of the character being made, a page at a time. */
-export const CharacterSettings: React.FC<CharacterSettingsProps> = ({ kit, recipe, onChange, page, heightCm, movement, onMovement, movementAmount, onMovementAmount }) => {
+export const CharacterSettings: React.FC<CharacterSettingsProps> = ({ kit, recipe, onChange, page, reveal, heightCm, movement, onMovement, movementAmount, onMovementAmount }) => {
   const [search, setSearch] = useState('');
   const [, setOpenCount] = useState(openGroups.size);
   const { macros, details } = recipe;
+
+  useEffect(() => {
+    if (!reveal) return;
+    openGroups.add(reveal.group);
+    setSearch('');
+    setOpenCount(openGroups.size);
+    // Once it is open: its settings come into view under its name.
+    requestAnimationFrame(() => document.getElementById(`shape-${reveal.group}`)?.scrollIntoView({ block: 'start', behavior: 'smooth' }));
+  }, [reveal]);
 
   const setMacros = (changes: Partial<BodyMacros>) => onChange({ ...recipe, macros: { ...macros, ...changes } });
   const setDetail = (id: string, value: number) => {
@@ -138,6 +149,7 @@ export const CharacterSettings: React.FC<CharacterSettingsProps> = ({ kit, recip
           return (
             <SettingGroup
               key={group.id}
+              id={`shape-${group.id}`}
               label={group.label}
               open={Boolean(search.trim()) || openGroups.has(group.id)}
               onToggle={() => toggleGroup(group.id)}

@@ -3,6 +3,8 @@
  * moves right; groups gather sliders by the part they change.
  */
 
+import type { KitSlider } from '../../utils/character/kit';
+
 export type DetailPage = 'face' | 'body';
 
 export interface DetailGroup {
@@ -34,6 +36,39 @@ export const DETAIL_GROUPS: readonly DetailGroup[] = [
   { id: 'legs', label: 'Legs', page: 'body', kitGroups: ['legs'] },
   { id: 'feet', label: 'Feet', page: 'body', kitGroups: ['feet'] },
 ];
+
+/** The group a kit slider group is shown in. */
+export const groupOfSliders = (kitGroup: string): DetailGroup | undefined => DETAIL_GROUPS.find((group) => group.kitGroups.includes(kitGroup));
+
+/** What to call the part of the body some sliders shape, where their group's name is not close enough. The first that fits is it. */
+const PARTS: readonly (readonly [RegExp, string])[] = [
+  [/^(measure-waist-|hip-waist)/, 'Waist'],
+  [/^(hip-|measure-hips|measure-waisttohip)/, 'Hips'],
+  [/^buttocks/, 'Buttocks'],
+  [/^pelvis/, 'Pelvis'],
+  [/^(measure-shoulder|upperarm-shoulder)/, 'Shoulders'],
+  [/^(measure-(front|bust)|torso-muscle-pectoral)/, 'Chest'],
+  [/^measure-underbust/, 'Ribcage'],
+  [/^torso-muscle-dorsi/, 'Back'],
+  [/^(measure-)?upperarm/, 'Upper arms'],
+  [/^(measure-)?lowerarm/, 'Forearms'],
+  [/^measure-wrist/, 'Wrists'],
+  [/^(measure-thigh|(measure-)?upperlegs?-)/, 'Thighs'],
+  [/^measure-knee/, 'Knees'],
+  [/^(measure-calf|(measure-)?lowerlegs?-)/, 'Lower legs'],
+  [/^measure-ankle/, 'Ankles'],
+  [/^chin-(jaw|bones|prognathism)/, 'Jaw'],
+  [/^chin-/, 'Chin'],
+  [/^mouth-(upperlip|cupidsbow)/, 'Upper lip'],
+  [/^mouth-lowerlip/, 'Lower lip'],
+  [/^nose-point/, 'Tip of the nose'],
+  [/^nose-(nostrils|flaring)/, 'Nostrils'],
+  [/^cheek-bones/, 'Cheekbones'],
+  [/^forehead-temple/, 'Temples'],
+];
+
+/** The name of the part of the body a slider shapes. */
+export const partOfSlider = ({ id, group }: Pick<KitSlider, 'id' | 'group'>): string => PARTS.find(([pattern]) => pattern.test(id))?.[1] ?? groupOfSliders(group)?.label ?? '';
 
 /** Each slider's name, by kit slider id. */
 export const SLIDER_WORDS: Readonly<Record<string, string>> = {
