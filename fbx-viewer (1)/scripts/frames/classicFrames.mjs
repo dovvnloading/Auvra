@@ -31,6 +31,10 @@ const bundleOptions = (root, frame, production) => ({
   format: 'iife',
   platform: 'browser',
   target: TARGET,
+  // esbuild 0.28 counts Safari 14.0 as lacking destructuring (its table now starts at 14.1) and refuses to
+  // build, as it cannot lower it. Vite builds the rest of the editor for the same browsers with
+  // destructuring left as written; the frames ship it the same way, exactly as esbuild 0.25 did.
+  supported: { destructuring: true },
   jsx: 'automatic',
   // The stylesheet is linked by the page; the bundle carries code only.
   loader: { '.css': 'empty' },
