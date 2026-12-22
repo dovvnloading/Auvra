@@ -119,7 +119,7 @@ export const PeopleSettings: React.FC<PeopleSettingsProps> = ({ kit, recipe, onC
             onReset={() => undefined}
           />
           <Button icon={<DiceIcon size={13} />} onClick={() => onChange(rollAgain(kit, recipe, 'person'))} className="w-full">Make someone new</Button>
-          <p className="text-2xs leading-4 text-ink-3">The dice by the tabs makes a new face, body, hair or outfit alone.</p>
+          <p className="text-2xs leading-4 text-ink-3">The dice by the tabs makes a new face, body, hair, teeth or outfit alone.</p>
         </div>
       </Section>
       <Section title="Blend in someone else">

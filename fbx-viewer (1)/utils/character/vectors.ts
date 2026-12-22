@@ -2,7 +2,7 @@
 export type Vector = [number, number, number];
 
 /** The three numbers from `at` on. */
-export const readAt = (values: Float32Array, at: number): Vector => [values[at], values[at + 1], values[at + 2]];
+export const readAt = (values: ArrayLike<number>, at: number): Vector => [values[at], values[at + 1], values[at + 2]];
 
 export const dot = (a: Vector, b: Vector): number => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 export const minus = (a: Vector, b: Vector): Vector => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];

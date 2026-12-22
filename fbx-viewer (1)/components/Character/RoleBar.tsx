@@ -3,8 +3,9 @@ import { EXPRESSIONS, type Expression } from '../../utils/character/expressions'
 import { stagePicture } from '../../utils/character/loadKit';
 import { POSES, type Pose } from '../../utils/character/pose';
 import { ChevronDownIcon, EyeIcon, FaceIcon, PersonIcon } from '../UI/Icons';
-import { IconButton, Popover } from '../UI/kit';
+import { IconButton, Popover, Segmented } from '../UI/kit';
 import { ItemPicker } from './controls';
+import { MOUTH_POSES, type MouthPose } from './mouthPoses';
 
 /** A button naming the pose or expression shown, that opens pictures of all of them. */
 const PictureMenu = <T extends Pose | Expression>({ label, icon, choices, value, onChange, set }: {
@@ -50,12 +51,17 @@ export const RoleBar: React.FC<{
   onPose: (pose: Pose) => void;
   expression: Expression;
   onExpression: (expression: Expression) => void;
+  /** How the mouth is held to show the teeth, in place of an expression, or null. */
+  mouth: MouthPose | null;
+  onMouth: (mouth: MouthPose) => void;
   lively: boolean;
   onLively: () => void;
-}> = ({ pose, onPose, expression, onExpression, lively, onLively }) => (
+}> = ({ pose, onPose, expression, onExpression, mouth, onMouth, lively, onLively }) => (
   <div role="toolbar" aria-label="Pose and expression" className="absolute bottom-2 left-2 flex items-center gap-0.5 rounded bg-ground/80 p-0.5">
     <PictureMenu label="Pose to see it in" icon={<PersonIcon size={13} className="shrink-0" />} choices={POSES} value={pose} onChange={onPose} set="poses" />
-    <PictureMenu label="Expression to see it with" icon={<FaceIcon size={13} className="shrink-0" />} choices={EXPRESSIONS} value={expression} onChange={onExpression} set="faces" />
+    {mouth
+      ? <Segmented label="Mouth to see the teeth in" value={mouth} onChange={onMouth} options={MOUTH_POSES} className="!bg-transparent" />
+      : <PictureMenu label="Expression to see it with" icon={<FaceIcon size={13} className="shrink-0" />} choices={EXPRESSIONS} value={expression} onChange={onExpression} set="faces" />}
     <span className="mx-0.5 h-4 w-px bg-line" />
     <IconButton label="Blinks and looks at you" shortcut="L" active={lively} onClick={onLively}><EyeIcon size={14} /></IconButton>
   </div>

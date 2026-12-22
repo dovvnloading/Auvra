@@ -8,7 +8,7 @@ import { MOST_STROKES } from './detail';
  * pores and lines are in millimetres.
  */
 
-const HEAD = /* glsl */ `#version 300 es
+export const HEAD = /* glsl */ `#version 300 es
 precision highp float;
 precision highp int;
 precision highp sampler2D;
@@ -54,7 +54,7 @@ uniform float share;
 out vec4 result;
 void main() { result = vec4(texture(picture, vUv).rgb, share); }`;
 
-const TOOLS = /* glsl */ `
+export const TOOLS = /* glsl */ `
 vec3 toLinear(vec3 c) { return mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(0.04045, c)); }
 vec3 toSrgb(vec3 c) { c = clamp(c, 0.0, 1.0); return mix(c * 12.92, 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, step(0.0031308, c)); }
 float lightOf(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }

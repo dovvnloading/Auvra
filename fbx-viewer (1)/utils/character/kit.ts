@@ -102,6 +102,8 @@ export interface KitSurface {
   /** Two per corner, with v = 0 at the top of a picture. */
   uvs: Float32Array;
   triangles: Uint16Array | Uint32Array;
+  /** Vertices whose normals lean towards another's: a vertex, the one it leans to, and how far of the way, 0 to 1. */
+  leans?: readonly (readonly [vertex: number, to: number, share: number])[];
 }
 
 export interface KitBone {

@@ -4,19 +4,22 @@ import { BodyShaper, addExpression } from './body';
 import { coveredBodyVertices, fitItem, itemSkinWeights } from './fit';
 import { growBeard, placeBeard, type Beard } from './beard';
 import { clothKey } from './clothLook';
+import { dentureOf, wornItems } from './dentistry';
 import { BEARDS } from './detail';
 import { growHairLocks, growsInCoils, placeHairLocks, readStrandField, roomForLocks, type GrownLocks, type HairLocks, type PlacedLocks } from './hairLocks';
 import type { FaceMix } from './expressions';
 import type { CharacterKit, KitItem, KitSurface } from './kit';
-import { mouthLight } from './mouth';
+import { isUpperJaw, mouthLight } from './mouth';
 import { bendBones, bendPoints, type BentBones, type PoseMix } from './pose';
-import { wornItemIds, type CharacterRecipe } from './recipe';
+import type { CharacterRecipe } from './recipe';
 import type { BodyPoint, Carry } from './shaping';
 import { KIT_METRES } from './skeleton';
 import { BEARD_ROUGHNESS, BEARD_SPECULAR, EYES, HAIR_DRAWN_OUT, HAIR_SPECULAR, HAIR_UNDER_SHADE, MOUTH_SPECULAR, TEETH_SHADE, hairHighlight, roughnessOf } from './looks';
 import { eyeLook, skinLook } from './skin';
 import { HAIR_PICTURES, SKIN_PARTS, SKIN_PICTURES, SKIN_WINDOWS, SkinPainter, isFaceTriangle, skinPictureKey, type HairPicture, type SkinPart, type SkinPicture } from './skinPainter';
 import { cornerTangents, domeEyeNormals, vertexNormals } from './surface';
+import { TEETH, type ToothId } from './teeth';
+import { teethPictureKey } from './teethShaders';
 
 /**
  * The character the creator shows: its body and the add-ons it wears as meshes that take each new
@@ -436,6 +439,8 @@ const turnEyes = (positions: Float32Array, [left, up]: readonly [number, number]
 /** The editor's accent, laid thinly over the part of the body under the pointer. */
 const GLOW_COLOUR = '#f08a3c';
 const GLOW_STRENGTH = 0.34;
+/** How deep the front of a jaw's gum is, in the kit's decimetres: as far back as the canines. */
+const GUM_FRONT = 0.17;
 
 export class CharacterFigure {
   /** Holds everything, in metres, standing on y = 0. */
@@ -454,6 +459,8 @@ export class CharacterFigure {
   private readonly eyes = paintedTexture(true);
   /** What each painted picture was last painted from. */
   private readonly painted = new Map<SkinPicture | 'eyes', string>();
+  private readonly teeth: Readonly<Record<SkinPicture, THREE.Texture>> = { colour: paintedTexture(true), normal: paintedTexture(false), surface: paintedTexture(false) };
+  private readonly paintedTeeth = new Map<SkinPicture, string>();
   private painting = false;
   /** The picture every lock of hair wears, whatever the style. */
   private readonly tufts = newHairPaint();
@@ -612,10 +619,10 @@ export class CharacterFigure {
     const reshaped = this.shaper.shape(recipe.macros, recipe.details);
 
     // Add-ons put on and taken off.
-    const worn = wornItemIds(recipe);
+    const worn = wornItems(this.kit, recipe);
     let changed = reshaped || !previous;
     for (const [id, part] of this.parts) {
-      if (worn.includes(id)) continue;
+      if (worn.some((item) => item.id === id)) continue;
       changed = true;
       this.lifted.remove(part.mesh);
       disposePart(part);
@@ -624,21 +631,27 @@ export class CharacterFigure {
       this.glows.delete(id);
     }
     let added = false;
-    for (const id of worn) {
-      if (this.parts.has(id)) continue;
-      const item = this.kit.item(id);
-      if (!item) continue;
-      this.parts.set(id, this.makePart(item));
-      added = true;
+    let remade: FigurePart | null = null;
+    for (const item of worn) {
+      const part = this.parts.get(item.id);
+      if (!part) {
+        this.parts.set(item.id, this.makePart(item));
+        added = true;
+      } else if (part.item !== item) {
+        this.remakePart(part, item);
+        remade = part;
+      }
     }
     const bearded = this.wearBeard(recipe);
-    if (changed || added || bearded) this.place(reshaped || added || bearded || !previous);
+    const refit = reshaped || added || bearded || !previous;
+    if (remade && !refit) this.placePart(remade);
+    if (changed || added || bearded) this.place(refit);
 
     // The body under clothes is not drawn.
-    const hiddenKey = worn.join('|');
+    const covering = worn.filter((item) => item.hiddenRuns);
+    const hiddenKey = covering.map(({ id }) => id).join('|');
     if (hiddenKey !== this.hiddenKey) {
       this.hiddenKey = hiddenKey;
-      const covering = worn.map((id) => this.kit.item(id)).filter((item): item is KitItem => !!item?.hiddenRuns);
       this.body.hide(covering.length ? coveredBodyVertices(this.kit, covering) : null);
     }
     this.paintMaterials(recipe);
@@ -709,6 +722,7 @@ export class CharacterFigure {
     this.lifted.visible = this.painted.size === SKIN_PICTURES.length + 1;
     for (const part of this.parts.values()) {
       part.mesh.visible = partPictures(part.item).every((name) => this.textures.settled(name))
+        && (part.item.kind !== 'teeth' || this.paintedTeeth.size === SKIN_PICTURES.length)
         && (part.dyed.key !== null || !this.recipe || !clothKey(part.item.id, this.recipe.cloth))
         && (!part.hair || (part.locks !== null && [part.hair, this.tufts].every(({ painted }) => painted.size === HAIR_PICTURES.length)));
     }
@@ -728,7 +742,8 @@ export class CharacterFigure {
         const eyes = eyeLook(this.recipe);
         const eyesKey = JSON.stringify(eyes);
         const look = skinLook(this.kit, this.recipe);
-        const { hairColour } = this.recipe;
+        const { hairColour, teeth } = this.recipe;
+        const teethPicture = SKIN_PICTURES.find((candidate) => this.paintedTeeth.get(candidate) !== teethPictureKey(teeth, candidate));
         const hair = this.hairToPaint(hairColour);
         const dyeing = this.clothToDye(this.recipe);
         // What the hair's locks and the beard are made of, each in its own colour.
@@ -741,6 +756,9 @@ export class CharacterFigure {
         if (this.painted.get('eyes') !== eyesKey) {
           takePicture(this.eyes, this.painter.paintEyes(eyes));
           this.painted.set('eyes', eyesKey);
+        } else if (teethPicture) {
+          takePicture(this.teeth[teethPicture], this.painter.paintTeeth(teeth, teethPicture));
+          this.paintedTeeth.set(teethPicture, teethPictureKey(teeth, teethPicture));
         } else if (dyeing) {
           const { part, key } = dyeing;
           const { cloth } = this.recipe;
@@ -846,7 +864,17 @@ export class CharacterFigure {
     material.vertexColors = Boolean(light);
     material.side = look.doubleSided ? THREE.DoubleSide : THREE.FrontSide;
     if (look.texture && !look.strands) material.map = this.textures.get(look.texture, true);
-    if (item.kind === 'teeth') material.color.setScalar(TEETH_SHADE);
+    if (item.kind === 'teeth') {
+      material.color.setScalar(TEETH_SHADE);
+      material.map = this.teeth.colour;
+      material.normalMap = this.teeth.normal;
+      material.normalScale.set(1, -1);
+      material.roughnessMap = this.teeth.surface;
+      material.metalnessMap = this.teeth.surface;
+      material.aoMap = this.teeth.surface;
+      material.roughness = 1;
+      material.metalness = 1;
+    }
     if (look.alpha && !hair) material.alphaMap = this.textures.get(look.alpha, false);
     if (look.normal) {
       material.normalMap = this.textures.get(look.normal, false);
@@ -856,7 +884,8 @@ export class CharacterFigure {
     const mesh = new THREE.Mesh(surface.geometry, material);
     mesh.name = item.label;
     mesh.castShadow = item.kind !== 'eyelashes' && item.kind !== 'eyebrows';
-    mesh.receiveShadow = true;
+    // How far teeth are in the shade of the lips is in their own tint: a cast shadow would be a second one.
+    mesh.receiveShadow = item.kind !== 'teeth';
     let fringe: THREE.Mesh | null = null;
     if (look.mode === 'blend') {
       material.transparent = true;
@@ -869,6 +898,53 @@ export class CharacterFigure {
     const part: FigurePart = { item, surface, positions: new Float32Array(item.vertexCount * 3), material, mesh, fringe, hair, held: itemSkinWeights(this.kit, item), locks: null, grown: null, dyed: { texture: null, key: null } };
     if (hair) this.attempt(this.growLocks(part));
     return part;
+  }
+
+  /** Gives an add-on another surface, still made of the same. */
+  private remakePart(part: FigurePart, item: KitItem): void {
+    const glow = this.glows.get(part.item.id);
+    if (glow) {
+      part.mesh.remove(glow.mesh);
+      glow.dispose();
+      this.glows.delete(part.item.id);
+    }
+    part.surface.dispose();
+    part.item = item;
+    part.surface = new SurfaceGeometry(item.surface, item.vertexCount, { light: mouthLight(this.kit, item) });
+    part.positions = new Float32Array(item.vertexCount * 3);
+    part.held = itemSkinWeights(this.kit, item);
+    part.mesh.geometry = part.surface.geometry;
+  }
+
+  /** The tooth a ray lands on, or null where the lips or anything else is before it. */
+  toothAt(ray: THREE.Raycaster): ToothId | null {
+    const teeth = [...this.parts.values()].find((part) => part.item.kind === 'teeth');
+    if (!teeth || !this.recipe || !this.lifted.visible) return null;
+    const [hit] = ray.intersectObjects([this.bodyMesh, teeth.mesh], false);
+    if (!hit?.face || hit.object !== teeth.mesh) return null;
+    const tooth = dentureOf(this.kit, this.recipe.teeth).toothOf[teeth.item.surface.corners[hit.face.a]];
+    return tooth < 0 ? null : TEETH[tooth].id;
+  }
+
+  /** Lights up one tooth, or none. */
+  glowTooth(id: ToothId | null): void {
+    const teeth = [...this.parts.values()].find((part) => part.item.kind === 'teeth');
+    if (!teeth || !this.recipe) return;
+    let glow = this.glows.get(teeth.item.id);
+    if (!id) {
+      if (glow) glow.mesh.visible = false;
+    } else {
+      if (!glow) {
+        glow = new SurfaceGlow(teeth.mesh.geometry, this.glowMaterial);
+        this.glows.set(teeth.item.id, glow);
+        teeth.mesh.add(glow.mesh);
+      }
+      const { toothOf } = dentureOf(this.kit, this.recipe.teeth);
+      const wanted = TEETH.findIndex((tooth) => tooth.id === id);
+      glow.light((corner) => (toothOf[teeth.item.surface.corners[corner]] === wanted ? GLOW_STRENGTH : 0));
+      glow.mesh.visible = true;
+    }
+    this.onChange();
   }
 
   private paintMaterials(recipe: CharacterRecipe): void {
@@ -892,6 +968,28 @@ export class CharacterFigure {
       this.problem = error instanceof Error ? error.message : String(error);
       this.onProblem(this.problem);
     });
+  }
+
+  /** The middle between the front teeth of both rows, how wide the front of a row is, and the way the face looks, in the root's space, for framing the camera. */
+  mouthFrame(): { middle: THREE.Vector3; width: number; facing: THREE.Vector3 } | null {
+    const teeth = [...this.parts.values()].find((part) => part.item.kind === 'teeth');
+    if (!teeth || !this.recipe) return null;
+    // By the gums, which are there whatever teeth are gone: the front of each jaw's.
+    const { toothOf } = dentureOf(this.kit, this.recipe.teeth);
+    const jaws: THREE.Vector3[][] = [[], []];
+    toothOf.forEach((tooth, vertex) => {
+      if (tooth < 0) jaws[isUpperJaw(teeth.item, vertex) ? 0 : 1].push(new THREE.Vector3().fromArray(teeth.positions, vertex * 3));
+    });
+    if (jaws.some((gum) => !gum.length)) return null;
+    const [box, lower] = jaws.map((gum) => {
+      const front = Math.max(...gum.map(({ z }) => z));
+      return new THREE.Box3().setFromPoints(gum.filter(({ z }) => z > front - GUM_FRONT));
+    });
+    const middle = box.getCenter(new THREE.Vector3()).lerp(lower.getCenter(new THREE.Vector3()), 0.5).multiplyScalar(KIT_METRES);
+    middle.y += this.lifted.position.y;
+    const facing = new THREE.Vector3(0, 0, 1);
+    if (this.bent) facing.applyQuaternion(this.bent.turns[this.bent.boneNamed('Head')]);
+    return { middle, width: Math.hypot(box.max.x - box.min.x, box.max.z - box.min.z) * KIT_METRES, facing };
   }
 
   /** The middle of the head and the body's bounds, in the root's space, for framing the camera. */
@@ -941,8 +1039,10 @@ export class CharacterFigure {
       this.beard.locks.dispose();
       disposeHairPaint(this.beard.paint);
     }
-    this.eyes.dispose();
-    (this.eyes.image as ImageBitmap | null)?.close();
+    for (const texture of [this.eyes, ...Object.values(this.teeth)]) {
+      texture.dispose();
+      (texture.image as ImageBitmap | null)?.close();
+    }
     this.textures.dispose();
     this.painter.dispose();
   }

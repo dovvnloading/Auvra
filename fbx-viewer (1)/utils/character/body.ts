@@ -1,5 +1,5 @@
 import type { CharacterKit, KitSlider } from './kit';
-import { faceShape } from './mouth';
+import { faceShape, keepTongueIn } from './mouth';
 
 /**
  * How a body is shaped: a few broad settings (the "macros": gender, age, build, height, ancestry)
@@ -224,6 +224,7 @@ export class BodyShaper {
     const base = this.kit.basePositions;
     for (let at = 0; at < base.length; at += 1) this.positions[at] = base[at] + this.macroOffsets[at] + this.detailOffsets[at];
     for (const [id, amount] of RESTING_LIPS) addExpression(this.kit, macros, this.positions, id, amount, this.positions);
+    keepTongueIn(this.kit, this.positions);
     return true;
   }
 }

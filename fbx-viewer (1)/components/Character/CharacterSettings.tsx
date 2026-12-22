@@ -12,7 +12,7 @@ import { ClothColours } from './ClothSettings';
 import { FacialHair, FollowingColour, MakeupGroup, ScarGroup, SkinGroup } from './LookSettings';
 import { DETAIL_GROUPS, SLIDER_ORDER, SLIDER_WORDS, type DetailPage } from './sliderWords';
 
-export type SettingsPage = 'people' | 'body' | 'face' | 'hair' | 'clothes';
+export type SettingsPage = 'people' | 'body' | 'face' | 'teeth' | 'hair' | 'clothes';
 
 /** Words for a setting by where it stands: the ends, the middle, and between. */
 type FiveWords = readonly [string, string, string, string, string];
@@ -60,7 +60,7 @@ export interface CharacterSettingsProps {
   kit: CharacterKit;
   recipe: CharacterRecipe;
   onChange: (recipe: CharacterRecipe) => void;
-  page: Exclude<SettingsPage, 'people'>;
+  page: Exclude<SettingsPage, 'people' | 'teeth'>;
   /** A group of shape settings to open and bring into view. */
   reveal: { group: string } | null;
   /** The body's height as made, in centimetres, once known. */

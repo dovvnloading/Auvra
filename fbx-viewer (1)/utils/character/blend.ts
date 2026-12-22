@@ -2,6 +2,7 @@ import type { BodyMacros } from './body';
 import type { CharacterKit, KitSlider } from './kit';
 import type { MakeupColours, SkinDetails } from './detail';
 import type { CharacterRecipe } from './recipe';
+import { TEETH_AMOUNTS } from './teeth';
 
 /** What of a person is blended into another: everything, or the face or the body alone. */
 export type BlendPart = 'person' | 'face' | 'body';
@@ -64,6 +65,9 @@ export const blendRecipes = (kit: CharacterKit, from: CharacterRecipe, to: Chara
     for (const key of Object.keys(from.skin) as (keyof SkinDetails)[]) next.skin[key] = between(from.skin[key], to.skin[key], share);
     // An arrangement of moles is one person's or the other's.
     next.skin.arrangement = (over ? to : from).skin.arrangement;
+    // Which way teeth stand and what was done to them is one person's or the other's.
+    next.teeth = { ...(over ? to : from).teeth, colour: mixedColour(from.teeth.colour, to.teeth.colour, share), gums: mixedColour(from.teeth.gums, to.teeth.gums, share) };
+    for (const key of TEETH_AMOUNTS) next.teeth[key] = between(from.teeth[key], to.teeth[key], share);
     next.makeup = { ...from.makeup };
     for (const key of Object.keys(from.makeup) as (keyof MakeupColours)[]) next.makeup[key] = mixedColour(from.makeup[key], to.makeup[key], share);
   }

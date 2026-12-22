@@ -8,16 +8,26 @@ import { captureLightPanels, type LightPanel } from '../Scene/localEnvironmentCa
 import { StageLight, type StageLighting } from '../Tools/Retexture/RetextureStage';
 import type { CharacterFigure } from '../../utils/character/figure';
 import type { KitSlider } from '../../utils/character/kit';
-import { ShapeByHand, type HandAt, type ShapeByHandProps } from './ShapeByHand';
+import { TEETH } from '../../utils/character/teeth';
+import { ShapeByHand, type ShapeByHandProps } from './ShapeByHand';
 import { StageActor, type Role } from './StageActor';
+import { TeethByHand, type TeethByHandProps } from './TeethByHand';
 
-export type CharacterView = 'body' | 'face';
+export type CharacterView = 'body' | 'face' | 'mouth';
 
-/** Where each view looks from: the body from a little to the side and above, the face nearly straight on. */
+/** Where each view looks from: the body from a little to the side and above, the face and the mouth nearly straight on. */
 const VIEW_FROM: Record<CharacterView, THREE.Vector3> = {
   body: new THREE.Vector3(0.38, 0.16, 1).normalize(),
   face: new THREE.Vector3(0.32, 0.05, 1).normalize(),
+  mouth: new THREE.Vector3(0.1, 0.02, 1).normalize(),
 };
+
+/** The mouth view is this many times as wide as the front teeth. */
+const MOUTH_ROOM = 1.45;
+
+/** How near the camera may come, and from how far below it may look: teeth are seen from closer, and from under the upper row. */
+const NEAREST = { body: 0.15, face: 0.15, mouth: 0.05 } as const;
+const LOWEST = { body: Math.PI / 2.02, face: Math.PI / 2.02, mouth: Math.PI * 0.72 } as const;
 
 /** The face view looks this far below the middle of the head, as a share of its size: the neck and shoulders weigh less than hair. */
 const FACE_BELOW = 0.12;
@@ -96,9 +106,10 @@ const PortraitSurround: React.FC<{ lighting: StageLighting }> = ({ lighting }) =
 
 interface CameraGoal { target: THREE.Vector3; position: THREE.Vector3 }
 
-/** The point a view keeps in sight: the middle of the head, or of the body. */
+/** The point a view keeps in sight: the middle of the head, of the body, or between the rows of teeth. */
 const focusOf = (figure: CharacterFigure, view: CharacterView): THREE.Vector3 => {
   const { head, box } = figure.frame();
+  if (view === 'mouth') return figure.mouthFrame()?.middle ?? head;
   return view === 'face' ? head : box.getCenter(new THREE.Vector3());
 };
 
@@ -106,7 +117,13 @@ const focusOf = (figure: CharacterFigure, view: CharacterView): THREE.Vector3 =>
 const goalFor = (figure: CharacterFigure, view: CharacterView, fov: number, aspect: number): CameraGoal => {
   const { head, headSize, box } = figure.frame();
   const halfTan = Math.tan(THREE.MathUtils.degToRad(fov) / 2);
-  if (view === 'face') {
+  const mouth = view === 'mouth' ? figure.mouthFrame() : null;
+  if (mouth) {
+    const way = VIEW_FROM.mouth.clone().applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), mouth.facing));
+    const distance = (mouth.width * MOUTH_ROOM) / 2 / halfTan / Math.min(1, aspect);
+    return { target: mouth.middle, position: mouth.middle.clone().addScaledVector(way, distance) };
+  }
+  if (view !== 'body') {
     // The head with its hair, and the neck below it.
     const span = Math.max(headSize, 0.05) * 2.7;
     const distance = span / 2 / halfTan / Math.min(1, aspect);
@@ -225,21 +242,23 @@ export interface CharacterStageProps {
   role: Role;
   /** Shaping by hand, while it is on. */
   hand: Omit<ShapeByHandProps, 'figure' | 'holding' | 'onHand'> | null;
+  /** Picking teeth, while that is what the pointer does. */
+  teeth: Omit<TeethByHandProps, 'figure' | 'onAt'> | null;
   /** The name of the part of the body a slider shapes. */
   partName: (slider: KitSlider) => string;
 }
 
 /** The character on a lit stage with a floor. */
-export const CharacterStage: React.FC<CharacterStageProps> = ({ figure, view, lighting, floor, turntable, frameSignal, role, hand, partName }) => {
+export const CharacterStage: React.FC<CharacterStageProps> = ({ figure, view, lighting, floor, turntable, frameSignal, role, hand, teeth, partName }) => {
   const rig = PORTRAIT[lighting];
   const holding = useRef(false);
   const label = useRef<HTMLDivElement>(null);
   // Follows the pointer, so it is moved without drawing the stage's React tree again.
-  const nameBeside = (at: HandAt | null) => {
+  const nameBeside = (at: { name: string; x: number; y: number } | null) => {
     if (!label.current) return;
     label.current.style.opacity = at ? '1' : '0';
     if (!at) return;
-    label.current.textContent = partName(at.slider);
+    label.current.textContent = at.name;
     label.current.style.transform = `translate(${Math.round(at.x + 16)}px, ${Math.round(at.y + 14)}px)`;
   };
   return (
@@ -272,11 +291,12 @@ export const CharacterStage: React.FC<CharacterStageProps> = ({ figure, view, li
           </>
         )}
 
-        <OrbitControls makeDefault enableDamping autoRotate={turntable} autoRotateSpeed={1.1} minDistance={0.15} maxDistance={40} minPolarAngle={0} maxPolarAngle={Math.PI / 2.02} />
+        <OrbitControls makeDefault enableDamping autoRotate={turntable} autoRotateSpeed={1.1} minDistance={NEAREST[view]} maxDistance={40} minPolarAngle={0} maxPolarAngle={LOWEST[view]} />
         <CameraRig figure={figure} view={view} frameSignal={frameSignal} holding={holding} />
         <DrawOnChange figure={figure} lighting={lighting} floor={floor} turntable={turntable} />
         <StageActor figure={figure} {...role} />
-        {hand && <ShapeByHand {...hand} figure={figure} holding={holding} onHand={nameBeside} />}
+        {hand && <ShapeByHand {...hand} figure={figure} holding={holding} onHand={(at) => nameBeside(at && { ...at, name: partName(at.slider) })} />}
+        {teeth && <TeethByHand {...teeth} figure={figure} onAt={(at) => nameBeside(at && { ...at, name: TEETH.find(({ id }) => id === at.id)!.label })} />}
       </AuvraCanvas>
       <div ref={label} aria-hidden style={{ opacity: 0 }} className="pointer-events-none absolute left-0 top-0 whitespace-nowrap rounded bg-ground/90 px-1.5 py-0.5 text-2xs text-ink" />
     </div>
