@@ -89,6 +89,7 @@ export const cutCloth = (kit: CharacterKit, item: KitItem): ClothCut => {
     let area = 0;
     let size = 0;
     const down = [0, 0];
+    const steepness = [0, 0];
     const sideways = [0, 0];
     for (const at of piece) {
       const [a, b, c] = [triangles[at], triangles[at + 1], triangles[at + 2]];
@@ -106,14 +107,17 @@ export const cutCloth = (kit: CharacterKit, item: KitItem): ClothCut => {
       size += weight * (Math.hypot(...perU) + Math.hypot(...perV)) / 2;
       down[0] += weight * dot(perU, along);
       down[1] += weight * dot(perV, along);
+      steepness[0] += weight * dot(perU, along) ** 2;
+      steepness[1] += weight * dot(perV, along) ** 2;
       sideways[0] += weight * dot(perU, across);
       sideways[1] += weight * dot(perV, across);
     }
     if (area > 0) {
       const scale = size / area;
       const steep = Math.hypot(down[0], down[1]);
-      // A piece laid out round the neck hangs down on every side: it is printed as it lies.
-      const way = steep / area > 0.3 * scale ? [down[0] / steep, down[1] / steep] : [0, 1];
+      // A piece laid out round the neck hangs down on every side: it is printed along whichever way it falls more.
+      const falls = steepness[1] > steepness[0] ? [0, 1] : [1, 0];
+      const way = steep / area > 0.5 * scale ? [down[0] / steep, down[1] / steep] : falls;
       const turn = Math.sign(sideways[0] * way[1] - sideways[1] * way[0]) || 1;
       const aside = [way[1] * turn, -way[0] * turn];
       const middle = [(left + right) / 2, (upper + lower) / 2];

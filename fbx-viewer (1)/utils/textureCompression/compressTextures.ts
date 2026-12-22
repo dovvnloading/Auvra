@@ -17,7 +17,7 @@ import { setShaderStage, type ShaderStage } from '../../runtime/materials/shader
  */
 
 /** Changing the encoder changes this, so textures cached by an older encoder are made again. */
-export const TEXTURE_COMPRESSION_VERSION = 1;
+export const TEXTURE_COMPRESSION_VERSION = 2;
 
 /** Material slots compressed, and what each holds. */
 const COMPRESSED_SLOTS: readonly { key: string; kind: TextureKind }[] = [

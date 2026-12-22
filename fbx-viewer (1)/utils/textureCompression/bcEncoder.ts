@@ -7,7 +7,9 @@
  * two colours between them; BC3 adds a block of 8 alpha levels. BC5 keeps a normal map's two
  * angles (red and green) in two such 8-level blocks, at a quarter of the size; the shader rebuilds
  * the third. Mip levels are made by averaging 2x2 pixels, in linear light for colour textures (so a
- * texture keeps its brightness when small) and as renormalised directions for normal maps.
+ * texture keeps its brightness when small) and as renormalised directions for normal maps. Where a
+ * texture has alpha, what shows counts for more in the average, and what does not show takes the
+ * colour around it, so hair and leaves keep their colour when small instead of darkening.
  */
 
 export type BlockFormat = 'bc1' | 'bc3' | 'bc5';
@@ -37,7 +39,7 @@ export const hasAlpha = (rgba: Uint8Array | Uint8ClampedArray): boolean => {
     return false;
 };
 
-/** An RGBA image at half the size (each side at least 1), averaging 2x2 pixels; in linear light when `srgb`. */
+/** An RGBA image at half the size (each side at least 1), averaging 2x2 pixels, each colour by its alpha; in linear light when `srgb`. */
 export const halveImage = (rgba: Uint8Array | Uint8ClampedArray, width: number, height: number, srgb: boolean): { data: Uint8Array; width: number; height: number } => {
     const outWidth = Math.max(1, width >> 1);
     const outHeight = Math.max(1, height >> 1);
@@ -50,16 +52,17 @@ export const halveImage = (rgba: Uint8Array | Uint8ClampedArray, width: number, 
             const sy1 = Math.min(height - 1, sy + 1);
             const corners = [(sy * width + sx) * 4, (sy * width + sx1) * 4, (sy1 * width + sx) * 4, (sy1 * width + sx1) * 4];
             const target = (y * outWidth + x) * 4;
-            for (let channel = 0; channel < 4; channel++) {
-                if (srgb && channel < 3) {
-                    let sum = 0;
-                    for (const corner of corners) sum += SRGB_TO_LINEAR[rgba[corner + channel]];
-                    out[target + channel] = linearToSrgb(sum / 4);
-                } else {
-                    let sum = 0;
-                    for (const corner of corners) sum += rgba[corner + channel];
-                    out[target + channel] = Math.round(sum / 4);
+            let cover = 0;
+            for (const corner of corners) cover += rgba[corner + 3];
+            out[target + 3] = Math.round(cover / 4);
+            for (let channel = 0; channel < 3; channel++) {
+                let sum = 0;
+                for (const corner of corners) {
+                    const value = srgb ? SRGB_TO_LINEAR[rgba[corner + channel]] : rgba[corner + channel];
+                    sum += cover > 0 ? value * rgba[corner + 3] : value;
                 }
+                const mean = sum / (cover || 4);
+                out[target + channel] = srgb ? linearToSrgb(mean) : Math.round(mean);
             }
         }
     }
@@ -235,8 +238,43 @@ export const encodeBlocks = (rgba: Uint8Array | Uint8ClampedArray, width: number
     return out;
 };
 
+/** Below this alpha a pixel's own colour is lost or too coarse to use: reading a picture through a canvas keeps colour times alpha. */
+const FAINT_ALPHA = 16;
+
+/**
+ * Gives each pixel of `level` that hardly shows the colour of the pixel over it in `smaller`, the level
+ * at half its size. Done from the smallest level up, a pixel far from anything takes the colour nearest it.
+ */
+const fillFaint = (level: Uint8Array, width: number, height: number, smaller: Uint8Array, smallerWidth: number, smallerHeight: number): void => {
+    for (let y = 0; y < height; y++) {
+        const row = Math.min(smallerHeight - 1, y >> 1) * smallerWidth;
+        for (let x = 0; x < width; x++) {
+            const target = (y * width + x) * 4;
+            if (level[target + 3] >= FAINT_ALPHA) continue;
+            const source = (row + Math.min(smallerWidth - 1, x >> 1)) * 4;
+            level[target] = smaller[source];
+            level[target + 1] = smaller[source + 1];
+            level[target + 2] = smaller[source + 2];
+        }
+    }
+};
+
+/** The mip chain of an image with alpha, as BC3. All levels are made before any is compressed, as each is filled from the one below. */
+const compressAlphaChain = (rgba: Uint8Array | Uint8ClampedArray, width: number, height: number, srgb: boolean): CompressedLevel[] => {
+    const levels = [{ data: new Uint8Array(rgba), width, height }];
+    for (let last = levels[0]; last.width > 1 || last.height > 1; last = levels[levels.length - 1]) {
+        levels.push(halveImage(last.data, last.width, last.height, srgb));
+    }
+    for (let index = levels.length - 2; index >= 0; index--) {
+        const level = levels[index], smaller = levels[index + 1];
+        fillFaint(level.data, level.width, level.height, smaller.data, smaller.width, smaller.height);
+    }
+    return levels.map((level) => ({ data: encodeBlocks(level.data, level.width, level.height, 'bc3'), width: level.width, height: level.height }));
+};
+
 /** The image's full mip chain, BC-compressed, largest first (a BC5 normal map's levels renormalised). */
 export const compressMipChain = (rgba: Uint8Array | Uint8ClampedArray, width: number, height: number, format: BlockFormat, srgb: boolean): CompressedLevel[] => {
+    if (format === 'bc3') return compressAlphaChain(rgba, width, height, srgb);
     const levels: CompressedLevel[] = [];
     let level = { data: rgba as Uint8Array, width, height };
     for (;;) {

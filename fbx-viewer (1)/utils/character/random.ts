@@ -268,9 +268,9 @@ export const rollRecipe = (kit: CharacterKit, recipe: CharacterRecipe, { part, r
       }
       next.cloth.tie = dye(oneOf(TIE_COLOURS), random() < 0.3 ? 'stripes' : 'plain');
     } else {
-      if (random() < 0.7) next.cloth.top = dye(oneOf(TOP_COLOURS), random() < 0.3 ? pick(PATTERNS_WORN) : 'plain');
+      if (random() < 0.85) next.cloth.top = dye(oneOf(TOP_COLOURS), random() < 0.3 ? pick(PATTERNS_WORN) : 'plain');
       if (parts.has('under')) next.cloth.under = dye(oneOf(TOP_COLOURS));
-      if (random() < 0.5) next.cloth.bottom = dye(oneOf(BOTTOM_COLOURS));
+      if (random() < 0.6) next.cloth.bottom = dye(oneOf(BOTTOM_COLOURS));
     }
     if (random() < 0.3) next.cloth.socks = dye(oneOf(TOP_COLOURS));
     if (parts.has('hat') && random() < 0.6) next.cloth.hat = dye(oneOf(BOTTOM_COLOURS));

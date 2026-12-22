@@ -74,7 +74,7 @@ const FELT: Garment = { parts: [{ part: 'hat', label: 'Hat', colour: '#746e6d', 
 /** The parts of every garment, by kit item. */
 export const GARMENTS: Readonly<Record<string, Garment>> = {
   'clothes-denim-shirt-jeans': { parts: [top('Shirt', '#363f55'), bottom('Jeans', '#464c57')] },
-  'clothes-check-shirt-jeans': { parts: [top('Shirt', '#4d3136', { printed: true }), bottom('Jeans', '#40586e', { boxes: [[0.05, 0, 0.83, 0.6]] })] },
+  'clothes-check-shirt-jeans': { parts: [top('Shirt', '#4d3136', { printed: true }), bottom('Jeans', '#40586e')] },
   'clothes-jacket-jeans': {
     parts: [
       top('Jacket', '#353934'),
