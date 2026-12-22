@@ -1,0 +1,245 @@
+import { Matrix4, Quaternion, Vector3 } from 'three';
+import type { RigJoint } from '../autoRig/bodySkeleton';
+import type { CharacterKit } from './kit';
+import { KIT_METRES, characterSkeleton } from './skeleton';
+
+/**
+ * Poses the creator shows a character in. A pose says which way limbs point, in the character's own
+ * directions (x its left, y up, z the way it faces), so one pose fits every body. Its skin and what it
+ * wears bend by the bones and weights its saved model has, so a pose shows how the model will bend. The
+ * model itself is always saved standing as it was made, which is what animations need.
+ */
+
+type Direction = readonly [number, number, number];
+
+/** Degrees: nodding forward (x), turning to its left (y) and leaning to its right (z), in that order. */
+type Turn = readonly [number, number, number];
+
+/** How a limb is held: which way each of its bones points. Written for the left side; the right is its mirror. */
+interface ArmPose { upper: Direction; fore: Direction; hand?: Direction; /** The forearm and hand turned about their length, thumb towards the front. */ twist?: number; /** How far the fingers are closed, 0 to 1. */ curl?: number; /** The shoulder raised, in degrees. */ lift?: number }
+interface LegPose { thigh: Direction; shin: Direction; foot?: Direction }
+
+export interface Pose {
+  id: string;
+  label: string;
+  hips?: Turn;
+  /** Shared out over the back's three joints. */
+  back?: Turn;
+  /** Shared out over the neck and the head. */
+  head?: Turn;
+  arms?: ArmPose | { left: ArmPose; right: ArmPose };
+  legs?: LegPose | { left: LegPose; right: LegPose };
+}
+
+export const POSES: readonly Pose[] = [
+  {
+    id: 'relaxed', label: 'Relaxed',
+    arms: { upper: [0.24, -1, -0.06], fore: [0.12, -1, 0.2], hand: [0.03, -1, 0.16], curl: 0.3 },
+  },
+  { id: 'made', label: 'Arms out' },
+  {
+    id: 'hips', label: 'Hands on hips',
+    arms: { upper: [0.8, -1, -0.32], fore: [-0.75, -0.62, 0.5], hand: [-0.5, -0.8, 0.5], curl: 0.35 },
+  },
+  {
+    id: 'easy', label: 'At ease', hips: [0, -8, 3], back: [2, 4, -6], head: [3, 10, 3],
+    arms: {
+      left: { upper: [0.3, -1, -0.1], fore: [0.1, -1, 0.3], hand: [0.02, -1, 0.2], curl: 0.35 },
+      right: { upper: [0.85, -1, -0.35], fore: [-0.75, -0.55, 0.5], hand: [-0.45, -0.8, 0.5], curl: 0.35 },
+    },
+    legs: { left: { thigh: [0.2, -1, 0.16], shin: [0.1, -1, -0.1], foot: [0.35, -0.45, 1] }, right: { thigh: [0.06, -1, 0], shin: [0.04, -1, -0.04] } },
+  },
+  {
+    id: 'wave', label: 'Waving', back: [0, 0, 3], head: [0, 0, 4],
+    arms: {
+      left: { upper: [0.24, -1, -0.06], fore: [0.12, -1, 0.2], hand: [0.03, -1, 0.16], curl: 0.3 },
+      right: { upper: [1, -0.1, 0.25], fore: [0.35, 1, 0.3], hand: [0.15, 1, 0.12], twist: 60, curl: 0.05, lift: 6 },
+    },
+  },
+  {
+    id: 'walk', label: 'Walking', hips: [2, -6, 0], back: [3, 12, 0], head: [-3, -5, 0],
+    arms: {
+      left: { upper: [0.2, -1, -0.42], fore: [0.1, -1, -0.05], curl: 0.35 },
+      right: { upper: [0.2, -1, 0.36], fore: [0.02, -0.8, 0.62], curl: 0.35 },
+    },
+    legs: { left: { thigh: [0.04, -1, 0.42], shin: [0.02, -1, 0.2], foot: [0.12, 0.12, 1] }, right: { thigh: [0.04, -1, -0.24], shin: [0.02, -1, -0.62], foot: [0.12, -0.72, 0.8] } },
+  },
+  {
+    id: 'run', label: 'Running', hips: [8, -10, 0], back: [10, 18, 0], head: [-14, -8, 0],
+    arms: {
+      left: { upper: [0.3, -0.72, -0.9], fore: [0.05, -0.75, 0.7], curl: 0.75 },
+      right: { upper: [0.22, -1, 0.42], fore: [-0.2, 0.5, 0.95], curl: 0.75 },
+    },
+    legs: { left: { thigh: [0.03, -0.62, 0.85], shin: [0.02, -1, -0.45], foot: [0.1, -0.1, 1] }, right: { thigh: [0.04, -1, -0.5], shin: [0.02, -0.42, -1], foot: [0.1, -1, 0.05] } },
+  },
+  {
+    id: 'guard', label: 'On guard', hips: [4, -22, 0], back: [10, -8, 0], head: [2, 26, 0],
+    arms: {
+      left: { upper: [0.25, -0.8, 0.62], fore: [-0.12, 0.85, 0.62], twist: 20, curl: 1 },
+      right: { upper: [0.45, -1, 0.1], fore: [-0.3, 0.9, 0.55], twist: 20, curl: 1 },
+    },
+    legs: { left: { thigh: [0.18, -1, 0.42], shin: [0.08, -1, -0.12], foot: [0.1, -0.35, 1] }, right: { thigh: [0.26, -1, -0.12], shin: [0.14, -1, -0.42], foot: [0.5, -0.5, 0.8] } },
+  },
+  {
+    id: 'reach', label: 'Reaching up', back: [-6, 0, 0], head: [-16, 0, 0],
+    arms: { upper: [0.42, 1, 0.1], fore: [0.16, 1, 0.16], hand: [0.05, 1, 0.1], curl: 0.1, lift: 22 },
+  },
+  {
+    id: 'crouch', label: 'Crouching', hips: [22, 0, 0], back: [24, 0, 0], head: [-34, 0, 0],
+    arms: { upper: [0.42, -0.72, 0.62], fore: [-0.3, -0.25, 0.9], curl: 0.4 },
+    legs: { left: { thigh: [0.42, -0.34, 1], shin: [0, -1, -0.42], foot: [0.25, -0.35, 1] }, right: { thigh: [0.5, -0.62, 0.8], shin: [0, -0.75, -0.8], foot: [0.25, -0.9, 0.7] } },
+  },
+];
+
+export const poseNamed = (id: string): Pose => POSES.find((pose) => pose.id === id) ?? POSES[0];
+
+const RADIANS = Math.PI / 180;
+const turned = ([nod, turn, lean]: Turn, share = 1): Quaternion => {
+  const about = (axis: Direction, degrees: number) => new Quaternion().setFromAxisAngle(new Vector3(...axis), degrees * share * RADIANS);
+  return about([0, 1, 0], turn).multiply(about([1, 0, 0], nod)).multiply(about([0, 0, 1], -lean));
+};
+
+/** How far each joint of a closed finger bends, from the hand out, in degrees; a thumb folds over them. */
+const FINGER_BENDS = [72, 92, 58] as const;
+const THUMB_BENDS = [18, 28, 42] as const;
+
+/** Each joint's turn from how the body stands to how the pose has it, against its parent's, for joints standing as `joints`. */
+const poseTurns = (joints: readonly RigJoint[], pose: Pose): Quaternion[] => {
+  const at = new Map(joints.map((joint, index) => [joint.name, index]));
+  const local = joints.map(() => new Quaternion());
+  const place = (name: string) => new Vector3(...joints[at.get(name)!].position);
+  const share = (names: readonly string[], turn: Turn | undefined) => {
+    if (turn) for (const name of names) local[at.get(name)!].copy(turned(turn, 1 / names.length));
+  };
+  share(['Hips'], pose.hips);
+  share(['Spine', 'Spine1', 'Spine2'], pose.back);
+  share(['Neck', 'Head'], pose.head);
+
+  /** The turn a joint's parent has in the whole pose, once those above it are set. */
+  const above = (name: string): Quaternion => {
+    const turn = new Quaternion();
+    for (let joint = joints[at.get(name)!].parent; joint >= 0; joint = joints[joint].parent) turn.premultiply(local[joint]);
+    return turn;
+  };
+  /** Points a bone, which runs from its joint to `end`, the way asked, after turning it about its own length. */
+  const point = (name: string, end: string, way: Vector3, twist = 0) => {
+    const rest = place(end).sub(place(name)).normalize();
+    const wanted = way.clone().normalize().applyQuaternion(above(name).invert());
+    local[at.get(name)!].setFromUnitVectors(rest, wanted).multiply(new Quaternion().setFromAxisAngle(rest, twist));
+  };
+
+  for (const side of ['Left', 'Right'] as const) {
+    const out = side === 'Left' ? 1 : -1;
+    const way = ([x, y, z]: Direction) => new Vector3(x * out, y, z);
+    const sided = <T extends object>(limb: T | { left: T; right: T }): T => ('left' in limb ? limb[side === 'Left' ? 'left' : 'right'] : limb);
+    const arm = pose.arms && sided<ArmPose>(pose.arms);
+    if (arm) {
+      if (arm.lift) local[at.get(`${side}Shoulder`)!].setFromAxisAngle(new Vector3(0, 0, 1), arm.lift * out * RADIANS);
+      const twist = (arm.twist ?? 0) * out * RADIANS;
+      point(`${side}Arm`, `${side}ForeArm`, way(arm.upper));
+      // A turned hand is turned by the whole forearm, not at the wrist alone.
+      point(`${side}ForeArm`, `${side}Hand`, way(arm.fore), twist / 2);
+      point(`${side}Hand`, `${side}HandMiddle1`, way(arm.hand ?? arm.fore), twist / 2);
+      if (arm.curl) {
+        const hand = place(`${side}Hand`);
+        const index = place(`${side}HandIndex1`).sub(hand);
+        const little = place(`${side}HandPinky1`).sub(hand);
+        const palm = little.clone().cross(index).multiplyScalar(out).normalize();
+        for (const finger of ['Thumb', 'Index', 'Middle', 'Ring', 'Pinky']) {
+          const bends = finger === 'Thumb' ? THUMB_BENDS : FINGER_BENDS;
+          bends.forEach((bend, joint) => {
+            const name = `${side}Hand${finger}${joint + 1}`;
+            const along = place(`${side}Hand${finger}${joint + 2}`).sub(place(name)).normalize();
+            // A thumb folds across the palm as well as towards it.
+            const towards = finger === 'Thumb' ? palm.clone().addScaledVector(little.clone().sub(index).normalize(), 0.8) : palm;
+            local[at.get(name)!].setFromAxisAngle(along.cross(towards).normalize(), bend * arm.curl! * RADIANS);
+          });
+        }
+      }
+    }
+    const leg = pose.legs && sided<LegPose>(pose.legs);
+    if (leg) {
+      point(`${side}UpLeg`, `${side}Leg`, way(leg.thigh));
+      point(`${side}Leg`, `${side}Foot`, way(leg.shin));
+      if (leg.foot) point(`${side}Foot`, `${side}ToeBase`, way(leg.foot));
+      else local[at.get(`${side}Foot`)!].copy(above(`${side}Foot`).invert());
+    }
+  }
+  return local;
+};
+
+/** Poses and how much of each: the shares need not sum to one. */
+export type PoseMix = readonly (readonly [Pose, number])[];
+
+/** How each kit bone has moved from how the body stands, for bending what hangs on it. Lengths are the kit's. */
+export interface BentBones {
+  /** Twelve numbers a bone: the top three rows of its matrix, row by row. */
+  moves: Float32Array;
+  turns: readonly Quaternion[];
+  /** The number of the kit bone with a name. */
+  boneNamed: (name: string) => number;
+}
+
+/** The bones of a body shaped to `positions` (kit vertex places, standing) held in a mix of poses; null for standing as made. */
+export const bendBones = (kit: CharacterKit, positions: Float32Array, mix: PoseMix): BentBones | null => {
+  const poses = mix.filter(([pose, share]) => share > 0 && (pose.arms || pose.legs || pose.back || pose.head || pose.hips));
+  const total = mix.reduce((sum, [, share]) => sum + Math.max(0, share), 0);
+  if (!poses.length || !total) return null;
+  const { joints, jointOfBone } = characterSkeleton(kit, positions);
+  const sums = joints.map(() => ({ x: 0, y: 0, z: 0, w: total - poses.reduce((sum, [, share]) => sum + share, 0) }));
+  for (const [pose, share] of poses) {
+    poseTurns(joints, pose).forEach((turn, joint) => {
+      const weight = turn.w < 0 ? -share : share;
+      const sum = sums[joint];
+      sum.x += turn.x * weight;
+      sum.y += turn.y * weight;
+      sum.z += turn.z * weight;
+      sum.w += turn.w * weight;
+    });
+  }
+  const turns: Quaternion[] = [];
+  const places: Vector3[] = [];
+  const matrices = joints.map((joint, index) => {
+    const { x, y, z, w } = sums[index];
+    const rest = new Vector3(...joint.position).divideScalar(KIT_METRES);
+    const turn = new Quaternion(x, y, z, w).normalize();
+    const place = rest.clone();
+    if (joint.parent >= 0) {
+      turn.premultiply(turns[joint.parent]);
+      const parentRest = new Vector3(...joints[joint.parent].position).divideScalar(KIT_METRES);
+      place.sub(parentRest).applyQuaternion(turns[joint.parent]).add(places[joint.parent]);
+    }
+    turns.push(turn);
+    places.push(place);
+    return new Matrix4().makeRotationFromQuaternion(turn).setPosition(place.clone().sub(rest.applyQuaternion(turn)));
+  });
+  const moves = new Float32Array(kit.bones.length * 12);
+  jointOfBone.forEach((joint, bone) => {
+    const { elements } = matrices[joint];
+    for (let row = 0; row < 3; row += 1) for (let column = 0; column < 4; column += 1) moves[bone * 12 + row * 4 + column] = elements[column * 4 + row];
+  });
+  return { moves, turns: [...jointOfBone].map((joint) => turns[joint]), boneNamed: (name) => kit.bones.findIndex((bone) => bone.name === name) };
+};
+
+/** Moves points hung on bones, four bones and weights a point, to where the bones have taken them. `points` and `out` may be the same. */
+export const bendPoints = (moves: Float32Array, points: Float32Array, bones: ArrayLike<number>, weights: Float32Array, out: Float32Array): void => {
+  for (let point = 0; point * 3 < points.length; point += 1) {
+    const x = points[point * 3];
+    const y = points[point * 3 + 1];
+    const z = points[point * 3 + 2];
+    let outX = 0;
+    let outY = 0;
+    let outZ = 0;
+    for (let slot = point * 4; slot < point * 4 + 4; slot += 1) {
+      const weight = weights[slot];
+      if (!weight) continue;
+      const at = bones[slot] * 12;
+      outX += weight * (moves[at] * x + moves[at + 1] * y + moves[at + 2] * z + moves[at + 3]);
+      outY += weight * (moves[at + 4] * x + moves[at + 5] * y + moves[at + 6] * z + moves[at + 7]);
+      outZ += weight * (moves[at + 8] * x + moves[at + 9] * y + moves[at + 10] * z + moves[at + 11]);
+    }
+    out[point * 3] = outX;
+    out[point * 3 + 1] = outY;
+    out[point * 3 + 2] = outZ;
+  }
+};
