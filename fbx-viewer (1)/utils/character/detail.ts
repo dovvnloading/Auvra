@@ -7,6 +7,8 @@
 export interface SkinDetails {
   freckles: number;
   moles: number;
+  /** Which of many arrangements the freckles and moles come in: any number from 0 to 1, each its own. */
+  arrangement: number;
   /** How much blood shows in the cheeks, nose and ears. */
   redness: number;
   /** Lines and folds beyond those of the character's age. */
@@ -21,7 +23,7 @@ export interface SkinDetails {
 }
 
 export const PLAIN_SKIN: Readonly<SkinDetails> = {
-  freckles: 0, moles: 0.1, redness: 0.4, lines: 0, stubble: 0, lipstick: 0, gloss: 0, eyeshadow: 0, eyeliner: 0, blush: 0,
+  freckles: 0, moles: 0.1, arrangement: 0, redness: 0.4, lines: 0, stubble: 0, lipstick: 0, gloss: 0, eyeshadow: 0, eyeliner: 0, blush: 0,
 };
 
 /** The colours of what a character wears on its face, as #rrggbb. */

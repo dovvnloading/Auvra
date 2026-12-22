@@ -21,6 +21,7 @@ export interface SkinLook {
   flush: number;
   freckles: number;
   moles: number;
+  arrangement: number;
   gloss: number;
   eyeliner: number;
   /** How much stubble there is, and the beard over it, if any (one of BEARDS). */
@@ -80,6 +81,7 @@ export const skinLook = (kit: CharacterKit, recipe: CharacterRecipe): SkinLook =
   flush: recipe.skin.redness,
   freckles: recipe.skin.freckles,
   moles: recipe.skin.moles,
+  arrangement: recipe.skin.arrangement,
   gloss: recipe.skin.gloss,
   eyeliner: recipe.skin.eyeliner,
   stubble: recipe.skin.stubble,

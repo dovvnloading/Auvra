@@ -214,7 +214,7 @@ const layersKey = (layers: readonly [string, number][]): string => layers.map(([
 
 /** What each skin picture is painted from: a picture whose key has not changed is not painted again. */
 export const skinPictureKey = (look: SkinLook, picture: SkinPicture): string => {
-  const relief = `${layersKey(look.layers)}/${look.old.toFixed(3)}/${look.moles.toFixed(3)}/${look.scars.join()}`;
+  const relief = `${layersKey(look.layers)}/${look.old.toFixed(3)}/${look.moles.toFixed(3)}/${look.arrangement}/${look.scars.join()}`;
   if (picture === 'normal') return `${relief}/${look.gloss.toFixed(3)}`;
   if (picture === 'surface') return `${relief}/${look.gloss.toFixed(3)}/${look.stubble}/${look.beard}`;
   const { hairColour, roots, flush, freckles, eyeliner, stubble, beard, beardColour, lipstick, eyeshadow, blush } = look;
@@ -325,7 +325,7 @@ export class SkinPainter {
       strokes.set(look.scars.slice(at * 6, at * 6 + 4), at * 4);
       widths.set(look.scars.slice(at * 6 + 4, at * 6 + 6), at * 2);
     }
-    const marks = { moles: look.moles, strokes, widths, strokeCount: look.scars.length / 6 };
+    const marks = { moles: look.moles, arrangement: look.arrangement, strokes, widths, strokeCount: look.scars.length / 6 };
     const reliefKey = skinPictureKey(look, 'normal');
     if (picture === 'colour' ? !relief.key : relief.key !== reliefKey) {
       const size = PICTURE_SIZES.normal;

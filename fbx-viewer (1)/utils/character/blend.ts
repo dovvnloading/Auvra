@@ -62,6 +62,8 @@ export const blendRecipes = (kit: CharacterKit, from: CharacterRecipe, to: Chara
     }
     next.skin = { ...from.skin };
     for (const key of Object.keys(from.skin) as (keyof SkinDetails)[]) next.skin[key] = between(from.skin[key], to.skin[key], share);
+    // An arrangement of moles is one person's or the other's.
+    next.skin.arrangement = (over ? to : from).skin.arrangement;
     next.makeup = { ...from.makeup };
     for (const key of Object.keys(from.makeup) as (keyof MakeupColours)[]) next.makeup[key] = mixedColour(from.makeup[key], to.makeup[key], share);
   }
