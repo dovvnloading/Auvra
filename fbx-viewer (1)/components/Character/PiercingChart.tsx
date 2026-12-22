@@ -18,8 +18,8 @@ const FACE = { at: [160, -10], scale: 0.545 } as const;
 const BODY = { at: [160, 6], scale: 1 } as const;
 
 const EAR_PLACES: Readonly<Record<string, Point>> = {
-  lobe: [190, 372], lobe2: [234, 372], lobe3: [274, 344], helix: [383, 230], helix2: [403, 158], helix3: [381, 82], forward: [192, 66], industrial: [222, 24],
-  rook: [296, 148], daith: [222, 188], tragus: [186, 250], conch: [286, 246],
+  lobe: [220, 382], lobe2: [262, 364], lobe3: [298, 330], helix: [366, 232], helix2: [380, 158], helix3: [360, 90], forward: [192, 66], industrial: [222, 24],
+  rook: [296, 148], daith: [222, 188], tragus: [186, 250], conch: [292, 250],
 };
 /** Where the other end of an industrial bar is. */
 const BAR_END: Point = [412, 116];

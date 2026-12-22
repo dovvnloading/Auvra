@@ -23,6 +23,7 @@ import { HAIR_PICTURES, SKIN_PARTS, SKIN_PICTURES, SKIN_WINDOWS, SkinPainter, is
 import { cornerTangents, domeEyeNormals, vertexNormals } from './surface';
 import { TEETH, type ToothId } from './teeth';
 import { teethPictureKey } from './teethShaders';
+import { markOpened, stretchKey } from './stretchedLobes';
 import { clothesOver, wornItems } from './worn';
 
 /**
@@ -651,7 +652,7 @@ export class CharacterFigure {
     if (this.disposed) return;
     const previous = this.recipe;
     this.recipe = recipe;
-    const reshaped = this.shaper.shape(recipe.macros, recipe.details);
+    const reshaped = this.shaper.shape(recipe.macros, recipe.details, recipe.piercings);
 
     // Add-ons put on and taken off.
     const worn = wornItems(this.kit, recipe, this.shaper.positions);
@@ -683,12 +684,14 @@ export class CharacterFigure {
     if (!refit) for (const part of remade) this.placePart(part);
     if (changed || added || bearded) this.place(refit);
 
-    // The body under clothes is not drawn.
+    // The body under clothes is not drawn, nor what a stretched lobe is open to.
     const covering = worn.filter((item) => item.hiddenRuns);
-    const hiddenKey = covering.map(({ id }) => id).join('|');
+    const hiddenKey = [...covering.map(({ id }) => id), stretchKey(recipe.piercings)].join('|');
     if (hiddenKey !== this.hiddenKey) {
       this.hiddenKey = hiddenKey;
-      this.body.hide(covering.length ? coveredBodyVertices(this.kit, covering) : null);
+      const hidden = coveredBodyVertices(this.kit, covering);
+      markOpened(this.kit, recipe.piercings, hidden);
+      this.body.hide(hidden);
     }
     this.paintMaterials(recipe);
   }

@@ -71,6 +71,10 @@ export interface PiercingSite {
   into?: Vector;
   /** The way from the hole to the nearest edge of the skin, which a ring goes round. */
   edge: Vector;
+  /** How far to either side of that a ring may settle to where the way round is shortest (degrees; as far as it likes unless said). */
+  settles?: number;
+  /** A ring here goes round the whole edge of the ear, and is as large as that takes. */
+  wide?: boolean;
   /** How far off the edge a ring here goes round is (decimetres), where that is not simply where the skin ends that way. */
   round?: number;
   /** Whether what is worn is one straight bar that shows between its two ends, and goes through the skin at each of them. */
@@ -91,18 +95,18 @@ const ENDS: readonly JewelId[] = [...STUDS, 'empty'];
 const DOWN: Vector = [0, -1, 0];
 
 export const PIERCING_SITES: readonly PiercingSite[] = [
-  { id: 'lobe', label: 'Lobe', region: 'ear', paired: true, place: [0.729, 6.932, 0.585], into: [-0.33, -0.26, -0.91], edge: DOWN, scale: 1, jewels: LOBE },
-  { id: 'lobe2', label: 'Second lobe', region: 'ear', paired: true, place: [0.744, 6.934, 0.542], into: [-0.5, -0.2, -0.84], edge: [0, -1, -0.4], scale: 0.85, jewels: ANY },
-  { id: 'lobe3', label: 'Third lobe', region: 'ear', paired: true, place: [0.757, 6.962, 0.5], into: [-0.62, -0.2, -0.75], edge: [0, -0.6, -0.8], scale: 0.75, jewels: ANY },
-  { id: 'helix', label: 'Lower helix', region: 'ear', paired: true, place: [0.827, 7.088, 0.388], edge: [0.1, -0.1, -1], scale: 0.8, jewels: RINGS_FIRST },
-  { id: 'helix2', label: 'Middle helix', region: 'ear', paired: true, place: [0.857, 7.165, 0.368], edge: [0.1, 0.15, -1], scale: 0.8, jewels: RINGS_FIRST },
-  { id: 'helix3', label: 'Upper helix', region: 'ear', paired: true, place: [0.876, 7.245, 0.39], edge: [0.1, 0.6, -0.8], scale: 0.8, jewels: RINGS_FIRST },
+  { id: 'lobe', label: 'Lobe', region: 'ear', paired: true, place: [0.739, 6.908, 0.548], into: [-0.45, -0.3, -0.84], edge: DOWN, settles: 10, scale: 1, jewels: LOBE },
+  { id: 'lobe2', label: 'Second lobe', region: 'ear', paired: true, place: [0.756, 6.94, 0.506], into: [-0.6, -0.2, -0.77], edge: [0, -1, -0.4], scale: 0.85, jewels: ANY },
+  { id: 'lobe3', label: 'Third lobe', region: 'ear', paired: true, place: [0.768, 6.98, 0.474], into: [-0.66, -0.12, -0.74], edge: [0, -0.6, -0.8], scale: 0.75, jewels: ANY },
+  { id: 'helix', label: 'Lower helix', region: 'ear', paired: true, place: [0.813, 7.07, 0.404], into: [-0.5, 0.05, -0.86], edge: [0.1, -0.1, -1], scale: 0.8, jewels: RINGS_FIRST },
+  { id: 'helix2', label: 'Middle helix', region: 'ear', paired: true, place: [0.836, 7.165, 0.398], into: [-0.5, 0, -0.86], edge: [0.1, 0.15, -1], scale: 0.8, jewels: RINGS_FIRST },
+  { id: 'helix3', label: 'Upper helix', region: 'ear', paired: true, place: [0.85, 7.245, 0.417], into: [-0.45, 0.15, -0.88], edge: [0.1, 0.35, -0.93], scale: 0.8, jewels: RINGS_FIRST },
   { id: 'forward', label: 'Forward helix', region: 'ear', paired: true, place: [0.785, 7.288, 0.572], edge: [0.2, 0.5, 0.85], scale: 0.7, jewels: ANY },
   { id: 'industrial', label: 'Industrial', region: 'ear', paired: true, place: [0.78, 7.326, 0.565], other: [0.865, 7.22, 0.361], edge: [1, 0, 0], bare: true, scale: 1, jewels: ENDS },
   { id: 'rook', label: 'Rook', region: 'ear', paired: true, place: [0.785, 7.172, 0.483], other: [0.812, 7.215, 0.462], edge: [1, 0, 0.2], scale: 0.8, jewels: ANY },
   { id: 'daith', label: 'Daith', region: 'ear', paired: true, place: [0.742, 7.128, 0.554], edge: [0.3, -1, -0.5], round: 0.045, scale: 0.85, jewels: RINGS_FIRST },
   { id: 'tragus', label: 'Tragus', region: 'ear', paired: true, place: [0.744, 7.054, 0.592], edge: [0.3, 0, -1], scale: 0.8, jewels: ANY },
-  { id: 'conch', label: 'Conch', region: 'ear', paired: true, place: [0.748, 7.058, 0.481], edge: [0.35, -0.2, -1], round: 0.14, scale: 0.95, jewels: ANY },
+  { id: 'conch', label: 'Conch', region: 'ear', paired: true, place: [0.752, 7.066, 0.474], into: [-0.7, 0, -0.7], edge: [0.9, 0.15, -0.4], settles: 0, wide: true, scale: 0.95, jewels: ANY },
 
   { id: 'nostril', label: 'Nostril', region: 'nose', paired: true, place: [0.157, 6.93, 1.546], edge: [0, -1, 0.15], scale: 0.7, jewels: ['gem', 'ball', ...RINGS, 'spike', 'empty'] },
   { id: 'nostril2', label: 'High nostril', region: 'nose', paired: true, place: [0.14, 6.985, 1.54], edge: DOWN, scale: 0.6, jewels: ['gem', 'ball', 'spike', 'empty'] },
@@ -182,7 +186,7 @@ const STUD_BACK = 1.7;
 export const sizesOf = ({ scale }: PiercingSite, { jewel, size, thick, fresh }: Piercing): PiercingSizes => {
   const wire = (0.34 + 0.8 * thick) * Math.sqrt(scale);
   // One with nothing in it draws together.
-  const hole = jewel === 'empty' ? (0.32 + 0.62 * thick) * Math.sqrt(scale) + 0.1 * fresh : wire + 0.09 + 0.1 * fresh;
+  const hole = jewel === 'empty' ? (0.32 + 0.62 * thick) * Math.sqrt(scale) + 0.1 * fresh : wire + 0.03 + 0.1 * fresh;
   if (jewel === 'plug' || jewel === 'tunnel') {
     const end = (2 + 4 * size) * scale;
     return { wire, end, hole: end * 0.94, foot: end + 0.7, behind: end + 0.7 };

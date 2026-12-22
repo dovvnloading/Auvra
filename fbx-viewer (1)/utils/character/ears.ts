@@ -36,6 +36,9 @@ const NOTCH = { at: [0.705, 7.005, 0.58], reach: 0.07 } as const;
 /** Patches that meet another at more than this, as the cosine of the angle between them, are parted again. */
 const SHARP = Math.cos((34 * Math.PI) / 180);
 
+/** Lobes can be stretched open (stretchedLobes.ts): the skin this near the middle of one is parted once more, down to sides of `fine`. */
+const OPENED = { at: [0.715, 6.885, 0.53], reach: 0.085, fine: 0.0085 } as const;
+
 /** Shares smaller than this are left out. */
 const LEAST_SHARE = 1e-4;
 
@@ -212,6 +215,12 @@ const roundEars = (body: KitSurface, places: Float32Array, bodyVertexCount: numb
     if (faces.length === 2 && dot(facing.get(faces[0])!, facing.get(faces[1])!) < SHARP) for (const face of faces) sharp.add(face);
   }
   if (sharp.size) partFaces(mesh, sharp, () => KEPT);
+  const opened = mesh.faces.filter(({ corners }) => {
+    const round = corners.map((corner) => placeOf(mesh.vertexOf[corner]));
+    return round.every(([x, y, z]) => Math.hypot(Math.abs(x) - OPENED.at[0], y - OPENED.at[1], z - OPENED.at[2]) < OPENED.reach)
+      && round.some((place, at) => Math.hypot(...minus(place, round[(at + 1) % round.length])) > OPENED.fine);
+  });
+  if (opened.length) partFaces(mesh, new Set(opened), () => KEPT);
 
   for (const [vertex, shares] of mesh.made) {
     const kept = [...shares].filter(([, share]) => Math.abs(share) > LEAST_SHARE);

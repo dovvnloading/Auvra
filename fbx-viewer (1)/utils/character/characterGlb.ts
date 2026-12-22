@@ -18,6 +18,7 @@ import { KIT_METRES, characterSkeleton } from './skeleton';
 import { eyeLook, skinLook } from './skin';
 import { SKIN_PARTS, SKIN_PICTURES, SKIN_WINDOWS, SkinPainter, isFaceTriangle, type HairPicture, type SkinPart, type SkinPicture } from './skinPainter';
 import { cornerTangents, domeEyeNormals, vertexNormals } from './surface';
+import { markOpened } from './stretchedLobes';
 import { wornItems } from './worn';
 
 /**
@@ -373,7 +374,7 @@ export interface CharacterGlbOptions {
 export const buildCharacterGlb = async (kit: CharacterKit, recipe: CharacterRecipe, options: CharacterGlbOptions): Promise<ArrayBuffer> => {
   const { urlOf } = options;
   const shaper = new BodyShaper(kit);
-  shaper.shape(recipe.macros, recipe.details);
+  shaper.shape(recipe.macros, recipe.details, recipe.piercings);
   const positions = new Float32Array(shaper.positions);
   const items = wornItems(kit, recipe, positions);
   const fitted = items.map((item) => fitItem(item, positions));
@@ -460,9 +461,9 @@ export const buildCharacterGlb = async (kit: CharacterKit, recipe: CharacterReci
   };
   const bodyWeights = new Float32Array(kit.bodyVertexCount * 4);
   for (let at = 0; at < bodyWeights.length; at += 1) bodyWeights[at] = kit.weightValues[at] / 255;
-  const covering = items.filter((item) => item.hiddenRuns);
   const bodyJoints = skinJoints(kit.weightBones, kit.bodyVertexCount);
-  const hidden = covering.length ? coveredBodyVertices(kit, covering) : null;
+  const hidden = coveredBodyVertices(kit, items);
+  markOpened(kit, recipe.piercings, hidden);
   const { triangles: bodyTriangles, uvs: bodyUvs } = kit.body;
   const meshSources: MeshSource[] = SKIN_PARTS.map((part, material) => ({
     name: SKIN_NAMES[part],

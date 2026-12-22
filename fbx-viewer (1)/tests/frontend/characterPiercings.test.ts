@@ -6,7 +6,8 @@ import { BodyShaper } from '../../utils/character/body';
 import { fitItem } from '../../utils/character/fit';
 import { jewelleryOf, jewelleryPictures, pieceAt } from '../../utils/character/jewellery';
 import { CharacterKit } from '../../utils/character/kit';
-import { MOST_HOLES, holesInSkin, spotOnBody } from '../../utils/character/piercedSkin';
+import { MOST_HOLES, facesOf, holesInSkin, piercedPlace, spotOnBody } from '../../utils/character/piercedSkin';
+import { markOpened, tunnelOf } from '../../utils/character/stretchedLobes';
 import {
   NO_PIERCINGS, PIERCING_AREAS, PIERCING_SETS, PIERCING_SPOTS, changedPiercings, readPiercings, sizesOf, spotOf, twinOf, usualPiercing, withPiercing,
 } from '../../utils/character/piercings';
@@ -120,9 +121,9 @@ describe('piercings on a body', () => {
     // In front of the lobe and behind it, eight numbers each.
     expect(holes('lobe-l', 'empty')).toHaveLength(16);
     expect(holes('lobe-l', 'ball')).toHaveLength(16);
-    // One bar through both rims of the ear, and a lobe seen through.
+    // One bar through both rims of the ear; and the edge of a lobe cut open, with the dark behind it.
     expect(holes('industrial-l', 'ball')).toHaveLength(32);
-    expect(holes('lobe-l', 'tunnel')).toHaveLength(8);
+    expect(holes('lobe-l', 'tunnel')).toHaveLength(16);
     expect(holes('tongue', 'ball')).toHaveLength(0);
     const everywhere = withPiercing(NO_PIERCINGS, PIERCING_SPOTS.map(({ id }) => id), {});
     expect(holesInSkin(kit, everywhere, kit.basePositions).length).toBeLessThanOrEqual(MOST_HOLES * 8);
@@ -138,6 +139,60 @@ describe('piercings on a body', () => {
       shaper.shape(macros, details);
       // In, out into the hollow, in again and out, on each side.
       expect(holesInSkin(kit, worn, shaper.positions), name).toHaveLength(64);
+    }
+  }, 30000);
+
+  it('open a lobe for a plug or a tunnel, on every ready-made person', () => {
+    const people = JSON.parse(readFileSync(resolve(__dirname, '../../data/character/people/people.json')).toString()) as { name: string; recipe: unknown }[];
+    const shaper = new BodyShaper(kit);
+    const marks = new Uint8Array(kit.bodyVertexCount);
+    for (const { name, recipe } of people) {
+      const { macros, details } = readRecipe(kit, recipe);
+      shaper.shape(macros, details);
+      const before = Float32Array.from(shaper.positions);
+      for (const size of [0, 1]) {
+        const worn = withPiercing(NO_PIERCINGS, ['lobe-l', 'lobe-r'], { jewel: 'tunnel', size });
+        expect(shaper.shape(macros, details, worn), name).toBe(true);
+        marks.fill(0);
+        markOpened(kit, worn, marks);
+        for (const id of ['lobe-l', 'lobe-r']) {
+          const { at, out, reach, long } = tunnelOf(kit, id, worn, shaper.positions)!;
+          // A band a few millimetres thick, facing out of the side of the head.
+          expect(long, name).toBeGreaterThan(0.03);
+          expect(long, name).toBeLessThan(0.06);
+          expect(out[0] * (id === 'lobe-l' ? 1 : -1), name).toBeGreaterThan(0.6);
+          // Nothing that is still drawn lies in the way through it.
+          let nearest = Infinity;
+          for (const face of facesOf(kit)) {
+            if (face.every((vertex) => marks[vertex])) continue;
+            const off = [0, 1, 2].map((axis) => face.reduce((sum, vertex) => sum + shaper.positions[vertex * 3 + axis] / 3, 0) - at[axis]);
+            const high = off[0] * out[0] + off[1] * out[1] + off[2] * out[2];
+            if (high > 0.01 || high < 0.002 - long) continue;
+            nearest = Math.min(nearest, Math.hypot(...off.map((value, axis) => value - out[axis] * high)));
+          }
+          expect(nearest, `${name} ${id} ${size}`).toBeGreaterThan(reach * 0.88);
+        }
+        // Only the ears change.
+        let moved = 0;
+        for (let at = 0; at < before.length; at += 1) if (shaper.positions[at] !== before[at] && Math.abs(kit.basePositions[at - (at % 3)]) < 0.5) moved += 1;
+        expect(moved, name).toBe(0);
+      }
+      expect(shaper.shape(macros, details), name).toBe(true);
+      expect(shaper.positions.every((value, at) => value === before[at]), name).toBe(true);
+    }
+  }, 60000);
+
+  it('are ringed round the edge of the skin, not through it, on every ready-made person', () => {
+    const people = JSON.parse(readFileSync(resolve(__dirname, '../../data/character/people/people.json')).toString()) as { name: string; recipe: unknown }[];
+    const shaper = new BodyShaper(kit);
+    for (const { name, recipe } of people) {
+      const { macros, details } = readRecipe(kit, recipe);
+      shaper.shape(macros, details);
+      for (const id of ['lobe-l', 'lobe2-l', 'lobe3-l', 'helix-l', 'helix2-l', 'helix3-l', 'conch-l', 'septum', 'labret', 'labret2-l']) {
+        const { rim, back } = piercedPlace(kit, id, shaper.positions)!;
+        expect(back, `${name} ${id}`).not.toBeNull();
+        expect(rim.length, `${name} ${id}`).toBeGreaterThan(4);
+      }
     }
   }, 30000);
 

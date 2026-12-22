@@ -2,6 +2,7 @@ import type { CharacterKit, KitItem } from './kit';
 import { fitItem } from './fit';
 import { FINISHES, hasStone, sizesOf, spotOf, type FinishId, type Piercing, type PiercingId, type PiercingSizes, type PiercingSpot, type Piercings } from './piercings';
 import { piercedPlace, type PiercedEnd, type PiercedPlace } from './piercedSkin';
+import { tunnelOf, type Tunnel } from './stretchedLobes';
 import { CUT_OUTLINES, Fittings, onSeat, setStone, type Flat2, type Seat } from './stones';
 import { cross, dot, minus, plus, readAt, unit, type Vector } from './vectors';
 
@@ -17,7 +18,9 @@ const MM = 0.01;
 const SQUARES = { across: 8, down: 4, size: 16 } as const;
 /** The square of the first stone, after the finishes. */
 const FIRST_STONE = FINISHES.length;
-const MOST_STONES = SQUARES.across * SQUARES.down - FIRST_STONE;
+/** The last square: the dark in a tunnel. */
+const GAP = SQUARES.across * SQUARES.down - 1;
+const MOST_STONES = GAP - FIRST_STONE;
 
 const swatchPlace = (swatch: number, across: number, down: number): [number, number] => [
   ((swatch % SQUARES.across) + across) / SQUARES.across, (Math.floor(swatch / SQUARES.across) + down) / SQUARES.down,
@@ -119,14 +122,27 @@ const flatBack = (work: Work, { at, out }: PiercedEnd, { behind }: PiercingSizes
 /** The circle a ring makes through both ends of a hole and round the edge of the skin. */
 interface Round { middle: Vector; edge: Vector; through: Vector; radius: number }
 
-const roundThrough = ({ front, back, edge, toEdge }: PiercedPlace, { size }: Piercing, { wire: thick }: PiercingSizes, scale: number): Round => {
+const roundThrough = ({ spot, front, back, edge, toEdge, rim }: PiercedPlace, { size }: Piercing, { wire: thick }: PiercingSizes, scale: number): Round => {
   const behind = back?.at ?? plus(front.at, front.out, -0.03);
   const half = Math.hypot(...minus(front.at, behind)) / 2;
   // From the hole past the edge, with room to spare, and as much further as it is large.
-  const least = Math.max(toEdge + thick * MM + 0.006, half, 0.028 * scale);
+  let least = Math.max(toEdge + thick * MM + 0.004, half, 0.028 * scale);
+  // And clear of all the skin it goes round, however that bulges, but for where it goes in.
+  const through = unit(minus(front.at, behind));
+  const middle = plus(behind, minus(front.at, behind), 0.5);
+  const bulges = rim.map((place) => [dot(minus(place, middle), edge), dot(minus(place, middle), through)] as const)
+    .filter(([out, along]) => Math.hypot(out, Math.abs(along) - half) > thick * MM * 1.6 + 0.007);
+  let deepest = Infinity;
+  const most = least * (spot.site.wide ? 3 : 1.45) + 0.01;
+  for (let tried = least; bulges.length && deepest > 0 && tried < most; tried += 0.002) {
+    const around = (tried * tried + half * half) / (2 * tried);
+    const deep = Math.max(...bulges.map(([out, along]) => Math.hypot(out - (tried - around), along) - (around - thick * MM - 0.0015)));
+    // No larger for next to nothing.
+    if (deep < deepest - 0.0003) [deepest, least] = [deep, tried];
+  }
   const reach = least + size * size * 0.34 * scale + size * 0.07 * scale;
   const radius = (reach * reach + half * half) / (2 * reach);
-  return { middle: plus(plus(behind, minus(front.at, behind), 0.5), edge, reach - radius), edge, through: unit(minus(front.at, behind)), radius };
+  return { middle: plus(middle, edge, reach - radius), edge, through, radius };
 };
 
 /** The place on a ring so far round it, in degrees from the point farthest from the hole. */
@@ -183,39 +199,44 @@ const hanging = (work: Work, place: PiercedPlace, piercing: Piercing, sizes: Pie
   }
 };
 
-/** How far the skin within `reach` of an end stands out past it: a plug lies over all of it. */
-const standsOut = ({ at, on }: PiercedEnd, out: Vector, reach: number, positions: ArrayLike<number>): number => {
-  let most = 0;
-  for (const face of on.near) {
-    for (const vertex of face) {
-      const off = minus(readAt(positions, vertex * 3), at);
-      const high = dot(off, out);
-      if (high > most && high < 0.03 && Math.hypot(...plus(off, out, -high)) < reach) most = high;
+/** A plug or a tunnel in a stretched lobe: a rim over the skin's edge in front and one behind, and what joins them. */
+const plug = (work: Work, { at, out, reach, long }: Tunnel, jewel: 'plug' | 'tunnel'): void => {
+  const seat = seatFacing(at, out);
+  const lip = reach + 0.0062;
+  const inner = reach * 0.88;
+  const front: Flat2[] = [[reach, -0.006], [lip - 0.001, 0.0008], [lip, 0.004], [lip - 0.0022, 0.0076], [reach - 0.001, 0.0088], [inner + 0.0015, 0.0074], [inner, 0.004]];
+  const behind = front.map(([away, high]): Flat2 => [away, -long - high]).reverse();
+  if (jewel === 'tunnel') {
+    turn(work, seat, [[...front, ...behind]], 40);
+    // From in front it is dark in there, the neck being in the shade of the ear; from behind, where this has no face, light comes through.
+    const { into, heldBy } = work;
+    const sides = 32;
+    const rings = [1, 0.6, 0.2].map((far) => Array.from({ length: sides }, (_, side) => {
+      const [x, y] = [Math.cos((side / sides) * Math.PI * 2) * far, Math.sin((side / sides) * Math.PI * 2) * far];
+      return into.points([onSeat(seat, x * inner, y * inner, -long - 0.004)], GAP, heldBy, [0.5, 0.5 + 0.5 * y]);
+    }));
+    const middle = into.points([onSeat(seat, 0, 0, -long - 0.004)], GAP, heldBy);
+    for (let side = 0; side < sides; side += 1) {
+      const next = (side + 1) % sides;
+      for (const [outer, within] of [[rings[0], rings[1]], [rings[1], rings[2]]]) into.triangles.push(outer[side], outer[next], within[next], outer[side], within[next], within[side]);
+      into.triangles.push(rings[2][side], rings[2][next], middle);
     }
+  } else {
+    // Closed by a dome on both sides, set in its rim: a flat face would mirror one thing all over.
+    const face = [1, 0.985, 0.94, 0.86, 0.74, 0.58, 0.4, 0.2, 0].map((far): Flat2 => [inner * far, 0.0025 + reach * 0.24 * Math.sqrt(1 - far * far)]);
+    turn(work, seat, [front, face, face.map(([away, high]): Flat2 => [away, -long - high]).reverse(), behind], 40);
   }
-  return most;
 };
 
-/** A plug or a tunnel in a stretched lobe, as it is seen from in front, flat on the skin there. */
-const plug = (work: Work, { front }: PiercedPlace, jewel: 'plug' | 'tunnel', { end: size }: PiercingSizes, positions: ArrayLike<number>): void => {
-  const reach = size * MM;
-  const { at, out } = front;
-  const seat = seatFacing(plus(at, out, standsOut(front, out, reach * 0.9, positions) * 0.75), out);
-  const [inner, lip] = [reach * 0.86, reach + 0.006];
-  const rim: Flat2[] = [[lip, -0.014], [lip + 0.001, 0.001], [lip - 0.002, 0.007], [reach - 0.002, 0.01], [inner, 0.008]];
-  if (jewel === 'plug') turn(work, seat, [rim, [[inner, 0.008], [inner * 0.95, 0.0045], [inner * 0.5, 0.0058], [0, 0.0064]]], 32);
-  // What is seen through it is painted on the skin (skinShaders.ts).
-  else turn(work, seat, [rim, [[inner, 0.008], [inner - 0.002, 0.005], [inner - 0.002, -0.016]]], 32);
-};
-
-const pierce = (work: Work, place: PiercedPlace, piercing: Piercing, positions: ArrayLike<number>, farEnd: number): void => {
+const pierce = (work: Work, place: PiercedPlace, piercing: Piercing, tunnel: Tunnel | null, farEnd: number): void => {
   const { site } = place.spot;
   const { front, back } = place;
   const { jewel } = piercing;
   const sizes = sizesOf(site, piercing);
   if (jewel === 'empty') return;
-  if (jewel === 'plug' || jewel === 'tunnel') plug(work, place, jewel, sizes, positions);
-  else if (jewel === 'drop' || jewel === 'cross') hanging(work, place, piercing, sizes, site.scale);
+  if (jewel === 'plug' || jewel === 'tunnel') {
+    if (tunnel) plug(work, tunnel, jewel);
+  } else if (jewel === 'drop' || jewel === 'cross') hanging(work, place, piercing, sizes, site.scale);
   else if (jewel === 'hoop' || jewel === 'bead' || jewel === 'horseshoe') {
     const round = roundThrough(place, piercing, sizes, site.scale);
     const bead = sizes.wire * MM * 2.1 + 0.002;
@@ -318,7 +339,7 @@ export const jewelleryOf = (kit: CharacterKit, worn: Piercings, positions: Float
       ends.forEach((one, at) => end({ ...work, heldBy: holds.push(one.hold) - 1 }, one, at ? { ...piercing, jewel: 'ball' } : piercing, sizes));
     } else if (place) {
       const heldBy = hold(place.front);
-      pierce({ ...work, heldBy }, place, piercing, positions, place.spot.site.other && place.back ? hold(place.back) : heldBy);
+      pierce({ ...work, heldBy }, place, piercing, tunnelOf(kit, spot.id, worn, positions), place.spot.site.other && place.back ? hold(place.back) : heldBy);
     }
     while (pieceOf.length < into.heldBy.length) pieceOf.push(at);
   }
@@ -369,7 +390,12 @@ export const jewelleryPictures = (worn: Piercings): JewelleryPictures => {
       const finish = FINISHES[swatch];
       const gem = stones[swatch - FIRST_STONE];
       let [rough, metal] = [0.9, 0];
-      if (finish) {
+      if (swatch === GAP) {
+        // A little light falls on what is low in it.
+        const low = 1 - ((y % size) + 0.5) / size;
+        colour.set([10 + 34 * low * low, 5 + 17 * low * low, 4 + 11 * low * low].map(Math.round), at);
+        rough = 1;
+      } else if (finish) {
         colour.set([1, 3, 5].map((digit) => Number.parseInt(finish.hex.slice(digit, digit + 2), 16)), at);
         [rough, metal] = [finish.rough, finish.metal];
       } else if (gem) {

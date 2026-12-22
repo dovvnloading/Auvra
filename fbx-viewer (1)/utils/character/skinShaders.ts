@@ -238,18 +238,18 @@ vec2 scarAt(vec3 place) {
 const HOLES = /* glsl */ `
 /** Each hole's place on the body, and how wide it is (mm from its middle to its edge). */
 uniform vec4 holes[${MOST_HOLES}];
-/** How far what sits on each reaches (mm; 0 for nothing), how sore it is, 1 where weight has drawn it out downwards or 2 for one stretched open, and a number of its own. */
+/** How far what sits on each reaches (mm; 0 for nothing), how sore it is, 1 where weight has drawn it out downwards or 2 for no hole but the dark behind a stretched lobe, and a number of its own. */
 uniform vec4 holeKinds[${MOST_HOLES}];
 uniform float holeCount;
 
-/** How much of a place is inside a hole and how dark it is in there, whether that hole is stretched open, how far the skin stands out (mm), how much light gets there, how sore it is, how much of it is healed skin round a hole, and how much is dried blood. */
-struct Pierced { float inside; float dark; float open; float height; float light; float sore; float healed; float crust; };
+/** How much of a place is inside a hole and how dark it is in there, how far the skin stands out (mm), how much light gets there, how sore it is, how much of it is healed skin round a hole, and how much is dried blood. */
+struct Pierced { float inside; float dark; float height; float light; float sore; float healed; float crust; };
 
 /** 1 where a value is \`middle\`, falling away over about \`width\` either side. */
 float ridge(float at, float middle, float width) { float off = (at - middle) / width; return exp(-off * off); }
 
 Pierced piercedAt(vec3 place, float texel) {
-  Pierced here = Pierced(0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0);
+  Pierced here = Pierced(0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0);
   for (int at = 0; at < int(holeCount + 0.5); at++) {
     vec3 off = (place - holes[at].xyz) * 100.0;
     vec4 kind = holeKinds[at];
@@ -258,29 +258,34 @@ Pierced piercedAt(vec3 place, float texel) {
     // No finer than the picture can hold.
     float wide = max(holes[at].w, texel * 1.25);
     float fresh = kind.y;
-    float open = step(1.5, kind.z);
-    off.y = off.y > 0.0 ? off.y : off.y / (1.0 + 0.6 * kind.z * (1.0 - open));
+    if (kind.z > 1.5) {
+      float shade = 1.0 - smoothstep(0.1, 1.0, length(off) / holes[at].w);
+      here.dark = max(here.dark, 0.5 * shade * shade);
+      here.light = min(here.light, 1.0 - 0.75 * shade);
+      continue;
+    }
+    off.y = off.y > 0.0 ? off.y : off.y / (1.0 + 0.6 * kind.z);
     // No hole in skin is a true circle.
     float uneven = noise(place * 70.0 + kind.w * 3.0);
-    float away = length(off) * (1.0 + 0.3 * (1.0 - open) * (uneven - 0.5));
+    float away = length(off) * (1.0 + 0.3 * (uneven - 0.5));
     float rings = away / wide;
-    float hole = 1.0 - smoothstep(0.72, 1.08, rings);
+    float soft = max(0.18, 0.8 * texel / wide);
+    float hole = 1.0 - smoothstep(0.86 - soft, 0.86 + soft, rings);
     // Light comes from above: the upper wall is dark and the lower one catches some.
     float below = length(off - vec3(0.0, 0.3 * wide, 0.0)) / wide;
     float dark = hole * (1.0 - smoothstep(0.3, 1.0, below));
-    // Through one stretched open the neck shows, in the shade of the rim above it.
-    dark = mix(dark, hole * (0.25 + 0.75 * smoothstep(-0.35, 0.95, off.y / wide)), open);
     // The skin turns in towards a hole over about a millimetre.
-    float dip = (1.0 - open) * ridge(away, 0.0, wide + 0.55);
+    float dip = ridge(away, 0.0, wide + 0.55);
     float lip = ridge(away, wide + 0.55, 0.5);
     float swollen = fresh * ridge(away, 0.0, wide + 2.4);
     here.inside = max(here.inside, hole);
     here.dark = max(here.dark, dark);
-    here.open = max(here.open, open * hole);
-    here.height += (1.0 - open) * -min(wide, 0.8) * (0.75 * dip + 0.5 * hole) + (0.12 + 0.1 * fresh) * lip + 0.45 * swollen;
+    // Where the picture is coarse, steep sides would only glitter.
+    float held = mix(1.0, 0.4, smoothstep(0.12, 0.34, texel));
+    here.height += held * (-min(wide, 0.8) * (0.75 * dip + 0.5 * hole) + (0.12 + 0.1 * fresh) * lip) + 0.45 * swollen;
     // Little light reaches into a hole or its dip, and what sits on the skin shades it all round.
     float under = kind.x > 0.0 ? 1.0 - mix(0.22, 0.6, smoothstep(0.9, 1.8, kind.x)) * (1.0 - smoothstep(kind.x * 0.6, kind.x * 1.25 + 0.7, away)) : 1.0;
-    here.light = min(here.light, (1.0 - mix(0.6, 0.35, open) * hole - 0.32 * dark) * (1.0 - 0.45 * dip) * mix(under, 1.0, open * hole));
+    here.light = min(here.light, (1.0 - 0.6 * hole - 0.32 * dark) * (1.0 - 0.45 * dip) * under);
     here.sore = max(here.sore, fresh * (1.0 - smoothstep(wide * 0.7, wide + 4.6, away)) * (0.65 + 0.6 * uneven));
     here.healed = max(here.healed, (1.0 - 0.7 * fresh) * ridge(away, wide + 0.3, 0.75));
     here.crust = max(here.crust, smoothstep(0.45, 1.0, fresh) * lip * smoothstep(0.42, 0.62, noise(place * 190.0 + kind.w)));
@@ -615,10 +620,9 @@ void main() {
   colour = mix(colour, vec3(0.13, 0.022, 0.014), 0.75 * pierced.crust);
   // Shade in skin is red, not grey: what light gets there has gone through it.
   colour *= mix(vec3(1.0), pow(vec3(pierced.light), vec3(0.75, 1.15, 1.2)), 0.72);
-  // Its walls are flesh; through one stretched open the neck behind is seen, in the shade.
-  vec3 flesh = mix(colour * vec3(0.8, 0.42, 0.38) + vec3(0.012, 0.0, 0.0), plain * vec3(0.5, 0.4, 0.38) * (0.7 + 0.6 * patchy), pierced.open);
-  colour = mix(colour, flesh, pierced.inside);
-  colour = mix(colour, vec3(0.016, 0.005, 0.004), mix(0.94, 0.86, pierced.open) * pierced.dark);
+  // Its walls are flesh.
+  colour = mix(colour, colour * vec3(0.8, 0.42, 0.38) + vec3(0.012, 0.0, 0.0), pierced.inside);
+  colour = mix(colour, vec3(0.016, 0.005, 0.004), 0.94 * pierced.dark);
 
   result = vec4(toSrgb(colour), 1.0);
 }`;
