@@ -250,7 +250,6 @@ export class SkinReach {
   round(place: Vector, turn: number): Round | null {
     const { kit } = this;
     const { triangle } = this.nearest(place);
-    const base = kit.basePositions;
     const pulls = new Map<number, number>();
     for (const vertex of this.faces[triangle]) {
       for (let slot = vertex * 4; slot < vertex * 4 + 4; slot += 1) pulls.set(kit.weightBones[slot], (pulls.get(kit.weightBones[slot]) ?? 0) + kit.weightValues[slot]);
