@@ -1,0 +1,418 @@
+import type { CharacterKit, KitItem } from './kit';
+import { irisColours, type EyeLook, type SkinLook } from './skin';
+import { EYE_MIDDLES, IRIS_SIZE } from './surface';
+import { COLOUR_FRAGMENT, COPY_FRAGMENT, EYES_FRAGMENT, FILL_VERTEX, FLAT_BODY_VERTEX, HAIR_COLOUR_FRAGMENT, HAIR_COVER_FRAGMENT, HAIR_NORMAL_FRAGMENT, NORMAL_FRAGMENT, RELIEF_FRAGMENT, SPARE_FRAGMENT, STRANDS_FRAGMENT, STRANDS_START_FRAGMENT, SURFACE_FRAGMENT } from './skinShaders';
+
+/**
+ * THE SKIN AND EYE PAINTER
+ *
+ * Paints a character's pictures on the graphics card: the stored skins mixed, then what pictures of that size cannot
+ * hold (pores, fine lines, creased lips), what the hair and blood under the skin do to its colour, and how rough and
+ * how sheltered each place is. The face has pictures of its own: the body's laid-out picture gives it a few hundred
+ * texels across, too few to look at closely, so the part of the picture the face takes is painted again larger.
+ */
+
+/** Stored skins are this many texels across. */
+const STORED_SIZE = 2048;
+
+/** The two parts the body is drawn in, each with pictures of its own. */
+export type SkinPart = 'face' | 'body';
+export const SKIN_PARTS: readonly SkinPart[] = ['face', 'body'];
+export type SkinPicture = 'colour' | 'normal' | 'surface';
+export const SKIN_PICTURES: readonly SkinPicture[] = ['colour', 'normal', 'surface'];
+
+/** The part of the body's laid-out picture each part's pictures show: its left and top edge, and its size. */
+export const SKIN_WINDOWS: Readonly<Record<SkinPart, readonly [number, number, number, number]>> = {
+  face: [0.655, 0.3476, 0.34, 0.34],
+  body: [0, 0, 1, 1],
+};
+
+const PICTURE_SIZES: Readonly<Record<SkinPicture, number>> = { colour: 2048, normal: 2048, surface: 1024 };
+const EYES_SIZE = 1024;
+const HAIR_SIZE = 2048;
+
+export type HairPicture = 'colour' | 'normal' | 'cover';
+export const HAIR_PICTURES: readonly HairPicture[] = ['colour', 'normal', 'cover'];
+const HAIR_FRAGMENTS: Readonly<Record<HairPicture, string>> = { colour: HAIR_COLOUR_FRAGMENT, normal: HAIR_NORMAL_FRAGMENT, cover: HAIR_COVER_FRAGMENT };
+
+/** Whether a triangle of the body, by its corners' texture positions, lies wholly in the face's window. */
+export const isFaceTriangle = (uvs: Float32Array, a: number, b: number, c: number): boolean => {
+  const [left, top, width, height] = SKIN_WINDOWS.face;
+  // A little in from the edge, so filtering never reads past it.
+  const margin = 4 / 2048;
+  for (const corner of [a, b, c]) {
+    const u = (uvs[corner * 2] - left) / width;
+    const v = (uvs[corner * 2 + 1] - top) / height;
+    if (u < margin || u > 1 - margin || v < margin || v > 1 - margin) return false;
+  }
+  return true;
+};
+
+const linear = (hex: string): [number, number, number] => [1, 3, 5].map((at) => {
+  const value = Number.parseInt(hex.slice(at, at + 2), 16) / 255;
+  return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+}) as [number, number, number];
+
+interface Program { handle: WebGLProgram; places: Map<string, WebGLUniformLocation | null> }
+
+/** Everything the painter keeps on the graphics card. */
+class Bench {
+  readonly gl: WebGL2RenderingContext;
+  readonly mixed: WebGLTexture;
+  readonly relief: Record<SkinPart, { texture: WebGLTexture; key: string }>;
+  /** The hair style last made ready: its stored pictures and the strands grown for it. */
+  hair: { id: string; shade: WebGLTexture; across: WebGLTexture; cover: WebGLTexture; strands: WebGLTexture } | null = null;
+  private readonly programs = new Map<string, Program>();
+  private readonly frame: WebGLFramebuffer;
+  /** Marks what has been drawn, for textures of the size skin is painted at. */
+  private readonly marks: WebGLRenderbuffer;
+  private readonly body: WebGLVertexArrayObject;
+  private readonly nothing: WebGLVertexArrayObject;
+  private readonly cornerCount: number;
+  private readonly wide: boolean;
+
+  constructor(gl: WebGL2RenderingContext, kit: CharacterKit) {
+    this.gl = gl;
+    if (!gl.getExtension('EXT_color_buffer_float') && !gl.getExtension('EXT_color_buffer_half_float')) throw new Error('This computer\'s graphics card cannot paint skin.');
+    this.frame = gl.createFramebuffer()!;
+    this.marks = gl.createRenderbuffer()!;
+    gl.bindRenderbuffer(gl.RENDERBUFFER, this.marks);
+    gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH24_STENCIL8, STORED_SIZE, STORED_SIZE);
+    this.nothing = gl.createVertexArray()!;
+    this.mixed = this.texture(gl.RGBA8, STORED_SIZE, true);
+    this.relief = {
+      face: { texture: this.texture(gl.RGBA16F, PICTURE_SIZES.normal, false), key: '' },
+      body: { texture: this.texture(gl.RGBA16F, PICTURE_SIZES.normal, false), key: '' },
+    };
+
+    const { corners, uvs, triangles } = kit.body;
+    const places = new Float32Array(corners.length * 3);
+    const openness = new Uint8Array(corners.length);
+    corners.forEach((vertex, corner) => {
+      places.set(kit.basePositions.subarray(vertex * 3, vertex * 3 + 3), corner * 3);
+      openness[corner] = kit.openness[vertex];
+    });
+    this.body = gl.createVertexArray()!;
+    gl.bindVertexArray(this.body);
+    const attribute = (at: number, data: Float32Array | Uint8Array, size: number, type: number) => {
+      gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+      gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
+      gl.enableVertexAttribArray(at);
+      gl.vertexAttribPointer(at, size, type, type === gl.UNSIGNED_BYTE, 0, 0);
+    };
+    attribute(0, uvs, 2, gl.FLOAT);
+    attribute(1, places, 3, gl.FLOAT);
+    attribute(2, openness, 1, gl.UNSIGNED_BYTE);
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer());
+    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, triangles, gl.STATIC_DRAW);
+    gl.bindVertexArray(null);
+    this.cornerCount = triangles.length;
+    this.wide = triangles instanceof Uint32Array;
+    gl.disable(gl.DEPTH_TEST);
+    gl.disable(gl.CULL_FACE);
+    gl.disable(gl.DITHER);
+  }
+
+  texture(format: number, size: number, mipmaps: boolean): WebGLTexture {
+    const { gl } = this;
+    const texture = gl.createTexture()!;
+    gl.bindTexture(gl.TEXTURE_2D, texture);
+    gl.texStorage2D(gl.TEXTURE_2D, mipmaps ? Math.floor(Math.log2(size)) + 1 : 1, format, size, size);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, mipmaps ? gl.LINEAR_MIPMAP_LINEAR : gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    return texture;
+  }
+
+  /** Makes a program current, building it the first time. */
+  use(vertex: string, fragment: string, values: Record<string, number | readonly number[] | WebGLTexture>): void {
+    const { gl } = this;
+    const name = vertex + fragment;
+    let program = this.programs.get(name);
+    if (!program) {
+      const handle = gl.createProgram()!;
+      for (const [type, source] of [[gl.VERTEX_SHADER, vertex], [gl.FRAGMENT_SHADER, fragment]] as const) {
+        const shader = gl.createShader(type)!;
+        gl.shaderSource(shader, source);
+        gl.compileShader(shader);
+        gl.attachShader(handle, shader);
+        if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS) && !gl.isContextLost()) throw new Error(`The skin painter could not start: ${gl.getShaderInfoLog(shader) ?? ''}`);
+      }
+      ['uv', 'place', 'openness'].forEach((attribute, at) => gl.bindAttribLocation(handle, at, attribute));
+      gl.linkProgram(handle);
+      if (!gl.getProgramParameter(handle, gl.LINK_STATUS) && !gl.isContextLost()) throw new Error(`The skin painter could not start: ${gl.getProgramInfoLog(handle) ?? ''}`);
+      program = { handle, places: new Map() };
+      this.programs.set(name, program);
+    }
+    gl.useProgram(program.handle);
+    let unit = 0;
+    for (const [key, value] of Object.entries(values)) {
+      if (!program.places.has(key)) program.places.set(key, gl.getUniformLocation(program.handle, key));
+      const place = program.places.get(key) ?? null;
+      if (value instanceof WebGLTexture) {
+        gl.activeTexture(gl.TEXTURE0 + unit);
+        gl.bindTexture(gl.TEXTURE_2D, value);
+        gl.uniform1i(place, unit);
+        unit += 1;
+      } else if (typeof value === 'number') gl.uniform1f(place, value);
+      else if (value.length === 2) gl.uniform2f(place, value[0], value[1]);
+      else if (value.length === 3) gl.uniform3f(place, value[0], value[1], value[2]);
+      else gl.uniform4f(place, value[0], value[1], value[2], value[3]);
+    }
+  }
+
+  /** What is drawn next goes into a texture, or with null onto the canvas. */
+  into(texture: WebGLTexture | null, size: number): void {
+    const { gl } = this;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, texture ? this.frame : null);
+    if (texture) {
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, texture, 0);
+      gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_STENCIL_ATTACHMENT, gl.RENDERBUFFER, this.marks);
+    }
+    gl.viewport(0, 0, size, size);
+  }
+
+  fill(): void {
+    this.gl.bindVertexArray(this.nothing);
+    this.gl.drawArrays(this.gl.TRIANGLES, 0, 3);
+  }
+
+  /** Draws the laid-out body, then again moved a little each way where nothing is drawn yet, so each piece's edge is spread past itself. */
+  drawBody(fragment: string, size: number, values: Record<string, number | readonly number[] | WebGLTexture>): void {
+    const { gl } = this;
+    this.use(FLAT_BODY_VERTEX, fragment, values);
+    const place = gl.getUniformLocation(this.programs.get(FLAT_BODY_VERTEX + fragment)!.handle, 'nudge');
+    const draw = (x: number, y: number) => {
+      gl.uniform2f(place, (x * 2) / size, (y * 2) / size);
+      gl.drawElements(gl.TRIANGLES, this.cornerCount, this.wide ? gl.UNSIGNED_INT : gl.UNSIGNED_SHORT, 0);
+    };
+    gl.bindVertexArray(this.body);
+    gl.enable(gl.STENCIL_TEST);
+    gl.clearStencil(0);
+    gl.clear(gl.STENCIL_BUFFER_BIT);
+    gl.stencilFunc(gl.NOTEQUAL, 1, 1);
+    gl.stencilOp(gl.KEEP, gl.KEEP, gl.REPLACE);
+    draw(0, 0);
+    for (const reach of [1.5, 3, 6]) {
+      for (let way = 0; way < 8; way += 1) draw(Math.cos((way * Math.PI) / 4) * reach, Math.sin((way * Math.PI) / 4) * reach);
+    }
+    gl.disable(gl.STENCIL_TEST);
+  }
+}
+
+const layersKey = (layers: readonly [string, number][]): string => layers.map(([name, weight]) => `${name}:${weight.toFixed(4)}`).join('|');
+
+/** What each skin picture is painted from: a picture whose key has not changed is not painted again. */
+export const skinPictureKey = (look: SkinLook, picture: SkinPicture): string => {
+  const relief = `${layersKey(look.layers)}/${look.old.toFixed(3)}`;
+  return picture === 'colour' ? `${relief}/${look.tone.toFixed(3)}/${look.hairColour}/${look.roots}/${look.flush.toFixed(3)}` : relief;
+};
+
+export class SkinPainter {
+  private readonly kit: CharacterKit;
+  private readonly urlOf: (name: string) => string;
+  private readonly stored = new Map<string, Promise<ImageBitmap>>();
+  private canvas: OffscreenCanvas | null = null;
+  private bench: Bench | null = null;
+  private mixedKey = '';
+  private latest = 0;
+  private latestHair = 0;
+
+  constructor(kit: CharacterKit, urlOf: (name: string) => string) {
+    this.kit = kit;
+    this.urlOf = urlOf;
+  }
+
+  private storedPicture(name: string): Promise<ImageBitmap> {
+    let picture = this.stored.get(name);
+    if (!picture) {
+      picture = fetch(this.urlOf(name))
+        .then((response) => {
+          if (!response.ok) throw new Error(`The picture ${name} of the character kit could not be loaded.`);
+          return response.blob();
+        })
+        .then((blob) => createImageBitmap(blob, { colorSpaceConversion: 'none', premultiplyAlpha: 'none' }));
+      picture.catch(() => this.stored.delete(name));
+      this.stored.set(name, picture);
+    }
+    return picture;
+  }
+
+  /** The canvas and what is on the graphics card, made on first use and again if the card drops them. */
+  private start(): Bench {
+    if (this.bench && !this.bench.gl.isContextLost()) return this.bench;
+    this.canvas = new OffscreenCanvas(8, 8);
+    const gl = this.canvas.getContext('webgl2', { alpha: false, antialias: false, depth: false, stencil: true, powerPreference: 'high-performance' });
+    if (!gl) throw new Error('The skin could not be painted: this computer offers no WebGL.');
+    this.mixedKey = '';
+    this.bench = new Bench(gl, this.kit);
+    return this.bench;
+  }
+
+  /** Loads the stored skins a look mixes and mixes them. False if a later call took over meanwhile. */
+  async prepare(look: SkinLook): Promise<boolean> {
+    const ticket = ++this.latest;
+    const pictures = await Promise.all(look.layers.map(([name]) => this.storedPicture(name)));
+    if (ticket !== this.latest) return false;
+    const bench = this.start();
+    const key = layersKey(look.layers);
+    if (key === this.mixedKey) return true;
+    const { gl } = bench;
+    bench.into(bench.mixed, STORED_SIZE);
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+    gl.pixelStorei(gl.UNPACK_COLORSPACE_CONVERSION_WEBGL, gl.NONE);
+    let total = 0;
+    look.layers.forEach(([, weight], at) => {
+      const texture = gl.createTexture()!;
+      gl.bindTexture(gl.TEXTURE_2D, texture);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, pictures[at]);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+      // Each layer over the ones before at its share of the weight so far gives every layer its share of the whole.
+      total += weight;
+      bench.use(FILL_VERTEX, COPY_FRAGMENT, { picture: texture, share: weight / total, window: SKIN_WINDOWS.body, rows: 1 });
+      bench.fill();
+      gl.deleteTexture(texture);
+    });
+    gl.disable(gl.BLEND);
+    gl.bindTexture(gl.TEXTURE_2D, bench.mixed);
+    gl.generateMipmap(gl.TEXTURE_2D);
+    this.mixedKey = key;
+    return true;
+  }
+
+  /** The canvas at a size, ready to be drawn on. */
+  private sized(bench: Bench, size: number): OffscreenCanvas {
+    const canvas = this.canvas!;
+    if (canvas.width !== size) {
+      canvas.width = size;
+      canvas.height = size;
+    }
+    bench.into(null, size);
+    return canvas;
+  }
+
+  /**
+   * Paints one of the skin's pictures, as the look `prepare` was last called with has it. The canvas returned is the
+   * painter's own and holds the picture until the next one: copy it or take its image at once.
+   *
+   * The colour asks only where pores are, which is the same on every skin, so it does without up-to-date relief: that is
+   * worked out again for the pictures that show it. Dragging a skin tone then paints one picture, not three.
+   */
+  paint(look: SkinLook, part: SkinPart, picture: SkinPicture): OffscreenCanvas {
+    const bench = this.start();
+    const window = SKIN_WINDOWS[part];
+    const relief = bench.relief[part];
+    const reliefKey = skinPictureKey(look, 'normal');
+    if (picture === 'colour' ? !relief.key : relief.key !== reliefKey) {
+      const size = PICTURE_SIZES.normal;
+      bench.into(relief.texture, size);
+      bench.use(FILL_VERTEX, SPARE_FRAGMENT, { skin: bench.mixed, plain: [0, 0.55, 0, 1], usesSkin: 0, window, rows: 1 });
+      bench.fill();
+      bench.drawBody(RELIEF_FRAGMENT, size, { skin: bench.mixed, old: look.old, window, rows: 1 });
+      relief.key = reliefKey;
+    }
+    const size = PICTURE_SIZES[picture];
+    const canvas = this.sized(bench, size);
+    const plain = picture === 'normal' ? [0.5, 0.5, 1, 1] : [1, 0.55, 0, 1];
+    bench.use(FILL_VERTEX, SPARE_FRAGMENT, { skin: bench.mixed, plain, usesSkin: picture === 'colour' ? 1 : 0, window, rows: -1 });
+    bench.fill();
+    if (picture === 'colour') {
+      bench.drawBody(COLOUR_FRAGMENT, size, {
+        skin: bench.mixed, relief: relief.texture, window, rows: -1,
+        hairColour: linear(look.hairColour), roots: look.roots, tone: look.tone, flush: look.flush,
+      });
+    } else {
+      bench.drawBody(picture === 'normal' ? NORMAL_FRAGMENT : SURFACE_FRAGMENT, size, { relief: relief.texture, window, rows: -1 });
+    }
+    return canvas;
+  }
+
+  /** Paints both eyes; the canvas is the painter's own, as with `paint`. */
+  paintEyes(look: EyeLook): OffscreenCanvas {
+    const bench = this.start();
+    const canvas = this.sized(bench, EYES_SIZE);
+    const [inner, outer] = irisColours(look.eyeColour);
+    const fresh = [0.62, 0.59, 0.56];
+    const aged = [0.55, 0.48, 0.38];
+    bench.use(FILL_VERTEX, EYES_FRAGMENT, {
+      window: SKIN_WINDOWS.body, rows: -1, middles: EYE_MIDDLES, irisSize: IRIS_SIZE,
+      innerColour: linear(inner), outerColour: linear(outer), pupil: 0.34,
+      white: fresh.map((value, at) => value + (aged[at] - value) * look.old), veins: 0.45 + 0.4 * look.old,
+    });
+    bench.fill();
+    return canvas;
+  }
+
+  /** Loads a hair style's pictures and grows its fine strands. False if a later call took over meanwhile. */
+  async prepareHair(item: KitItem): Promise<boolean> {
+    const { texture, strands, alpha } = item.material;
+    if (!texture || !strands || !alpha) throw new Error(`${item.label} has no strands to paint.`);
+    const ticket = ++this.latestHair;
+    const pictures = await Promise.all([texture, strands, alpha].map((name) => this.storedPicture(name)));
+    if (ticket !== this.latestHair) return false;
+    const bench = this.start();
+    if (bench.hair?.id === item.id) return true;
+    const { gl } = bench;
+    bench.hair ??= { id: '', shade: gl.createTexture()!, across: gl.createTexture()!, cover: gl.createTexture()!, strands: bench.texture(gl.RGBA8, HAIR_SIZE, true) };
+    const { hair } = bench;
+    [hair.shade, hair.across, hair.cover].forEach((target, at) => {
+      gl.bindTexture(gl.TEXTURE_2D, target);
+      gl.pixelStorei(gl.UNPACK_COLORSPACE_CONVERSION_WEBGL, gl.NONE);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, pictures[at]);
+      gl.generateMipmap(gl.TEXTURE_2D);
+      // A direction and its opposite may lie side by side: read one or the other, never the nothing between them.
+      const filter = target === hair.across ? gl.NEAREST : gl.LINEAR;
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, target === hair.across ? gl.NEAREST : gl.LINEAR_MIPMAP_LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, filter);
+    });
+    const started = bench.texture(gl.RGBA16F, HAIR_SIZE, false);
+    bench.into(started, HAIR_SIZE);
+    bench.use(FILL_VERTEX, STRANDS_START_FRAGMENT, { across: hair.across, size: HAIR_SIZE, window: SKIN_WINDOWS.body, rows: 1 });
+    bench.fill();
+    bench.into(hair.strands, HAIR_SIZE);
+    bench.use(FILL_VERTEX, STRANDS_FRAGMENT, { across: hair.across, started, size: HAIR_SIZE, window: SKIN_WINDOWS.body, rows: 1 });
+    bench.fill();
+    gl.deleteTexture(started);
+    gl.bindTexture(gl.TEXTURE_2D, hair.strands);
+    gl.generateMipmap(gl.TEXTURE_2D);
+    hair.id = item.id;
+    return true;
+  }
+
+  /** Paints one of the pictures of the hair style `prepareHair` was last called with; the canvas is the painter's own, as with `paint`. */
+  paintHair(picture: HairPicture, colour: string): OffscreenCanvas {
+    const bench = this.start();
+    if (!bench.hair) throw new Error('No hair was made ready to paint.');
+    const { shade, strands, cover } = bench.hair;
+    const canvas = this.sized(bench, HAIR_SIZE);
+    bench.use(FILL_VERTEX, HAIR_FRAGMENTS[picture], {
+      shade, strands, cover, window: SKIN_WINDOWS.body, rows: -1,
+      ...(picture === 'colour' ? { colour: linear(colour), mean: this.kit.hairShadeMean } : {}),
+    });
+    bench.fill();
+    return canvas;
+  }
+
+  /** The bytes of what was last painted, four to a texel, from the top row down. Call it straight after painting. */
+  pixels(): Uint8Array {
+    const { gl } = this.start();
+    const { width, height } = this.canvas!;
+    const upward = new Uint8Array(width * height * 4);
+    gl.readPixels(0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, upward);
+    const out = new Uint8Array(upward.length);
+    for (let row = 0; row < height; row += 1) out.set(upward.subarray((height - 1 - row) * width * 4, (height - row) * width * 4), row * width * 4);
+    return out;
+  }
+
+  /** Lets go of the graphics card and the stored skins. */
+  dispose(): void {
+    this.latest += 1;
+    this.latestHair += 1;
+    for (const picture of this.stored.values()) void picture.then((bitmap) => bitmap.close(), () => undefined);
+    this.stored.clear();
+    this.bench?.gl.getExtension('WEBGL_lose_context')?.loseContext();
+    this.bench = null;
+    this.canvas = null;
+  }
+}

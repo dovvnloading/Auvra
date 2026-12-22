@@ -912,7 +912,8 @@ fn specularOcclusion(dotNV: f32, occlusion: f32, roughness: f32) -> f32 {
   let surface = textureLoad(normalTexture, id.xy, 0);
   let albedo = textureLoad(albedoTexture, id.xy, 0);
   let roughness = lightingRoughness(surface.z);
-  let metalness = surface.w;
+  // Below zero it says something is skin or hair, which is never metal (shadingWgsl.ts).
+  let metalness = max(surface.w, 0.0);
   let normal = decodeNormal(surface.xy);
   let toEye = normalize(view.eye.xyz - worldAt(uv, depth));
   let dotNV = saturate(dot(normal, toEye));

@@ -100,7 +100,8 @@ fn lightPixels(@builtin(global_invocation_id) id: vec3u) {
     view.orthographic != 0u,
   );
   let normal = decodeOctahedral(packed.xy);
-  var input = lightingInput(world, normal, toEye, albedo.rgb, packed.z, packed.w, vec2f(id.xy) + 0.5);
+  var input = lightingInput(world, normal, toEye, albedo.rgb, packed.z, surfaceMetalness(packed.w), vec2f(id.xy) + 0.5);
+  input.shading = surfaceShading(packed.w);
   ${pages ? "input.sunShade = virtualShadow(world, normal);" : ""}
   input.occlusion = albedo.a * loadScreenInput(screenOcclusion, uv).r;
   input.hasBakedLight = emissive.a > 0.375;

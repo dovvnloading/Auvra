@@ -1,5 +1,6 @@
 import { DEFAULT_MACROS, isOneWay, type BodyMacros } from './body';
 import type { CharacterKit, KitItemKind, KitItemSlot } from './kit';
+import { isEyeColour } from './skin';
 
 /**
  * Everything the creator knows about one character. A character's model carries its recipe, so the
@@ -12,6 +13,7 @@ export interface CharacterRecipe {
   details: Record<string, number>;
   /** 0 the lightest skin, 1 the darkest. */
   skinTone: number;
+  /** One of EYE_COLOURS, or any colour as #rrggbb. */
   eyeColour: string;
   /** As #rrggbb. Brows and lashes take it too. */
   hairColour: string;
@@ -82,7 +84,7 @@ export const readRecipe = (kit: CharacterKit, stored: unknown): CharacterRecipe 
     const { kind, slot } = RECIPE_ITEM_KINDS[key];
     return item && item.kind === kind && item.slot === slot ? item.id : fallback[key];
   };
-  const eyeColour = typeof source.eyeColour === 'string' && kit.eyeColours.some((colour) => colour.id === source.eyeColour) ? source.eyeColour : fallback.eyeColour;
+  const eyeColour = typeof source.eyeColour === 'string' && isEyeColour(source.eyeColour) ? source.eyeColour.toLowerCase() : fallback.eyeColour;
   return {
     version: RECIPE_VERSION,
     macros,

@@ -16,6 +16,8 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { openness } from './bodyOcclusion.mjs';
+import { HAIR_SHADE_MEAN, hairPictures, thinAtEdges } from './hairPictures.mjs';
 import { coverage, decodePng, downscale, encodeJpeg, encodePng, fillUnused, paintOver, pickChannels } from './imageCodecs.mjs';
 import { CLEAR_STEP, FIT_STEP, SHAPE_STEP, SectionWriter, UV_STEP, encodeColumns, encodeShape, wholeSteps, writeKit } from './kitFormat.mjs';
 import { readFitting, readMaterial, readMesh, readShape } from './sourceFiles.mjs';
@@ -70,10 +72,6 @@ const CLOTHES = [
   { source: 'shoes02', id: 'camouflage-trainers', label: 'Camouflage trainers', slot: 'shoes' },
   { source: 'fedora01', id: 'fedora', label: 'Fedora', slot: 'hat' },
   { source: 'fedora_cocked', id: 'fedora-tipped', label: 'Fedora, tipped', slot: 'hat' },
-];
-const EYE_COLOURS = [
-  ['brown', 'Brown'], ['brownlight', 'Light brown'], ['green', 'Green'], ['bluegreen', 'Blue-green'], ['blue', 'Blue'],
-  ['lightblue', 'Light blue'], ['deepblue', 'Deep blue'], ['grey', 'Grey'], ['ice', 'Ice'],
 ];
 // Two skin families, light and dark, each young and old, female and male; the creator blends the families.
 const SKINS = [
@@ -412,8 +410,6 @@ const toLinear = (byte) => {
   return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
 };
 const toSrgbByte = (value) => Math.round(255 * (value <= 0.0031308 ? value * 12.92 : 1.055 * value ** (1 / 2.4) - 0.055));
-/** The average light of a hair picture's strands, as stored (linear, 0-1). */
-const HAIR_SHADE_MEAN = 0.18;
 const opaque = (picture) => pickChannels(picture, [0, 1, 2]);
 
 /**
@@ -530,19 +526,6 @@ for (const [id, dir] of SKINS) {
   if (picture.width !== 2048) throw new Error(`${dir}: expected a 2048-pixel skin`);
   skins[id] = writeTexture(`skin-${id}.jpg`, encodeJpeg(fillUnused(opaque(picture), bodyUsed), 86));
 }
-
-// Eye colours, and a crop of one iris to show on the picker.
-const eyeColours = EYE_COLOURS.map(([id, label]) => {
-  const picture = readPicture(path.join(assetDir, 'eyes', 'materials', `${id}_eye.png`));
-  const texture = writeTexture(`eyes-${id}.jpg`, encodeJpeg(opaque(downscale(picture, 2)), 88));
-  const crop = { width: 256, height: 256, channels: 3, data: new Uint8Array(256 * 256 * 3) };
-  for (let y = 0; y < 256; y += 1) {
-    for (let x = 0; x < 256; x += 1) {
-      for (let c = 0; c < 3; c += 1) crop.data[(y * 256 + x) * 3 + c] = picture.data[((y + 305 - 128) * picture.width + x + 722 - 128) * 4 + c];
-    }
-  }
-  return { id, label, texture, thumb: sections.add(encodeJpeg(downscale(crop, 4), 85)) };
-});
 
 // ---- The body under close-fitting clothes ----
 
@@ -1012,7 +995,8 @@ for (const item of itemSources) {
   const diffuseFile = texturePath('diffuseTexture');
   if (item.kind === 'hair') {
     // Hair keeps only its strand detail: brightness evened out to the same average for every style,
-    // so the one hair colour a character has looks the same on each.
+    // so the one hair colour a character has looks the same on each, and the shine painted in taken out,
+    // so highlights come from the light. A second picture says which way the strands run.
     const picture = downscale(readPicture(diffuseFile), 2);
     // Only texels on the hair's own surface are kept: the source pictures carry a web address in their spare corners.
     const onSurface = coverage(picture.width, picture.height, uvTriangles(surface), 2);
@@ -1040,9 +1024,13 @@ for (const item of itemSources) {
     const shown = seeThrough ? usedTexels(picture).map((used, pixel) => used & onSurface[pixel]) : onSurface;
     const outline = pickChannels(picture, [3]);
     for (let pixel = 0; pixel < onSurface.length; pixel += 1) if (!onSurface[pixel]) outline.data[pixel] = 0;
+    const made = hairPictures(fillUnused(shade, shown), outline);
+    // Hair thins out where its mesh ends, but at seams, beyond the hair's own surface, its coverage carries on as it was, or a see-through line would show along each.
+    const covering = fillUnused(thinAtEdges(outline, surface), coverage(picture.width, picture.height, uvTriangles(surface), 0));
     entry.material = {
-      texture: writeTexture(`${item.id}.jpg`, encodeJpeg(fillUnused(shade, shown), 88)),
-      ...(seeThrough ? { alpha: writeTexture(`${item.id}-alpha.png`, encodePng(outline)) } : {}),
+      texture: writeTexture(`${item.id}.jpg`, encodeJpeg(made.shade, 88)),
+      strands: writeTexture(`${item.id}-strands.jpg`, encodeJpeg(made.strands, 90)),
+      ...(seeThrough ? { alpha: writeTexture(`${item.id}-alpha.png`, encodePng(covering)) } : {}),
       mode: seeThrough ? 'mask' : 'opaque',
       doubleSided: true,
     };
@@ -1110,6 +1098,8 @@ const manifest = {
   bodyVertexCount,
   basePositions: sections.add(basePositions),
   body: bodySection,
+  // How much open space each body vertex sees, for what lies within 16 cm.
+  openness: sections.add(openness(basePositions, bodySurface.triangles.map((corner) => bodySurface.corners[corner]), bodyVertexCount, 1.6)),
   bones: boneNames.map((name) => {
     const bone = rig.bones[name];
     return {
@@ -1125,7 +1115,6 @@ const manifest = {
   sliders,
   expressions,
   skins,
-  eyeColours,
   items,
   textures,
 };

@@ -8,6 +8,7 @@ import { decodeDataUri, GLB_JSON_CHUNK, GLB_MAGIC, parseGltfJson, readGlb, type 
 import { preparedModelPlugin, readPreparedMetadata } from './preparedModels/preparedLoader';
 import type { RigSource } from './autoRig/riggedGlb';
 import { takeModelConventions } from './modelConventions';
+import { restoreShadingModels } from '../runtime/materials/shadingModel';
 import { normalizeModel, SOURCE_METRES_PER_UNIT } from './processing/ModelTransforms';
 import { disposeObject } from './processing/ModelLifecycle';
 import { UV_ORIGIN_TOP_LEFT_KEY } from './materialOverrides';
@@ -496,6 +497,7 @@ const prepareImportedModel = (object: THREE.Object3D): void => {
       child.receiveShadow = true;
     }
   });
+  restoreShadingModels(object);
 };
 
 const hasMeshes = (object: THREE.Object3D): boolean => {

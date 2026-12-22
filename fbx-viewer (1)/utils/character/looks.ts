@@ -1,0 +1,29 @@
+import type { KitItem } from './kit';
+
+/** How a character's surfaces take the light: the same on the creator's stage and in the model it writes. */
+
+/** How rough each kind of surface is, where the kit does not say. */
+const ROUGHNESS: Readonly<Record<string, number>> = { hair: 0.46, eyebrows: 0.7, eyelashes: 0.6, clothes: 0.85 };
+
+export const roughnessOf = (item: KitItem): number => (item.kind === 'eyes' ? EYES.roughness : item.material.roughness ?? ROUGHNESS[item.kind] ?? 0.6);
+
+/** Eyes: a soft white and iris under a clear, wet coat. */
+export const EYES = { roughness: 0.42, coat: 1, coatRoughness: 0.025 } as const;
+
+/** Teeth sit in the shade of the mouth, which nothing else tells the light. */
+export const TEETH_SHADE = 0.55;
+
+/** How strong hair's highlights are against another surface's: half its light is lost among the strands. */
+export const HAIR_SPECULAR = 0.6;
+
+/** How far highlights are drawn out across hair's strands (0 to 1). */
+export const HAIR_DRAWN_OUT = 0.8;
+
+/** Light passes into a strand and out again, so hair's highlights take on some of its colour: this much of it. */
+const HAIR_TINT = 0.6;
+
+/** The colour of hair's highlights, from its own (both in linear light). */
+export const hairHighlight = (colour: readonly [number, number, number]): [number, number, number] => {
+  const strongest = Math.max(...colour, 1e-3);
+  return colour.map((value) => 1 - HAIR_TINT + HAIR_TINT * (value / strongest)) as [number, number, number];
+};

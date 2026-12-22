@@ -6,6 +6,7 @@ import type { GpuFrame } from "./frame";
 import type { ShadowMapsProduct } from "./passes/shadows";
 import { reportGpu } from "./report";
 import { MAX_PROBES, type ProbesProduct } from "./probes";
+import { LIGHT_SHADING_WGSL } from "./shadingWgsl";
 import type { CloudShadowProduct, SkyFogProduct, SkyVisibilityProduct } from "./sky/skySettings";
 
 /**
@@ -239,6 +240,8 @@ struct LightingInput {
   sunShade: f32,
   // How much of the direct light the surface's own relief lets through (SurfaceOut.selfShadow); the sky still reaches it.
   selfShadow: f32,
+  // What it is lit as: 0 plain, or skin or hair (shadingWgsl.ts).
+  shading: f32,
 }
 
 // The self-shadow a surface carries in its lighting model (shaders.ts SURFACE_BUFFER_WGSL): how far it sits from its quarter.
@@ -262,6 +265,7 @@ fn lightingInput(worldPosition: vec3f, normal: vec3f, viewDirection: vec3f, albe
   input.receivesShadow = true;
   input.sunShade = -1.0;
   input.selfShadow = 1.0;
+  input.shading = 0.0;
   return input;
 }
 
@@ -292,9 +296,12 @@ struct LightingMaterial {
   roughness: f32,
   alpha: f32,
   dotNV: f32,
+  shading: f32,
 }
 
-fn lightingDirect(m: LightingMaterial, toLight: vec3f, dotNL: f32, color: vec3f) -> vec3f {
+// Facing is the cosine between the surface and the light, below zero where it faces away.
+fn lightingDirect(m: LightingMaterial, toLight: vec3f, facing: f32, color: vec3f) -> vec3f {
+  let dotNL = saturate(facing);
   // A light exactly opposite the eye has no halfway direction, and normalizing nothing would poison the pixel.
   let halfway = m.viewDirection + toLight;
   let h = halfway / max(length(halfway), 1e-6);
@@ -303,7 +310,11 @@ fn lightingDirect(m: LightingMaterial, toLight: vec3f, dotNL: f32, color: vec3f)
   let f = F_Schlick(m.f0, 1.0, dotVH);
   let v = V_SmithGGXCorrelated(m.alpha, dotNL, m.dotNV);
   let d = D_GGX(m.alpha, dotNH);
-  return dotNL * color * (m.diffuse * LIGHTING_RECIPROCAL_PI + f * (v * d));
+  let mirrored = f * (v * d);
+  if (m.shading > 0.5) {
+    return color * (shadingTaken(m.shading, facing, m.viewDirection, toLight) * m.diffuse * LIGHTING_RECIPROCAL_PI + dotNL * mirrored);
+  }
+  return dotNL * color * (m.diffuse * LIGHTING_RECIPROCAL_PI + mirrored);
 }
 
 // Irradiance from nine spherical harmonic coefficients of radiance, three.js's order and constants.
@@ -414,7 +425,7 @@ fn lightingIndirect(s: LightingInput, m: LightingMaterial) -> vec3f {
 
   let diffuse = irradiance * m.diffuse * LIGHTING_RECIPROCAL_PI + remaining * cosineWeighted;
   let specular = radiance * single + multiple * cosineWeighted;
-  return diffuse * s.occlusion + specular * lightingSpecularOcclusion(m.dotNV, s.occlusion, m.roughness);
+  return diffuse * shadingCrease(m.shading, s.occlusion) + specular * lightingSpecularOcclusion(m.dotNV, s.occlusion, m.roughness);
 }
 
 // A direction that differs from pixel to pixel, to start the shadow filter's spiral from. It moves with the frames only
@@ -551,24 +562,26 @@ fn lightSurface(s: LightingInput) -> vec3f {
   m.roughness = clamp(s.roughness, 0.0525, 1.0);
   m.alpha = m.roughness * m.roughness;
   m.dotNV = saturate(dot(s.normal, s.viewDirection));
+  m.shading = s.shading;
+  let reach = -shadingReach(s.shading);
 
   var result = lightingIndirect(s, m);
   let start = lightingNoiseDirection(s.pixel);
 
   for (var index = 0u; index < lighting.sunCount; index++) {
     let toLight = lighting.suns[index].direction;
-    let dotNL = saturate(dot(s.normal, toLight));
-    if (dotNL <= 0.0) { continue; }
+    let facing = dot(s.normal, toLight);
+    if (facing <= reach) { continue; }
     var color = lighting.suns[index].color * s.selfShadow;
     if (s.receivesShadow && i32(index) == lighting.cascadeSun) {
       if (s.sunShade >= 0.0) {
         color *= s.sunShade;
       } else {
-        color *= lightingSunShadow(s, lightingViewDepth(s.worldPosition), toLight, dotNL, start);
+        color *= lightingSunShadow(s, lightingViewDepth(s.worldPosition), toLight, saturate(facing), start);
       }
       color *= lightingCloudShade(s.worldPosition);
     }
-    result += lightingDirect(m, toLight, dotNL, color);
+    result += lightingDirect(m, toLight, facing, color);
   }
 
   if (lighting.localCount == 0u) { return result; }
@@ -582,8 +595,8 @@ fn lightSurface(s: LightingInput) -> vec3f {
       let offset = light.position - s.worldPosition;
       let gap = max(length(offset), 1e-4);
       let toLight = offset / gap;
-      let dotNL = saturate(dot(s.normal, toLight));
-      if (dotNL <= 0.0) { continue; }
+      let facing = dot(s.normal, toLight);
+      if (facing <= reach) { continue; }
       var strength = lightingAttenuation(light, gap);
       if (light.coneCos >= -1.0) {
         // Worked by hand: a smoothstep between equal edges, a spot with no penumbra, has no defined result.
@@ -593,9 +606,9 @@ fn lightSurface(s: LightingInput) -> vec3f {
       if (strength <= 0.0) { continue; }
       var color = light.color * strength * s.selfShadow;
       if (s.receivesShadow && light.shadowEntry >= 0) {
-        color *= lightingLocalShadow(s, light, toLight, gap, dotNL, start);
+        color *= lightingLocalShadow(s, light, toLight, gap, saturate(facing), start);
       }
-      result += lightingDirect(m, toLight, dotNL, color);
+      result += lightingDirect(m, toLight, facing, color);
     }
   }
   return result;
@@ -633,7 +646,7 @@ fn lightingApplyFog(color: vec3f, worldPosition: vec3f) -> vec3f {
 `;
 
 /** All of it: what a lit pass pastes into its shader, after the view's WGSL. */
-export const LIGHTING_WGSL = `${LIGHTING_TYPES_WGSL}${LIGHTING_BINDINGS_WGSL}${LIGHTING_CLUSTER_WGSL}${LIGHTING_FUNCTIONS_WGSL}`;
+export const LIGHTING_WGSL = `${LIGHTING_TYPES_WGSL}${LIGHTING_BINDINGS_WGSL}${LIGHTING_CLUSTER_WGSL}${LIGHT_SHADING_WGSL}${LIGHTING_FUNCTIONS_WGSL}`;
 
 /** The lighting group's layout. Layouts made from the same entries are interchangeable. */
 export const createLightingLayout = (device: GPUDevice): GPUBindGroupLayout => {

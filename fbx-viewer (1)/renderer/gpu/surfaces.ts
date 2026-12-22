@@ -59,6 +59,9 @@ export const MATERIAL_FLAG = {
   takesWeather: 65536,
   /** It blends in the forward pass rather than being a solid part of the surface buffer. */
   transparent: 131072,
+  /** It is lit as skin or as hair (runtime/materials/shadingModel.ts). */
+  skin: 262144,
+  hair: 524288,
 } as const;
 
 /** A uniform slice and a run of texture and sampler pairs: the layout most kinds need. */
@@ -137,7 +140,8 @@ struct StandardMaterial {
   emissive: vec4f,
   params: vec4f,
   params2: vec4f,
-  flags: u32, pad0: u32, pad1: u32, pad2: u32,
+  // The anisotropy is how far a highlight is drawn out, along the surface's u and v.
+  flags: u32, anisotropyX: f32, anisotropyY: f32, pad0: u32,
   transforms: array<vec4f, 16>,
   extra: array<vec4f, 3>,
 }

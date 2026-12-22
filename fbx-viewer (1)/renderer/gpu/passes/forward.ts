@@ -182,6 +182,7 @@ fn shade(s: SurfaceOut, input: SurfaceIn, in: SurfaceVarying) -> vec3f {
     light.hasBakedLight = s.hasBakedLight;
     light.receivesShadow = RECEIVES_SHADOW;
     light.selfShadow = s.selfShadow;
+    light.shading = s.shading;
     color = lightSurface(light) + s.emissive;
     if (s.hasBakedLight) { color += s.bakedLight * s.albedo * (1.0 - s.metalness) / 3.14159265; }
     // Blending takes the colour down by the opacity, and what a pane of glass mirrors is not dimmed by being clear.
@@ -328,8 +329,9 @@ struct LightingInput {
   pixel: vec2f,
   hasBakedLight: bool,
   receivesShadow: bool,
-  // Only direct light is dimmed by it, and the ambient light is all this lights with.
+  // Only direct light goes by these, and the ambient light is all this lights with.
   selfShadow: f32,
+  shading: f32,
 }
 
 fn lightingInput(worldPosition: vec3f, normal: vec3f, viewDirection: vec3f, albedo: vec3f, roughness: f32, metalness: f32, pixel: vec2f) -> LightingInput {
@@ -345,6 +347,7 @@ fn lightingInput(worldPosition: vec3f, normal: vec3f, viewDirection: vec3f, albe
   input.hasBakedLight = false;
   input.receivesShadow = true;
   input.selfShadow = 1.0;
+  input.shading = 0.0;
   return input;
 }
 

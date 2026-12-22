@@ -1,10 +1,11 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useLayoutEffect, useRef } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
 import { Grid, OrbitControls } from '@react-three/drei';
 import * as THREE from 'three';
 import { AuvraCanvas } from '../../renderer/AuvraCanvas';
-import { LocalEnvironment } from '../Scene/LocalEnvironment';
-import { LIGHTING, StageLight, type StageLighting } from '../Tools/Retexture/RetextureStage';
+import { isGpuRenderer } from '../../renderer/gpu/frame';
+import { captureLightPanels, type LightPanel } from '../Scene/localEnvironmentCapture';
+import { StageLight, type StageLighting } from '../Tools/Retexture/RetextureStage';
 import type { CharacterFigure } from '../../utils/character/figure';
 
 export type CharacterView = 'body' | 'face';
@@ -17,6 +18,75 @@ const VIEW_FROM: Record<CharacterView, THREE.Vector3> = {
 
 /** The floor and lights are sized for this: a tall person with room around them. */
 const STAGE_UNIT = 2;
+
+interface Rig {
+  environment: number;
+  ambient: number;
+  lights: { from: [number, number, number]; intensity: number; color: string }[];
+  /** What the character's eyes and skin reflect, and the light that gives them from all round. */
+  panels: LightPanel[];
+  surround: string;
+}
+
+/** Lit as a portrait is: a large soft light up and to one side, a weaker one opposite, and light from behind to pick out hair and shoulders. */
+const PORTRAIT: Record<StageLighting, Rig> = {
+  studio: {
+    environment: 0.9,
+    ambient: 0,
+    lights: [
+      { from: [3.4, 4.6, 5], intensity: 2.1, color: '#fff1e2' },
+      { from: [-5, 2, 3.5], intensity: 0.45, color: '#dbe6ff' },
+      { from: [-3.6, 4.2, -5], intensity: 2.2, color: '#eaf1ff' },
+      { from: [4.5, 3, -4.5], intensity: 1.1, color: '#ffe9d2' },
+    ],
+    panels: [
+      { color: '#fff3e4', intensity: 5.5, position: [3.4, 3.8, 5], scale: [2.6, 3.4] },
+      { color: '#cfe0ff', intensity: 1.3, position: [-5, 1.6, 3.4], scale: [3, 4.4] },
+      { color: '#ffffff', intensity: 1.5, position: [0, 7, 0], scale: [6, 6] },
+      { color: '#e6eeff', intensity: 2, position: [-3.6, 3, -5], scale: [1.6, 5] },
+    ],
+    surround: '#2c2e33',
+  },
+  daylight: {
+    environment: 1.1,
+    ambient: 0,
+    lights: [{ from: [6, 8, 4.5], intensity: 3, color: '#fff3e0' }],
+    panels: [
+      { color: '#bcd7ff', intensity: 1.5, position: [0, 7, 0], scale: [22, 22] },
+      { color: '#fff1da', intensity: 9, position: [6, 7, 4.5], scale: [1.6, 1.6] },
+      { color: '#b7a88f', intensity: 0.5, position: [0, -5, 0], scale: [22, 22] },
+    ],
+    surround: '#8296ad',
+  },
+  // For judging colour alone: no light picks out one side.
+  flat: { environment: 1, ambient: 0, lights: [], panels: [], surround: '#d9d9d9' },
+};
+
+/** Sharp enough that a window of light in an eye keeps its corners. */
+const REFLECTION_SIZE = 256;
+
+/** The rig's panels as the light and reflections around the character. */
+const PortraitSurround: React.FC<{ lighting: StageLighting }> = ({ lighting }) => {
+  const gl = useThree((state) => state.gl);
+  const scene = useThree((state) => state.scene);
+  const invalidate = useThree((state) => state.invalidate);
+  useLayoutEffect(() => {
+    // The capture is a WebGL cube; a WebGPU view has its own.
+    if (isGpuRenderer(gl)) return undefined;
+    const { panels, surround, environment } = PORTRAIT[lighting];
+    const target = captureLightPanels(gl, panels, { size: REFLECTION_SIZE, surround });
+    const before = { map: scene.environment, intensity: scene.environmentIntensity };
+    scene.environment = target.texture;
+    scene.environmentIntensity = environment;
+    invalidate();
+    return () => {
+      scene.environment = before.map;
+      scene.environmentIntensity = before.intensity;
+      target.dispose();
+    };
+  }, [gl, invalidate, lighting, scene]);
+  return null;
+};
 
 interface CameraGoal { target: THREE.Vector3; position: THREE.Vector3 }
 
@@ -147,12 +217,12 @@ export interface CharacterStageProps {
 
 /** The character on a lit stage with a floor. */
 export const CharacterStage: React.FC<CharacterStageProps> = ({ figure, view, lighting, floor, turntable, frameSignal }) => {
-  const rig = LIGHTING[lighting];
+  const rig = PORTRAIT[lighting];
   return (
     <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_50%_62%,#6d6f74_0%,#505257_42%,#2b2c30_100%)]">
       <AuvraCanvas surfaceId="preview-character-creator" role="preview" frameloop="demand" shadows="soft" camera={{ position: [0.8, 1.3, 4], fov: 30, near: 0.01, far: 200 }} className="absolute inset-0">
-        <LocalEnvironment intensity={rig.environment} />
-        <ambientLight intensity={rig.ambient} />
+        <PortraitSurround lighting={lighting} />
+        {rig.ambient > 0 && <ambientLight intensity={rig.ambient} />}
         {rig.lights.map((light, index) => <StageLight key={light.from.join()} from={light.from} intensity={light.intensity} color={light.color} unit={STAGE_UNIT} casts={floor && index === 0} />)}
 
         <primitive object={figure.root} />

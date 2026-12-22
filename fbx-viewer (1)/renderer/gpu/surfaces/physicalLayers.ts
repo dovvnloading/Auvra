@@ -10,7 +10,8 @@
  * - transmission: a blended material gets more see-through; a solid one, which has nothing behind it in the surface
  *   buffer to show, is stippled away by what lets light through, and the temporal resolve smooths that into glass.
  * Index of refraction, specular tint and thin film change the lobe itself, which the surface buffer does not hold:
- * PHYSICAL_LOBE_WGSL below draws them as far as it can. Anisotropy is not drawn.
+ * PHYSICAL_LOBE_WGSL below draws them as far as it can. A highlight drawn out along the surface (anisotropy) is drawn by
+ * leaning the normal, which is all the surface buffer has to say where a highlight falls: STRETCHED_NORMAL_WGSL.
  *
  * It reads `surfaceStipple` (world.ts STIPPLE_WGSL), which the kind declares beside it.
  */
@@ -51,6 +52,26 @@ fn applyPhysicalLayers(in: SurfaceIn, plain: SurfaceOut, layers: PhysicalLayers,
     out.keepsReflections = blended;
   }
   return out;
+}
+`;
+
+/**
+ * The normal of a surface whose highlight is drawn out along it, as brushed metal's and hair's are: leant toward the eye
+ * in the direction the highlight is drawn out in, so that it falls all along there. Half way at the most, as the same
+ * normal shades the light that is scattered. `drawnOut` is how far, along the surface's u and v.
+ */
+export const STRETCHED_NORMAL_WGSL = /* wgsl */ `
+fn stretchedNormal(in: SurfaceIn, normal: vec3f, roughness: f32, drawnOut: vec2f, uv: vec2f) -> vec3f {
+  let strength = length(drawnOut);
+  let around = surfaceTangents(in, normal, uv);
+  // Across the direction the highlight is drawn out in: along the brushing, or the strands.
+  let across = around * vec2f(-drawnOut.y, drawnOut.x);
+  let size = length(across);
+  if (strength <= 0.0 || size <= 1e-6) { return normal; }
+  let strand = across / size;
+  let leant = in.viewDirection - strand * dot(strand, in.viewDirection);
+  let kept = pow(1.0 - min(strength, 1.0) * (1.0 - roughness), 4.0);
+  return normalize(mix(normal, leant / max(length(leant), 1e-4), 0.5 * (1.0 - kept)));
 }
 `;
 
