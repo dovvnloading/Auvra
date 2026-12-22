@@ -44,6 +44,8 @@ export type KitItemSlot = 'outfit' | 'shoes' | 'hat';
 export interface KitMaterial {
   /** Picture names (see `textureUrl`). A hair picture holds only its strands' light; brows and lashes have only coverage. */
   texture?: string;
+  /** Which way a hair picture's strands run, as glTF gives the direction highlights are drawn out in: across them. */
+  strands?: string;
   alpha?: string;
   normal?: string;
   mode: 'opaque' | 'mask' | 'blend';
@@ -70,8 +72,6 @@ interface ItemManifest extends SurfaceManifest {
   material: KitMaterial;
 }
 
-interface EyeColourManifest { id: string; label: string; texture: string; thumb: Section }
-
 interface KitManifest {
   version: number;
   shapeStep: number;
@@ -83,6 +83,7 @@ interface KitManifest {
   bodyVertexCount: number;
   basePositions: Section;
   body: SurfaceManifest;
+  openness: Section;
   bones: BoneManifest[];
   weights: { bones: Section; values: Section };
   shapes: ShapeManifest[];
@@ -90,7 +91,6 @@ interface KitManifest {
   sliders: KitSlider[];
   expressions: KitExpression[];
   skins: Record<string, string>;
-  eyeColours: EyeColourManifest[];
   items: ItemManifest[];
   textures: Record<string, number>;
 }
@@ -167,7 +167,6 @@ export interface KitItem {
   material: KitMaterial;
 }
 
-export interface KitEyeColour { id: string; label: string; texture: string; thumbUrl: string }
 
 /** A shape: the kit vertices it moves (in order) and how far, three numbers each, in decimetres. */
 export interface SparseShape {
@@ -275,6 +274,8 @@ export class CharacterKit {
   /** Three per kit vertex, in decimetres. */
   readonly basePositions: Float32Array;
   readonly body: KitSurface;
+  /** Per body vertex, how much open space it sees: 255 in the open, 0 shut in (deep in an ear or the mouth). */
+  readonly openness: Uint8Array;
   readonly bones: readonly KitBone[];
   /** Four bones and four weights (out of 255) per kit vertex. */
   readonly weightBones: Uint8Array;
@@ -283,7 +284,6 @@ export class CharacterKit {
   readonly expressions: readonly KitExpression[];
   /** Skin picture names by "{light|dark}-{young|old}-{female|male}". */
   readonly skins: Readonly<Record<string, string>>;
-  readonly eyeColours: readonly KitEyeColour[];
   readonly items: readonly KitItem[];
   /** The average light of a hair picture's strands, which a hair colour is scaled against. */
   readonly hairShadeMean: number;
@@ -324,6 +324,7 @@ export class CharacterKit {
     this.bodyVertexCount = manifest.bodyVertexCount;
     this.basePositions = floats(manifest.basePositions);
     this.body = surface(manifest.body);
+    this.openness = bytes(manifest.openness);
     this.bones = manifest.bones.map((bone) => ({
       name: bone.name.replace(/^mixamorig:/, ''),
       parent: bone.parent,
@@ -335,7 +336,6 @@ export class CharacterKit {
     this.sliders = manifest.sliders;
     this.expressions = manifest.expressions;
     this.skins = manifest.skins;
-    this.eyeColours = manifest.eyeColours.map((colour) => ({ id: colour.id, label: colour.label, texture: colour.texture, thumbUrl: pictureUrl(colour.thumb) }));
     this.hairShadeMean = manifest.hairShadeMean;
     this.shapeSteps = manifest.shapeStep;
     this.shapeManifests = manifest.shapes;

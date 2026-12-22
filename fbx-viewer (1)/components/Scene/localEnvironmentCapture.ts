@@ -7,7 +7,7 @@ import * as THREE from 'three';
  * preview that mounted would leave one behind on the GPU.
  */
 
-/** Side of each cube face, in texels: reflections of soft panels need no more. */
+/** Side of each cube face, in texels: reflections of soft panels need no more, but in something as clear as an eye. */
 const CUBE_SIZE = 64;
 const CAMERA_NEAR = 1;
 const CAMERA_FAR = 1000;
@@ -28,11 +28,18 @@ export const localLightPanels = (night: boolean): LightPanel[] => [
 
 const _clear = new THREE.Color();
 
-/** Draws a rig and returns its prefiltered map, which belongs to the caller. Leaves the renderer as it found it. */
-export const captureLocalEnvironment = (renderer: THREE.WebGLRenderer, night: boolean): THREE.WebGLRenderTarget => {
+export interface CaptureOptions {
+    /** Side of each cube face, in texels. */
+    size?: number;
+    /** What is seen where there is no panel. */
+    surround?: THREE.ColorRepresentation;
+}
+
+/** Draws light panels and returns their prefiltered map, which belongs to the caller. Leaves the renderer as it found it. */
+export const captureLightPanels = (renderer: THREE.WebGLRenderer, panels: readonly LightPanel[], { size = CUBE_SIZE, surround = 0x000000 }: CaptureOptions = {}): THREE.WebGLRenderTarget => {
     const scene = new THREE.Scene();
     const geometry = new THREE.PlaneGeometry(1, 1);
-    const materials = localLightPanels(night).map(panel => {
+    const materials = panels.map(panel => {
         const material = new THREE.MeshBasicMaterial({ toneMapped: false, side: THREE.DoubleSide });
         material.color.set(panel.color).multiplyScalar(panel.intensity);
         const mesh = new THREE.Mesh(geometry, material);
@@ -42,7 +49,7 @@ export const captureLocalEnvironment = (renderer: THREE.WebGLRenderer, night: bo
         scene.add(mesh);
         return material;
     });
-    const cube = new THREE.WebGLCubeRenderTarget(CUBE_SIZE, { type: THREE.HalfFloatType });
+    const cube = new THREE.WebGLCubeRenderTarget(size, { type: THREE.HalfFloatType });
     const camera = new THREE.CubeCamera(CAMERA_NEAR, CAMERA_FAR, cube);
     const pmrem = new THREE.PMREMGenerator(renderer);
 
@@ -50,7 +57,7 @@ export const captureLocalEnvironment = (renderer: THREE.WebGLRenderer, night: bo
     const clearAlpha = renderer.getClearAlpha();
     renderer.getClearColor(_clear);
     renderer.autoClear = true;
-    renderer.setClearColor(0x000000, 1);
+    renderer.setClearColor(surround, 1);
     camera.update(renderer, scene);
     renderer.setClearColor(_clear, clearAlpha);
     renderer.autoClear = autoClear;
@@ -62,3 +69,6 @@ export const captureLocalEnvironment = (renderer: THREE.WebGLRenderer, night: bo
     for (const material of materials) material.dispose();
     return prefiltered;
 };
+
+/** The day or night rig's map, which belongs to the caller. */
+export const captureLocalEnvironment = (renderer: THREE.WebGLRenderer, night: boolean): THREE.WebGLRenderTarget => captureLightPanels(renderer, localLightPanels(night));

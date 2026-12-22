@@ -1,4 +1,5 @@
 import { VERTEX_WGSL } from "./geometryPool";
+import { SURFACE_SHADING_WGSL } from "./shadingWgsl";
 import type { SurfaceKind } from "./surfaces";
 
 /**
@@ -79,6 +80,7 @@ ${VERTEX_WGSL}
 `;
 
 const SURFACE_INTERFACE_WGSL = /* wgsl */ `
+${SURFACE_SHADING_WGSL}
 struct SurfaceIn {
   worldPosition: vec3f,
   normal: vec3f,
@@ -114,6 +116,8 @@ struct SurfaceOut {
   keepsReflections: bool,
   // How much of the direct light its own relief lets through: a height field's shadow (a material graph's Self-shadow).
   selfShadow: f32,
+  // What it is lit as: 0 plain, or skin or hair (shadingWgsl.ts).
+  shading: f32,
 }
 
 fn surfaceDefaults(in: SurfaceIn) -> SurfaceOut {
@@ -132,33 +136,34 @@ fn surfaceDefaults(in: SurfaceIn) -> SurfaceOut {
   out.catchesShadow = false;
   out.keepsReflections = false;
   out.selfShadow = 1.0;
+  out.shading = 0.0;
   return out;
 }
 
-// A normal-map texel in the space around the surface, by the tangent when the mesh has one and otherwise by how the
-// position and the uv change across the pixel.
-fn perturbNormal(in: SurfaceIn, normal: vec3f, texel: vec3f, uv: vec2f) -> vec3f {
-  var t: vec3f;
-  var b: vec3f;
+// Which way u and v go along the surface, by the tangent when the mesh has one and otherwise by how the position and the
+// uv change across the pixel. Nothing at all where the uv does not change.
+fn surfaceTangents(in: SurfaceIn, normal: vec3f, uv: vec2f) -> mat2x3f {
   if (dot(in.tangent, in.tangent) > 0.0) {
-    t = normalize(in.tangent - normal * dot(normal, in.tangent));
-    b = cross(normal, t) * in.bitangentSign;
-  } else {
-    let dpx = dpdx(in.worldPosition);
-    let dpy = dpdy(in.worldPosition);
-    let dux = dpdx(uv);
-    let duy = dpdy(uv);
-    let dp2perp = cross(dpy, normal);
-    let dp1perp = cross(normal, dpx);
-    let tangent = dp2perp * dux.x + dp1perp * duy.x;
-    let bitangent = dp2perp * dux.y + dp1perp * duy.y;
-    let scale = max(dot(tangent, tangent), dot(bitangent, bitangent));
-    if (scale <= 0.0) { return normal; }
-    let inverse = inverseSqrt(scale);
-    t = tangent * inverse;
-    b = bitangent * inverse;
+    let t = normalize(in.tangent - normal * dot(normal, in.tangent));
+    return mat2x3f(t, cross(normal, t) * in.bitangentSign);
   }
-  return normalize(t * texel.x + b * texel.y + normal * texel.z);
+  let dpx = dpdx(in.worldPosition);
+  let dpy = dpdy(in.worldPosition);
+  let dux = dpdx(uv);
+  let duy = dpdy(uv);
+  let dp2perp = cross(dpy, normal);
+  let dp1perp = cross(normal, dpx);
+  let tangent = dp2perp * dux.x + dp1perp * duy.x;
+  let bitangent = dp2perp * dux.y + dp1perp * duy.y;
+  let scale = max(dot(tangent, tangent), dot(bitangent, bitangent));
+  if (scale <= 0.0) { return mat2x3f(vec3f(0.0), vec3f(0.0)); }
+  return mat2x3f(tangent, bitangent) * inverseSqrt(scale);
+}
+
+// A normal-map texel in the space around the surface.
+fn perturbNormal(in: SurfaceIn, normal: vec3f, texel: vec3f, uv: vec2f) -> vec3f {
+  let around = surfaceTangents(in, normal, uv);
+  return normalize(around * texel.xy + normal * texel.z);
 }
 `;
 
@@ -295,7 +300,7 @@ fn encodeOctahedral(n: vec3f) -> vec2f {
   if (s.opacity < s.alphaTest) { discard; }
   var out: GBuffer;
   out.albedo = vec4f(s.albedo, s.occlusion);
-  out.normalRoughnessMetal = vec4f(encodeOctahedral(s.normal), s.roughness, s.metalness);
+  out.normalRoughnessMetal = vec4f(encodeOctahedral(s.normal), s.roughness, packMetalness(s.metalness, s.shading));
   // Alpha: 0 lit, 1 unlit. A surface with baked light carries it here, on top of what it gives off, and says so with 0.5.
   // A quarter more says it takes no shadows. Its self-shadow moves it up to a tenth from its quarter, away from where
   // those are told apart, so every reader of them reads them as before (lightingWgsl.ts surfaceSelfShadow).

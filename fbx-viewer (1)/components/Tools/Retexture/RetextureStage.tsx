@@ -9,7 +9,7 @@ import type { SessionPart } from './retextureSession';
 
 export type StageLighting = 'studio' | 'daylight' | 'flat';
 
-export const LIGHTING: Record<StageLighting, { environment: number; ambient: number; lights: { from: [number, number, number]; intensity: number; color: string }[] }> = {
+const LIGHTING: Record<StageLighting, { environment: number; ambient: number; lights: { from: [number, number, number]; intensity: number; color: string }[] }> = {
   studio: {
     environment: 0.55,
     ambient: 0.4,

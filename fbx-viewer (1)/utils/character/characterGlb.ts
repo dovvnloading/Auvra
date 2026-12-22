@@ -2,25 +2,32 @@ import * as THREE from 'three';
 import { encodePng } from '../../texturing/png';
 import { writeGlb } from '../gltfContainer';
 import { BodyShaper, addExpression } from './body';
+import { SHADING_KEY, type ShadingModel } from '../../runtime/materials/shadingModel';
 import { faceMovementName } from './faceMovements';
 import { coveredBodyVertices, fitItem, itemSkinWeights } from './fit';
+import { growHairLocks, lockSkinWeights, placeHairLocks, readStrandField, roomForLocks } from './hairLocks';
 import type { CharacterKit, KitItem, KitSurface } from './kit';
+import { EYES, HAIR_DRAWN_OUT, HAIR_SPECULAR, HAIR_UNDER_SHADE, TEETH_SHADE, hairHighlight, roughnessOf } from './looks';
 import { readRecipe, wornItemIds, type CharacterRecipe } from './recipe';
 import { KIT_METRES, characterSkeleton } from './skeleton';
-import { SkinPicture, skinLayers } from './skin';
-import { vertexNormals } from './surface';
+import { eyeLook, skinLook } from './skin';
+import { SKIN_PARTS, SKIN_WINDOWS, SkinPainter, isFaceTriangle, type HairPicture, type SkinPart, type SkinPicture } from './skinPainter';
+import { cornerTangents, domeEyeNormals, vertexNormals } from './surface';
 
 /**
  * Writes a character as one rigged GLB: its body and everything it wears skinned to a 65-joint
  * humanoid skeleton named as most rigs name theirs, its face movements as morph targets named alike
- * on every mesh they move, and its pictures baked (the mixed skin, hair in its colour). The model is
- * in metres, standing on y = 0 and facing +Z, and carries its recipe so the creator can open it again.
+ * on every mesh they move, and its pictures baked (its painted skin and eyes, hair in its colour). The
+ * face is a mesh of its own, so it can have pictures as large as the rest of the body's, and so are the
+ * locks grown on its hair. The model is in metres, standing on y = 0 and facing +Z, and carries its
+ * recipe so the creator can open it again.
  */
 
 /** Where the recipe is kept: in the scene's extras, which the model loader puts on the model's root. */
 export const RECIPE_KEY = 'auvraCharacter';
 
 const FLOAT = 5126;
+const UNSIGNED_BYTE = 5121;
 const UNSIGNED_SHORT = 5123;
 const UNSIGNED_INT = 5125;
 const ARRAY_BUFFER = 34962;
@@ -51,7 +58,7 @@ class Chunk {
     return this.views.length - 1;
   }
 
-  accessor(array: Float32Array | Uint16Array | Uint32Array, componentType: number, type: AccessorType, target?: number, extra: Record<string, unknown> = {}): number {
+  accessor(array: Float32Array | Uint8Array | Uint16Array | Uint32Array, componentType: number, type: AccessorType, target?: number, extra: Record<string, unknown> = {}): number {
     const view = this.view(new Uint8Array(array.buffer, array.byteOffset, array.byteLength), target);
     this.accessors.push({ bufferView: view, componentType, count: array.length / SIZES[type], type, ...extra });
     return this.accessors.length - 1;
@@ -117,8 +124,20 @@ interface MeshSource {
   /** Four joints and four weights per vertex. */
   joints: Uint16Array;
   weights: Float32Array;
-  /** Vertices whose triangles are left out. */
+  /** Triangles all of whose vertices are among these are left out. */
   hidden: Uint8Array | null;
+  /** Only these triangles, by the index of their first corner, of a surface shared by several meshes. */
+  only?: (at: number) => boolean;
+  /** The part of its pictures the mesh's own pictures show: left, top, width and height. */
+  window?: readonly [number, number, number, number];
+  /** Its normals are bent into the clear domes over the eyes' irises. */
+  eyes?: boolean;
+  /** Written with tangents, which a picture of directions is read against. */
+  tangents?: boolean;
+  /** Each vertex's normal, for a mesh whose own triangles do not say. */
+  normals?: Float32Array;
+  /** Each vertex's tint, four bytes. */
+  tints?: Uint8Array;
   /** The vertices' places with each face movement made, by morph name. */
   moved: { name: string; positions: Float32Array }[];
   material: number;
@@ -135,8 +154,9 @@ const writeMesh = (chunk: Chunk, source: MeshSource, lift: number): Record<strin
   const used: number[] = [];
   const triangles: number[] = [];
   for (let at = 0; at < surface.triangles.length; at += 3) {
+    if (source.only && !source.only(at)) continue;
     const triangle = [surface.triangles[at], surface.triangles[at + 1], surface.triangles[at + 2]];
-    if (source.hidden && triangle.some((corner) => source.hidden![surface.corners[corner]])) continue;
+    if (source.hidden && triangle.every((corner) => source.hidden![surface.corners[corner]])) continue;
     for (const corner of triangle) {
       if (cornerOf[corner] < 0) {
         cornerOf[corner] = used.length;
@@ -146,7 +166,9 @@ const writeMesh = (chunk: Chunk, source: MeshSource, lift: number): Record<strin
     }
   }
   const count = used.length;
-  const normals = vertexNormals(surface, source.positions, vertexCount);
+  const normals = source.normals ?? vertexNormals(surface, source.positions, vertexCount);
+  if (source.eyes) domeEyeNormals(surface, source.positions, normals);
+  const [left, top, width, height] = source.window ?? [0, 0, 1, 1];
   const positions = new Float32Array(count * 3);
   const cornerNormals = new Float32Array(count * 3);
   const uvs = new Float32Array(count * 2);
@@ -158,8 +180,8 @@ const writeMesh = (chunk: Chunk, source: MeshSource, lift: number): Record<strin
     positions[at * 3 + 1] = source.positions[vertex * 3 + 1] * KIT_METRES + lift;
     positions[at * 3 + 2] = source.positions[vertex * 3 + 2] * KIT_METRES;
     cornerNormals.set(normals.subarray(vertex * 3, vertex * 3 + 3), at * 3);
-    uvs[at * 2] = surface.uvs[corner * 2];
-    uvs[at * 2 + 1] = surface.uvs[corner * 2 + 1];
+    uvs[at * 2] = (surface.uvs[corner * 2] - left) / width;
+    uvs[at * 2 + 1] = (surface.uvs[corner * 2 + 1] - top) / height;
     joints.set(source.joints.subarray(vertex * 4, vertex * 4 + 4), at * 4);
     weights.set(source.weights.subarray(vertex * 4, vertex * 4 + 4), at * 4);
   });
@@ -170,6 +192,17 @@ const writeMesh = (chunk: Chunk, source: MeshSource, lift: number): Record<strin
     JOINTS_0: chunk.accessor(joints, UNSIGNED_SHORT, 'VEC4', ARRAY_BUFFER),
     WEIGHTS_0: chunk.accessor(weights, FLOAT, 'VEC4', ARRAY_BUFFER),
   };
+  if (source.tangents) {
+    const all = cornerTangents(surface, source.positions, normals);
+    const tangents = new Float32Array(count * 4);
+    used.forEach((corner, at) => tangents.set(all.subarray(corner * 4, corner * 4 + 4), at * 4));
+    attributes.TANGENT = chunk.accessor(tangents, FLOAT, 'VEC4', ARRAY_BUFFER);
+  }
+  if (source.tints) {
+    const tints = new Uint8Array(count * 4);
+    used.forEach((corner, at) => tints.set(source.tints!.subarray(surface.corners[corner] * 4, surface.corners[corner] * 4 + 4), at * 4));
+    attributes.COLOR_0 = chunk.accessor(tints, UNSIGNED_BYTE, 'VEC4', ARRAY_BUFFER, { normalized: true });
+  }
   const primitive: Record<string, unknown> = {
     attributes,
     indices: chunk.accessor(count > 65535 ? Uint32Array.from(triangles) : new Uint16Array(triangles), count > 65535 ? UNSIGNED_INT : UNSIGNED_SHORT, 'SCALAR', ELEMENT_ARRAY_BUFFER),
@@ -180,6 +213,7 @@ const writeMesh = (chunk: Chunk, source: MeshSource, lift: number): Record<strin
   const targetNames: string[] = [];
   for (const { name, positions: moved } of source.moved) {
     const movedNormals = vertexNormals(surface, moved, vertexCount);
+    if (source.eyes) domeEyeNormals(surface, moved, movedNormals);
     const placeAt: number[] = [];
     const placeBy: number[] = [];
     const turnAt: number[] = [];
@@ -225,9 +259,7 @@ interface GltfNode {
   children?: number[];
 }
 
-/** sRGB and linear light, 0 to 1. */
 const toLinear = (value: number): number => (value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4);
-const toSrgb = (value: number): number => (value <= 0.0031308 ? value * 12.92 : 1.055 * value ** (1 / 2.4) - 0.055);
 
 const hexColour = (hex: string): [number, number, number] => [1, 3, 5].map((at) => Number.parseInt(hex.slice(at, at + 2), 16) / 255) as [number, number, number];
 
@@ -259,41 +291,45 @@ const storedPicture = async (urlOf: (name: string) => string, name: string): Pro
   mimeType: name.endsWith('.png') ? 'image/png' : 'image/jpeg',
 });
 
-/**
- * Hair, brows or lashes in the character's hair colour: a hair picture's light and shade times the
- * colour (scaled so the strands average it), with the coverage as alpha.
- */
-const colouredPicture = async (urlOf: (name: string) => string, item: KitItem, hex: string, shadeMean: number): Promise<Picture> => {
-  const colour = hexColour(hex);
-  const alpha = item.material.alpha ? await pixelsOf(await fetchBlob(urlOf(item.material.alpha))) : null;
-  const shade = item.material.texture ? await pixelsOf(await fetchBlob(urlOf(item.material.texture))) : null;
-  const size = shade ?? alpha;
-  if (!size) throw new Error(`${item.label} has no picture to colour.`);
-  const { width, height } = size;
-  if (alpha && shade && (alpha.width !== shade.width || alpha.height !== shade.height)) throw new Error(`${item.label}'s pictures differ in size.`);
+const pngOf = async (pixels: Uint8Array, width: number, height: number): Promise<Picture> => ({
+  bytes: new Uint8Array(await (await encodePng(pixels, width, height, 4)).arrayBuffer()), mimeType: 'image/png',
+});
+
+/** Brows or lashes in the character's hair colour, with how much of them there is as alpha. */
+const colouredPicture = async (urlOf: (name: string) => string, item: KitItem, hex: string): Promise<Picture> => {
+  if (!item.material.alpha) throw new Error(`${item.label} has no picture to colour.`);
+  const { width, height, data } = await pixelsOf(await fetchBlob(urlOf(item.material.alpha)));
+  const flat = hexColour(hex).map((value) => Math.round(value * 255));
   const out = new Uint8Array(width * height * 4);
-  const linear = colour.map(toLinear);
-  const flat = colour.map((value) => Math.round(value * 255));
   for (let pixel = 0; pixel < width * height; pixel += 1) {
-    if (shade) {
-      const light = toLinear(shade.data[pixel * 4] / 255) / shadeMean;
-      for (let channel = 0; channel < 3; channel += 1) out[pixel * 4 + channel] = Math.round(255 * toSrgb(Math.min(1, light * linear[channel])));
-    } else {
-      out.set(flat, pixel * 4);
+    out.set(flat, pixel * 4);
+    out[pixel * 4 + 3] = data[pixel * 4];
+  }
+  return pngOf(out, width, height);
+};
+
+/** Colour one step in this many: far finer than hair shows, and packs to a third less. */
+const HAIR_COLOUR_STEP = 4;
+
+/** Painted hair as one picture: its colour, and how much of it there is as alpha. */
+const hairPicture = (colour: Uint8Array, cover: Uint8Array, size: number): Promise<Picture> => {
+  // What is not hair takes the hair's own average, which filtering then blends into, and which packs to nothing.
+  const sums = [0, 0, 0, 0];
+  for (let at = 0; at < colour.length; at += 4) {
+    if (cover[at] < 128) continue;
+    for (let channel = 0; channel < 3; channel += 1) sums[channel] += colour[at + channel];
+    sums[3] += 1;
+  }
+  const average = sums.slice(0, 3).map((sum) => Math.round(sum / Math.max(1, sums[3])));
+  const out = new Uint8Array(colour.length);
+  for (let at = 0; at < colour.length; at += 4) {
+    const there = cover[at];
+    for (let channel = 0; channel < 3; channel += 1) {
+      out[at + channel] = there > 0 ? Math.min(255, Math.round(colour[at + channel] / HAIR_COLOUR_STEP) * HAIR_COLOUR_STEP) : average[channel];
     }
-    out[pixel * 4 + 3] = alpha ? alpha.data[pixel * 4] : 255;
+    out[at + 3] = there;
   }
-  if (!alpha) {
-    // Solid hair: a JPEG is far smaller.
-    const canvas = new OffscreenCanvas(width, height);
-    const context = canvas.getContext('2d');
-    if (!context) throw new Error('This computer offers no canvas to write pictures with.');
-    context.putImageData(new ImageData(new Uint8ClampedArray(out.buffer), width, height), 0, 0);
-    const blob = await canvas.convertToBlob({ type: 'image/jpeg', quality: 0.9 });
-    return { bytes: new Uint8Array(await blob.arrayBuffer()), mimeType: 'image/jpeg' };
-  }
-  const blob = await encodePng(out, width, height, 4);
-  return { bytes: new Uint8Array(await blob.arrayBuffer()), mimeType: 'image/png' };
+  return pngOf(out, size, size);
 };
 
 /** The name of each kind of add-on's mesh in the model. */
@@ -302,7 +338,24 @@ const MESH_NAMES: Record<string, string> = {
   outfit: 'Outfit', shoes: 'Shoes', hat: 'Hat',
 };
 
-const ROUGHNESS = { skin: 0.55, hair: 0.5, eyebrows: 0.8, eyelashes: 0.8, clothes: 0.85 } as const;
+const SKIN_NAMES: Readonly<Record<SkinPart, string>> = { face: 'Face', body: 'Body' };
+
+/**
+ * Brows and lashes lie on the skin and are finer than a solid middle can show, so they are only blended:
+ * a hair short of opaque, which the model loader takes as such.
+ */
+const FINE_HAIR_COVER = 0.99;
+
+/** What says to this engine how a material takes light. Others leave it be. */
+const shadedAs = (model: ShadingModel) => ({ extras: { [SHADING_KEY]: model } });
+
+/** How hard each skin picture is packed: normals least, as packing them shows as blotches in the light. */
+const SKIN_QUALITY: Readonly<Record<SkinPicture, number>> = { colour: 0.92, normal: 0.95, surface: 0.9 };
+
+const jpegOf = async (canvas: OffscreenCanvas, quality: number): Promise<Picture> => {
+  const blob = await canvas.convertToBlob({ type: 'image/jpeg', quality });
+  return { bytes: new Uint8Array(await blob.arrayBuffer()), mimeType: 'image/jpeg' };
+};
 
 export interface CharacterGlbOptions {
   /** Where the kit's pictures are served from. */
@@ -344,17 +397,45 @@ export const buildCharacterGlb = async (kit: CharacterKit, recipe: CharacterReci
     return textures.length - 1;
   };
 
-  // The body, in its mixed skin: a picture of its own, so a preview mixing its next skin meanwhile cannot change it.
-  const skin = new SkinPicture(urlOf);
+  // The painted pictures: from a painter of its own, so the stage painting its next skin meanwhile cannot change them.
+  const painter = new SkinPainter(kit, urlOf);
+  let eyesTexture = 0;
+  // Hair's sheets and the tufts its locks wear: colour and alpha in one, and which way strands face.
+  const hairTextures = new Map<KitItem, Record<'sheets' | 'locks', { colour: number; normal: number }>>();
+  const { hairColour } = recipe;
   try {
-    await skin.paint(skinLayers(kit, recipe));
-    const skinJpeg = await skin.jpeg();
-    materials.push({
-      name: 'Skin',
-      pbrMetallicRoughness: { baseColorTexture: { index: addTexture({ bytes: new Uint8Array(await skinJpeg.arrayBuffer()), mimeType: 'image/jpeg' }) }, metallicFactor: 0, roughnessFactor: ROUGHNESS.skin },
-    });
+    const look = skinLook(kit, recipe);
+    if (!(await painter.prepare(look))) throw new Error('The skin could not be painted.');
+    for (const part of SKIN_PARTS) {
+      const texture = async (picture: SkinPicture) => ({ index: addTexture(await jpegOf(painter.paint(look, part, picture), SKIN_QUALITY[picture])) });
+      const colour = await texture('colour');
+      const surface = await texture('surface');
+      materials.push({
+        name: part === 'face' ? 'Face skin' : 'Skin',
+        pbrMetallicRoughness: { baseColorTexture: colour, metallicRoughnessTexture: surface, metallicFactor: 0, roughnessFactor: 1 },
+        normalTexture: await texture('normal'),
+        occlusionTexture: surface,
+        ...shadedAs('skin'),
+      });
+    }
+    eyesTexture = addTexture(await jpegOf(painter.paintEyes(eyeLook(recipe)), 0.92));
+    for (const item of items) {
+      if (!item.material.strands) continue;
+      if (!(await painter.prepareHair(item))) throw new Error('The hair could not be painted.');
+      const written = async (paint: (picture: HairPicture) => OffscreenCanvas) => {
+        const size = paint('colour').width;
+        const colour = painter.pixels();
+        paint('cover');
+        const picture = addTexture(await hairPicture(colour, painter.pixels(), size));
+        return { colour: picture, normal: addTexture(await jpegOf(paint('normal'), 0.9)) };
+      };
+      hairTextures.set(item, {
+        sheets: await written((picture) => painter.paintHair(picture, hairColour)),
+        locks: await written((picture) => painter.paintTufts(picture, hairColour)),
+      });
+    }
   } finally {
-    skin.dispose();
+    painter.dispose();
   }
   const skinJoints = (bones: Uint8Array, count: number): Uint16Array => {
     const out = new Uint16Array(count * 4);
@@ -364,42 +445,60 @@ export const buildCharacterGlb = async (kit: CharacterKit, recipe: CharacterReci
   const bodyWeights = new Float32Array(kit.bodyVertexCount * 4);
   for (let at = 0; at < bodyWeights.length; at += 1) bodyWeights[at] = kit.weightValues[at] / 255;
   const covering = items.filter((item) => item.hiddenRuns);
-  const meshSources: MeshSource[] = [{
-    name: 'Body',
+  const bodyJoints = skinJoints(kit.weightBones, kit.bodyVertexCount);
+  const hidden = covering.length ? coveredBodyVertices(kit, covering) : null;
+  const { triangles: bodyTriangles, uvs: bodyUvs } = kit.body;
+  const meshSources: MeshSource[] = SKIN_PARTS.map((part, material) => ({
+    name: SKIN_NAMES[part],
     surface: kit.body,
     vertexCount: kit.bodyVertexCount,
     positions,
-    joints: skinJoints(kit.weightBones, kit.bodyVertexCount),
+    joints: bodyJoints,
     weights: bodyWeights,
-    hidden: covering.length ? coveredBodyVertices(kit, covering) : null,
+    hidden,
+    only: (at) => isFaceTriangle(bodyUvs, bodyTriangles[at], bodyTriangles[at + 1], bodyTriangles[at + 2]) === (part === 'face'),
+    window: SKIN_WINDOWS[part],
     moved: expressed.map(({ name, body }) => ({ name, positions: body })),
-    material: 0,
-  }];
+    material,
+  }));
 
   for (const [index, item] of items.entries()) {
     const look = item.material;
     let texture: number | undefined;
+    const extensions: Record<string, unknown> = {};
     if (item.kind === 'eyes') {
-      const colour = kit.eyeColours.find((entry) => entry.id === recipe.eyeColour) ?? kit.eyeColours[0];
-      texture = addTexture(await storedPicture(urlOf, colour.texture));
-    } else if (item.kind === 'hair' || item.kind === 'eyebrows' || item.kind === 'eyelashes') {
-      texture = addTexture(await colouredPicture(urlOf, item, recipe.hairColour, kit.hairShadeMean));
+      texture = eyesTexture;
+      extensions.KHR_materials_clearcoat = { clearcoatFactor: EYES.coat, clearcoatRoughnessFactor: EYES.coatRoughness };
+    } else if (item.kind === 'eyebrows' || item.kind === 'eyelashes') {
+      texture = addTexture(await colouredPicture(urlOf, item, hairColour));
+    } else if (hairTextures.has(item)) {
+      texture = hairTextures.get(item)!.sheets.colour;
     } else if (look.texture) {
       texture = addTexture(await storedPicture(urlOf, look.texture));
     }
-    const normal = look.normal ? addTexture(await storedPicture(urlOf, look.normal)) : undefined;
-    const seeThrough = look.mode !== 'opaque' && (item.kind === 'hair' || item.kind === 'eyebrows' || item.kind === 'eyelashes');
+    const highlight = { specularFactor: HAIR_SPECULAR, specularColorFactor: hairHighlight(hexColour(hairColour).map(toLinear) as [number, number, number]) };
+    if (look.strands) {
+      extensions.KHR_materials_anisotropy = { anisotropyStrength: HAIR_DRAWN_OUT, anisotropyTexture: { index: addTexture(await storedPicture(urlOf, look.strands)) } };
+      extensions.KHR_materials_specular = highlight;
+    }
+    const normal = hairTextures.get(item)?.sheets.normal ?? (look.normal ? addTexture(await storedPicture(urlOf, look.normal)) : undefined);
+    const shade = item.kind === 'teeth' ? TEETH_SHADE : look.strands ? HAIR_UNDER_SHADE : 1;
+    const fine = item.kind === 'eyebrows' || item.kind === 'eyelashes';
+    const seeThrough = look.mode !== 'opaque' && (item.kind === 'hair' || fine);
     materials.push({
       name: item.label,
       pbrMetallicRoughness: {
         ...(texture !== undefined ? { baseColorTexture: { index: texture } } : {}),
+        ...(shade !== 1 || fine ? { baseColorFactor: [shade, shade, shade, fine ? FINE_HAIR_COVER : 1] } : {}),
         metallicFactor: 0,
-        roughnessFactor: look.roughness ?? ROUGHNESS[item.kind as keyof typeof ROUGHNESS] ?? 0.6,
+        roughnessFactor: roughnessOf(item),
       },
       ...(normal !== undefined ? { normalTexture: { index: normal } } : {}),
-      // Hair, brows and lashes are cards: blended, which the model loader draws as a solid middle and a soft edge.
+      // Hair is cards: blended, which the model loader draws as a solid middle and a soft edge.
       ...(seeThrough ? { alphaMode: 'BLEND' } : {}),
       ...(look.doubleSided ? { doubleSided: true } : {}),
+      ...(Object.keys(extensions).length ? { extensions } : {}),
+      ...(item.kind === 'hair' ? shadedAs('hair') : {}),
     });
     const { bones, weights } = itemSkinWeights(kit, item);
     meshSources.push({
@@ -410,7 +509,41 @@ export const buildCharacterGlb = async (kit: CharacterKit, recipe: CharacterReci
       joints: skinJoints(bones, item.vertexCount),
       weights,
       hidden: null,
+      eyes: item.kind === 'eyes',
+      tangents: Boolean(look.strands),
       moved: expressed.map(({ name, items: movedItems }) => ({ name, positions: movedItems[index] })),
+      material: materials.length - 1,
+    });
+
+    const tufts = hairTextures.get(item)?.locks;
+    if (!tufts) continue;
+    const locks = growHairLocks(item, fitItem(item, kit.basePositions), await readStrandField(item, urlOf));
+    const placed = roomForLocks(locks);
+    placeHairLocks(locks, item.surface, fitted[index], vertexNormals(item.surface, fitted[index], item.vertexCount), placed);
+    materials.push({
+      name: `${item.label} locks`,
+      pbrMetallicRoughness: { baseColorTexture: { index: tufts.colour }, metallicFactor: 0, roughnessFactor: roughnessOf(item) },
+      normalTexture: { index: tufts.normal },
+      alphaMode: 'BLEND',
+      doubleSided: true,
+      extensions: { KHR_materials_anisotropy: { anisotropyStrength: HAIR_DRAWN_OUT }, KHR_materials_specular: highlight },
+      ...shadedAs('hair'),
+    });
+    const held = lockSkinWeights(locks, item.surface, bones, weights);
+    const tints = new Uint8Array(locks.count * 4).fill(255);
+    for (let point = 0; point < locks.count; point += 1) tints.set(locks.tints.subarray(point * 3, point * 3 + 3), point * 4);
+    meshSources.push({
+      name: 'Hair locks',
+      surface: { corners: Uint16Array.from({ length: locks.count }, (_, point) => point), uvs: locks.uvs, triangles: locks.triangles },
+      vertexCount: locks.count,
+      positions: placed.positions,
+      normals: placed.normals,
+      joints: skinJoints(held.bones, locks.count),
+      weights: held.weights,
+      hidden: null,
+      tangents: true,
+      tints,
+      moved: [],
       material: materials.length - 1,
     });
   }
@@ -452,6 +585,7 @@ export const buildCharacterGlb = async (kit: CharacterKit, recipe: CharacterReci
     meshes,
     skins: [{ name: 'Armature', joints: joints.map((_, index) => jointStart + index), inverseBindMatrices: chunk.accessor(inverseBinds, FLOAT, 'MAT4'), skeleton: jointStart + Math.max(0, hips) }],
     materials,
+    extensionsUsed: [...new Set(materials.flatMap((material) => Object.keys((material.extensions as object | undefined) ?? {})))],
     textures,
     images,
     samplers: [{ magFilter: LINEAR, minFilter: LINEAR_MIPMAP_LINEAR, wrapS: REPEAT, wrapT: REPEAT }],

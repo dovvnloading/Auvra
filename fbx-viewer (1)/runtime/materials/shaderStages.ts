@@ -11,7 +11,8 @@ import * as THREE from 'three';
  *                occlusion, and offsets its vertices;
  *   2. normalRg  a two-channel (BC5) normal map rebuilding its third component
  *                (utils/textureCompression/compressTextures.ts);
- *   3. weather   rain and snow, and wind for foliage (runtime/weatherSurfaces.ts).
+ *   3. shading   skin or hair, which light does not simply bounce off (runtime/materials/shadingModel.ts);
+ *   4. weather   rain and snow, and wind for foliage (runtime/weatherSurfaces.ts).
  *
  * They run after the hook the material has of its own (terrain's, water's), so each sees what came
  * before it: weather darkens and whitens whatever colour and roughness the graph worked out, and wind
@@ -27,10 +28,10 @@ import * as THREE from 'three';
  * longer has.
  */
 
-export type ShaderStageName = 'graph' | 'normalRg' | 'weather';
+export type ShaderStageName = 'graph' | 'normalRg' | 'shading' | 'weather';
 
 /** The order a material's stages run in. */
-export const SHADER_STAGE_ORDER: readonly ShaderStageName[] = ['graph', 'normalRg', 'weather'];
+export const SHADER_STAGE_ORDER: readonly ShaderStageName[] = ['graph', 'normalRg', 'shading', 'weather'];
 
 export interface ShaderStage {
     /** Changes the shader three is about to compile; `renderer` is null when a renderer of another kind asks for the uniforms. */

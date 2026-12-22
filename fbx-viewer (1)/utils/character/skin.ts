@@ -1,18 +1,43 @@
 import type { CharacterKit } from './kit';
 import type { CharacterRecipe } from './recipe';
 
-/** Skin pictures are this many texels across. */
-export const SKIN_SIZE = 2048;
+/**
+ * What the painter (skinPainter.ts) is told about a character: the stored skins to mix, and what is
+ * painted over them.
+ */
+export interface SkinLook {
+  /** Stored skin pictures and how much of each. */
+  layers: [string, number][];
+  /** 0 the lightest skin, 1 the darkest. */
+  tone: number;
+  /** 0 for the young, 1 for the old. */
+  old: number;
+  /** As #rrggbb. */
+  hairColour: string;
+  /** How thickly hair roots show on the scalp. */
+  roots: number;
+  /** How much blood shows in the cheeks, nose and ears. */
+  flush: number;
+}
+
+export interface EyeLook {
+  eyeColour: string;
+  /** 0 for the young, 1 for the old: old eyes are yellower and more veined. */
+  old: number;
+}
+
+const share = (value: number): number => Math.min(1, Math.max(0, value));
+
+/** The old skins come in as the body goes from young (twenty-five) to old (ninety). */
+const oldShare = (recipe: CharacterRecipe): number => share(recipe.macros.age * 2 - 1);
 
 /**
  * The stored skins a character's skin mixes, and how much of each: light or dark by its skin tone,
  * young or old by its age, female or male by its gender.
  */
 export const skinLayers = (kit: CharacterKit, recipe: CharacterRecipe): [string, number][] => {
-  const share = (value: number) => Math.min(1, Math.max(0, value));
   const dark = share(recipe.skinTone);
-  // The old skins come in as the body goes from young (twenty-five) to old (ninety).
-  const old = share(recipe.macros.age * 2 - 1);
+  const old = oldShare(recipe);
   const male = share(recipe.macros.gender);
   const layers: [string, number][] = [];
   for (const [tone, toneShare] of [['light', 1 - dark], ['dark', dark]] as const) {
@@ -27,72 +52,52 @@ export const skinLayers = (kit: CharacterKit, recipe: CharacterRecipe): [string,
   return layers;
 };
 
-const layersKey = (layers: readonly [string, number][]): string => layers.map(([name, weight]) => `${name}:${weight.toFixed(4)}`).join('|');
+/** Roots show fully under a hair style, whose cards let some scalp through, and as a shaven head's stubble without one. */
+const ROOTS_UNDER_HAIR = 1;
+const ROOTS_SHAVEN = 0.45;
 
-/**
- * One character's skin picture, mixed from stored skins on a canvas. Mixing again while pictures
- * load keeps only the latest mix.
- */
-export class SkinPicture {
-  readonly canvas: OffscreenCanvas;
-  private readonly context: OffscreenCanvasRenderingContext2D;
-  private readonly pictures = new Map<string, Promise<ImageBitmap>>();
-  private readonly urlOf: (name: string) => string;
-  private drawn = '';
-  private latest = 0;
+export const skinLook = (kit: CharacterKit, recipe: CharacterRecipe): SkinLook => ({
+  layers: skinLayers(kit, recipe),
+  tone: share(recipe.skinTone),
+  old: oldShare(recipe),
+  hairColour: recipe.hairColour,
+  roots: recipe.hair ? ROOTS_UNDER_HAIR : ROOTS_SHAVEN,
+  flush: 0.4,
+});
 
-  constructor(urlOf: (name: string) => string) {
-    this.urlOf = urlOf;
-    this.canvas = new OffscreenCanvas(SKIN_SIZE, SKIN_SIZE);
-    const context = this.canvas.getContext('2d', { alpha: false });
-    if (!context) throw new Error('The skin picture could not be drawn: this computer offers no canvas.');
-    this.context = context;
-  }
+export const eyeLook = (recipe: CharacterRecipe): EyeLook => ({ eyeColour: recipe.eyeColour, old: oldShare(recipe) });
 
-  private picture(name: string): Promise<ImageBitmap> {
-    let picture = this.pictures.get(name);
-    if (!picture) {
-      picture = fetch(this.urlOf(name))
-        .then((response) => {
-          if (!response.ok) throw new Error(`The skin picture ${name} could not be loaded.`);
-          return response.blob();
-        })
-        .then((blob) => createImageBitmap(blob, { colorSpaceConversion: 'none', premultiplyAlpha: 'none' }));
-      picture.catch(() => this.pictures.delete(name));
-      this.pictures.set(name, picture);
-    }
-    return picture;
-  }
+/** An eye colour with a name: an iris's colour round the pupil, then out toward its rim. */
+export interface EyeColour { id: string; label: string; inner: string; outer: string }
 
-  /** Mixes `layers` into the canvas. Resolves true once it holds them, false if a later mix took over. */
-  async paint(layers: readonly [string, number][]): Promise<boolean> {
-    const key = layersKey(layers);
-    const ticket = ++this.latest;
-    if (key === this.drawn) return true;
-    const pictures = await Promise.all(layers.map(([name]) => this.picture(name)));
-    if (ticket !== this.latest) return false;
-    // Each layer over the ones before at its share of the weight so far gives every layer its share of the whole.
-    let total = 0;
-    this.context.globalCompositeOperation = 'source-over';
-    layers.forEach(([, weight], at) => {
-      total += weight;
-      this.context.globalAlpha = weight / total;
-      this.context.drawImage(pictures[at], 0, 0, SKIN_SIZE, SKIN_SIZE);
-    });
-    this.context.globalAlpha = 1;
-    this.drawn = key;
-    return true;
-  }
+export const EYE_COLOURS: readonly EyeColour[] = [
+  { id: 'brown', label: 'Brown', inner: '#8a5226', outer: '#4f2a14' },
+  { id: 'brownlight', label: 'Light brown', inner: '#b07a34', outer: '#7d5226' },
+  { id: 'amber', label: 'Amber', inner: '#c98a2e', outer: '#94601c' },
+  { id: 'hazel', label: 'Hazel', inner: '#a5702c', outer: '#5f6a3a' },
+  { id: 'green', label: 'Green', inner: '#9a8a3c', outer: '#4f7040' },
+  { id: 'bluegreen', label: 'Blue-green', inner: '#8f9a5e', outer: '#4a8482' },
+  { id: 'blue', label: 'Blue', inner: '#8fa6b0', outer: '#3f6f9c' },
+  { id: 'lightblue', label: 'Light blue', inner: '#b4c6cc', outer: '#6f9dbd' },
+  { id: 'deepblue', label: 'Deep blue', inner: '#5f7fa8', outer: '#23457a' },
+  { id: 'grey', label: 'Grey', inner: '#a5a596', outer: '#74808a' },
+  { id: 'ice', label: 'Ice', inner: '#cbd6d6', outer: '#93b0bf' },
+  { id: 'black', label: 'Nearly black', inner: '#4a2c1a', outer: '#22130b' },
+];
 
-  /** The picture as it stands, as a JPEG. */
-  jpeg(quality = 0.9): Promise<Blob> {
-    return this.canvas.convertToBlob({ type: 'image/jpeg', quality });
-  }
+const HEX_COLOUR = /^#[0-9a-f]{6}$/i;
 
-  /** Lets go of the stored skins it has loaded. */
-  dispose(): void {
-    for (const picture of this.pictures.values()) void picture.then((bitmap) => bitmap.close(), () => undefined);
-    this.pictures.clear();
-    this.drawn = '';
-  }
-}
+/** Whether a stored eye colour is one that can be painted: one with a name, or any colour as #rrggbb. */
+export const isEyeColour = (value: string): boolean => HEX_COLOUR.test(value) || EYE_COLOURS.some((colour) => colour.id === value);
+
+const mixed = (hex: string, toward: number, by: number): string => `#${[1, 3, 5].map((at) => {
+  const value = Number.parseInt(hex.slice(at, at + 2), 16);
+  return Math.round(value + (toward - value) * by).toString(16).padStart(2, '0');
+}).join('')}`;
+
+/** The two colours an iris is painted with. A colour of one's own is lighter round the pupil and darker at the rim, as real ones are. */
+export const irisColours = (eyeColour: string): readonly [string, string] => {
+  if (HEX_COLOUR.test(eyeColour)) return [mixed(eyeColour, 255, 0.22), mixed(eyeColour, 0, 0.12)];
+  const { inner, outer } = EYE_COLOURS.find((colour) => colour.id === eyeColour) ?? EYE_COLOURS[0];
+  return [inner, outer];
+};

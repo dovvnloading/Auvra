@@ -1,5 +1,6 @@
 import { DEFAULT_MACROS, isOneWay, type BodyMacros } from './body';
 import type { CharacterKit, KitItemKind, KitItemSlot } from './kit';
+import { isEyeColour } from './skin';
 
 /**
  * Everything the creator knows about one character. A character's model carries its recipe, so the
@@ -12,6 +13,7 @@ export interface CharacterRecipe {
   details: Record<string, number>;
   /** 0 the lightest skin, 1 the darkest. */
   skinTone: number;
+  /** One of EYE_COLOURS, or any colour as #rrggbb. */
   eyeColour: string;
   /** As #rrggbb. Brows and lashes take it too. */
   hairColour: string;
@@ -41,12 +43,15 @@ export const RECIPE_ITEM_KINDS: Readonly<Record<RecipeItemKey, { kind: KitItemKi
 export const startingRecipe = (body: 'female' | 'male'): CharacterRecipe => ({
   version: RECIPE_VERSION,
   macros: { ...DEFAULT_MACROS, gender: body === 'female' ? 0 : 1 },
-  details: {},
+  // A brow at rest, and lips that just begin to smile.
+  details: body === 'female'
+    ? { 'eyebrows-angle-down-up': 0.45, 'eyebrows-trans-down-up': 0.35, 'mouth-angles-down-up': 0.35 }
+    : { 'eyebrows-angle-down-up': 0.3, 'eyebrows-trans-down-up': 0.3, 'mouth-angles-down-up': 0.2 },
   skinTone: 0.15,
   eyeColour: 'brown',
   hairColour: body === 'female' ? '#4a3123' : '#2e2119',
   hair: body === 'female' ? 'hair-long-straight' : 'hair-short-tousled',
-  brows: body === 'female' ? 'brows-3' : 'brows-1',
+  brows: body === 'female' ? 'brows-5' : 'brows-1',
   lashes: body === 'female' ? 'lashes-2' : 'lashes-1',
   outfit: body === 'female' ? 'clothes-fitted-tee-jeans' : 'clothes-white-tee-jeans',
   shoes: 'clothes-white-trainers',
@@ -82,7 +87,7 @@ export const readRecipe = (kit: CharacterKit, stored: unknown): CharacterRecipe 
     const { kind, slot } = RECIPE_ITEM_KINDS[key];
     return item && item.kind === kind && item.slot === slot ? item.id : fallback[key];
   };
-  const eyeColour = typeof source.eyeColour === 'string' && kit.eyeColours.some((colour) => colour.id === source.eyeColour) ? source.eyeColour : fallback.eyeColour;
+  const eyeColour = typeof source.eyeColour === 'string' && isEyeColour(source.eyeColour) ? source.eyeColour.toLowerCase() : fallback.eyeColour;
   return {
     version: RECIPE_VERSION,
     macros,

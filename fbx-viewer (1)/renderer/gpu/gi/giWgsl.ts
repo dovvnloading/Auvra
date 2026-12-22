@@ -681,7 +681,7 @@ fn composeReflections(in: FullscreenOut) -> @location(0) vec4f {
   // Exactly the sums of the lighting pass, so that exactly what it added can be taken back.
   let roughness = clamp(surface.z, 0.0525, 1.0);
   let dotNV = saturate(dot(n, toEye));
-  let f0 = mix(vec3f(0.04), albedo.rgb, surface.w);
+  let f0 = mix(vec3f(0.04), albedo.rgb, surfaceMetalness(surface.w));
   let fab = lightingDFG(dotNV, roughness);
   let single = f0 * fab.x + vec3f(fab.y);
   var environment = vec3f(0.0);

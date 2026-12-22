@@ -182,6 +182,9 @@ const sameDetails = (a: BodyDetails | null, b: BodyDetails): boolean => {
   return true;
 };
 
+/** The kit's face has its lips a little apart. These face movements, by how much, rest them on each other. */
+const RESTING_LIPS: readonly (readonly [string, number])[] = [['mouth-depression-retraction', -0.2], ['mouth-open', -0.02]];
+
 /**
  * Shapes one body again and again as its settings change. The macros' and the details' offsets are
  * kept apart, so moving a detail slider adds up only the few shapes the details use.
@@ -219,6 +222,7 @@ export class BodyShaper {
     }
     const base = this.kit.basePositions;
     for (let at = 0; at < base.length; at += 1) this.positions[at] = base[at] + this.macroOffsets[at] + this.detailOffsets[at];
+    for (const [id, amount] of RESTING_LIPS) addExpression(this.kit, macros, this.positions, id, amount, this.positions);
     return true;
   }
 }

@@ -6,6 +6,7 @@ import { DEFAULT_MACROS, ageInYears, ageSetting, isOneWay, type BodyMacros } fro
 import { FACE_MOVEMENTS, FACE_PARTS } from '../../utils/character/faceMovements';
 import type { CharacterKit, KitItemKind, KitItemSlot, KitSlider } from '../../utils/character/kit';
 import type { CharacterRecipe, RecipeItemKey } from '../../utils/character/recipe';
+import { EYE_COLOURS, irisColours } from '../../utils/character/skin';
 import { ItemPicker, SettingGroup, SettingRow, type PickerChoice } from './controls';
 import { DETAIL_GROUPS, SLIDER_ORDER, SLIDER_WORDS, type DetailPage } from './sliderWords';
 
@@ -266,7 +267,7 @@ export const CharacterSettings: React.FC<CharacterSettingsProps> = ({ kit, recip
       <>
         <Section title="Eye colour">
           <div role="group" aria-label="Eye colour" className="flex flex-wrap gap-1.5">
-            {kit.eyeColours.map((colour) => {
+            {EYE_COLOURS.map((colour) => {
               const chosen = colour.id === recipe.eyeColour;
               return (
                 <button
@@ -276,12 +277,14 @@ export const CharacterSettings: React.FC<CharacterSettingsProps> = ({ kit, recip
                   aria-label={colour.label}
                   title={colour.label}
                   onClick={() => onChange({ ...recipe, eyeColour: colour.id })}
-                  className={`h-7 w-7 overflow-hidden rounded-full transition-shadow duration-75 ${chosen ? 'ring-2 ring-accent ring-offset-1 ring-offset-panel' : 'ring-1 ring-line hover:ring-gray-600'}`}
-                >
-                  <img src={colour.thumbUrl} alt="" draggable={false} className="h-full w-full object-cover" />
-                </button>
+                  style={{ background: `radial-gradient(circle, #0b0908 0 24%, ${colour.inner} 30%, ${colour.outer} 60%, #15100d 71%)` }}
+                  className={`h-7 w-7 rounded-full transition-shadow duration-75 ${chosen ? 'ring-2 ring-accent ring-offset-1 ring-offset-panel' : 'ring-1 ring-line hover:ring-gray-600'}`}
+                />
               );
             })}
+          </div>
+          <div className="mt-2 flex items-center gap-2">
+            <ColourField value={irisColours(recipe.eyeColour)[1]} onChange={(eyeColour) => onChange({ ...recipe, eyeColour: eyeColour.toLowerCase() })} label="Eye colour of your own" showHex />
           </div>
         </Section>
         <Section title="Brows">
