@@ -112,10 +112,15 @@ const COLOURS: Readonly<Record<Ancestry, { tone: readonly [number, number]; eyes
 };
 const GREY_HAIR = ['#8d8a86', '#b9b5ae', '#dcd8d0'] as const;
 
-/** Hair styles and brows by who mostly wears them, with how common each is; null is none. */
+/** Straight and wavy hair styles, and brows, by who mostly wears them, with how common each is; null is none. */
 const HAIR_STYLES: Readonly<Record<'female' | 'male', readonly (readonly [string | null, number])[]>> = {
-  female: [['hair-long-straight', 4], ['hair-ponytail', 4], ['hair-long-braid', 3], ['hair-straight-bob', 1.2], ['hair-bob-fringe', 1.2], ['hair-side-swept', 1.2], ['hair-short-crop', 0.8], ['hair-short-afro', 0.8]],
-  male: [['hair-short-tousled', 4], ['hair-short-crop', 5], ['hair-short-spiky', 3], ['hair-side-swept', 0.4], ['hair-short-afro', 0.8], ['hair-ponytail', 0.5], [null, 1]],
+  female: [['hair-long-straight', 4], ['hair-ponytail', 4], ['hair-long-braid', 3], ['hair-straight-bob', 1.2], ['hair-bob-fringe', 1.2], ['hair-side-swept', 1.2], ['hair-short-crop', 0.8]],
+  male: [['hair-short-tousled', 4], ['hair-short-crop', 5], ['hair-short-spiky', 3], ['hair-side-swept', 0.4], ['hair-ponytail', 0.5], [null, 1]],
+};
+/** The same for hair that coils (coilyHair.ts), which grows and is worn in ways of its own. */
+const COILY_WORN: typeof HAIR_STYLES = {
+  female: [['hair-box-braids', 4], ['hair-curls', 4], ['hair-afro', 3], ['hair-short-afro', 2], ['hair-puff', 2.5], ['hair-cornrows', 2], ['hair-long-locs', 1.5], ['hair-big-afro', 1], ['hair-two-puffs', 1], ['hair-bantu-knots', 0.8], ['hair-close-crop', 1]],
+  male: [['hair-fade', 5], ['hair-waves', 3], ['hair-close-crop', 3], ['hair-short-afro', 2], ['hair-twists', 2.5], ['hair-short-locs', 2], ['hair-long-locs', 1], ['hair-cornrows', 1.2], ['hair-high-top', 0.8], ['hair-afro', 0.8], [null, 1]],
 };
 const BROWS: Readonly<Record<'female' | 'male', readonly string[]>> = {
   female: ['brows-2', 'brows-3', 'brows-5', 'brows-7', 'brows-8', 'brows-9', 'brows-12'],
@@ -233,13 +238,14 @@ export const rollRecipe = (kit: CharacterKit, recipe: CharacterRecipe, { part, r
     }
     const years = ageInYears(macros.age);
     next.hairColour = random() < (years - 42) / 28 ? GREY_HAIR[Math.min(2, Math.floor(random() * Math.max(1, (years - 45) / 11)))] : pick(Object.entries(COLOURS[from].hair));
-    const coiled = macros.african / total > 0.5;
+    // With half of it African or more, hair coils; with less, in some.
+    const coiled = random() < (macros.african / total - 0.2) / 0.3;
     next.browColour = null;
     next.beardColour = null;
     const bearded = kind === 'male' && grown;
     next.beard = bearded && random() < 0.42 ? pick(BEARDS_WORN) : null;
     next.skin.stubble = bearded ? share(next.beard ? between(0.1, 0.5) : random() < 0.55 ? between(0.2, 0.8) : 0.12) : 0;
-    next.hair = pick(HAIR_STYLES[kind].map(([style, common]) => [style, style === 'hair-short-afro' && coiled ? common * 8 : common] as const));
+    next.hair = pick((coiled ? COILY_WORN : HAIR_STYLES)[kind]);
   }
 
   if (whole || part === 'face') {

@@ -1,12 +1,15 @@
 import { AGE_ENDS, AGE_FORMS } from './ageLines';
 import { WHISKERS } from './beard';
+import { COILS_SIZE, STRANDS_DRAWN_FRAGMENT, STRANDS_VERTEX, STRAND_CORNER, strandDrawing } from './coilPictures';
+import { coilyStyle } from './coilyHair';
 import { cutCloth, type ClothCut } from './clothCut';
 import { teethToPaint } from './dentistry';
-import { CLOTH_PATTERNS, GARMENTS, PLAIN_CLOTH, isUndyed, type ClothLook, type ClothPart, type GarmentPart } from './clothLook';
+import { CLOTH_PATTERNS, GARMENTS, isUndyed, type ClothLook, type ClothPart, type GarmentPart } from './clothLook';
 import { BEARDS, MOST_STROKES, STUBBLE_PARTS, beardParts } from './detail';
 import { TUFTS } from './hairLocks';
 import type { CharacterKit, KitItem } from './kit';
 import { MOST_HOLES } from './piercedSkin';
+import { SCALP_SIZE, scalpPicture } from './scalp';
 import { irisColours, type EyeLook, type SkinLook } from './skin';
 import { EYE_MIDDLES, IRIS_SIZE } from './surface';
 import { TEETH, type TeethLook } from './teeth';
@@ -92,6 +95,9 @@ class Bench {
   private readonly body: Flat;
   /** The kit's teeth, laid out once they are first painted. */
   teeth: { flat: Flat; gumLines: readonly number[] } | null = null;
+  /** The strands of the picture coily hair wears, and the scalps of the styles worn so far. */
+  coils: Flat | null = null;
+  readonly scalps = new Map<string, WebGLTexture>();
   private readonly nothing: WebGLVertexArrayObject;
   /** The garments last painted, by where they are worn: each one's stored picture and how it is cut. */
   readonly garments = new Map<string, { id: string; picture: WebGLTexture; cut: ClothCut; flat: Flat }>();
@@ -143,6 +149,42 @@ class Bench {
     return { shape, count: triangles.length, wide: triangles instanceof Uint32Array };
   }
 
+  /** Makes the strands of coily hair ready to be drawn. */
+  strands(): Flat {
+    const { gl } = this;
+    const { corners, order } = strandDrawing();
+    const shape = gl.createVertexArray()!;
+    gl.bindVertexArray(shape);
+    gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+    gl.bufferData(gl.ARRAY_BUFFER, corners, gl.STATIC_DRAW);
+    for (const [at, size, from] of [[0, 2, 0], [1, 4, 2], [2, 2, 6]]) {
+      gl.enableVertexAttribArray(at);
+      gl.vertexAttribPointer(at, size, gl.FLOAT, false, STRAND_CORNER * 4, from * 4);
+    }
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer());
+    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, order, gl.STATIC_DRAW);
+    gl.bindVertexArray(null);
+    return { shape, count: order.length, wide: true };
+  }
+
+  /** The scalp of a style with a hairline or partings of its own. */
+  scalp(id: string, kit: CharacterKit): WebGLTexture | null {
+    const style = coilyStyle(id);
+    if (!style) return null;
+    let texture = this.scalps.get(id);
+    if (!texture) {
+      const { gl } = this;
+      const picture = scalpPicture(kit, style.cover);
+      texture = this.texture(gl.R8, SCALP_SIZE, true);
+      gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, SCALP_SIZE, SCALP_SIZE, gl.RED, gl.UNSIGNED_BYTE, picture);
+      gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
+      gl.generateMipmap(gl.TEXTURE_2D);
+      this.scalps.set(id, texture);
+    }
+    return texture;
+  }
+
   texture(format: number, size: number, mipmaps: boolean): WebGLTexture {
     const { gl } = this;
     const texture = gl.createTexture()!;
@@ -168,7 +210,7 @@ class Bench {
         gl.attachShader(handle, shader);
         if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS) && !gl.isContextLost()) throw new Error(`The skin painter could not start: ${gl.getShaderInfoLog(shader) ?? ''}`);
       }
-      ['uv', 'place', 'openness'].forEach((attribute, at) => gl.bindAttribLocation(handle, at, attribute));
+      for (const [at, attributes] of [['uv'], ['place', 'strand'], ['openness', 'edges']].entries()) for (const attribute of attributes) gl.bindAttribLocation(handle, at, attribute);
       gl.linkProgram(handle);
       if (!gl.getProgramParameter(handle, gl.LINK_STATUS) && !gl.isContextLost()) throw new Error(`The skin painter could not start: ${gl.getProgramInfoLog(handle) ?? ''}`);
       program = { handle, places: new Map() };
@@ -244,11 +286,11 @@ const layersKey = (layers: readonly [string, number][]): string => layers.map(([
 
 /** What each skin picture is painted from: a picture whose key has not changed is not painted again. */
 export const skinPictureKey = (look: SkinLook, picture: SkinPicture): string => {
-  const relief = `${layersKey(look.layers)}/${look.old.toFixed(3)}/${look.moles.toFixed(3)}/${look.arrangement}/${look.scars.join()}/${look.holes.map((value) => Math.round(value * 1e4)).join()}`;
+  const relief = `${look.scalp ? 'haired' : ''}/${layersKey(look.layers)}/${look.old.toFixed(3)}/${look.moles.toFixed(3)}/${look.arrangement}/${look.scars.join()}/${look.holes.map((value) => Math.round(value * 1e4)).join()}`;
   if (picture === 'normal') return `${relief}/${look.gloss.toFixed(3)}`;
   if (picture === 'surface') return `${relief}/${look.gloss.toFixed(3)}/${look.stubble}/${look.beard}`;
-  const { hairColour, roots, flush, freckles, eyeliner, stubble, beard, beardColour, lipstick, eyeshadow, blush } = look;
-  return JSON.stringify([relief, look.tone.toFixed(3), hairColour, roots, flush, freckles, eyeliner, stubble, beard, stubble || beard ? beardColour : '', ...[lipstick, eyeshadow, blush].map((worn) => (worn[1] ? worn : 0))]);
+  const { hairColour, roots, scalp, flush, freckles, eyeliner, stubble, beard, beardColour, lipstick, eyeshadow, blush } = look;
+  return JSON.stringify([relief, look.tone.toFixed(3), hairColour, roots, scalp, flush, freckles, eyeliner, stubble, beard, stubble || beard ? beardColour : '', ...[lipstick, eyeshadow, blush].map((worn) => (worn[1] ? worn : 0))]);
 };
 
 /** A colour of make-up in linear light, and how much of it. */
@@ -368,7 +410,7 @@ export class SkinPainter {
       bench.into(relief.texture, size);
       bench.use(FILL_VERTEX, SPARE_FRAGMENT, { skin: bench.mixed, plain: [0, 0.55, 0, 0], usesSkin: 0, window, rows: 1 });
       bench.fill();
-      bench.drawBody(RELIEF_FRAGMENT, size, { skin: bench.mixed, old: look.old, gloss: look.gloss, ...marks, ...pierced, ageEnds: AGE_ENDS, ageForms: AGE_FORMS, window, rows: 1 });
+      bench.drawBody(RELIEF_FRAGMENT, size, { skin: bench.mixed, old: look.old, haired: look.scalp ? 1 : 0, gloss: look.gloss, ...marks, ...pierced, ageEnds: AGE_ENDS, ageForms: AGE_FORMS, window, rows: 1 });
       relief.key = reliefKey;
     }
     const size = PICTURE_SIZES[picture];
@@ -380,7 +422,9 @@ export class SkinPainter {
     const beard = beardParts(BEARDS.find(({ id }) => id === look.beard)?.parts ?? {});
     const growth = { stubbleUpper: stubble.upper, stubbleLower: stubble.lower, beardUpper: beard.upper, beardLower: beard.lower };
     if (picture === 'colour') {
+      const scalp = look.scalp ? bench.scalp(look.scalp, this.kit) : null;
       bench.drawBody(COLOUR_FRAGMENT, size, {
+        scalpMap: scalp ?? bench.mixed, mapped: scalp ? 1 : 0,
         skin: bench.mixed, relief: relief.texture, window, rows: -1,
         hairColour: linear(look.hairColour), roots: look.roots, tone: look.tone, flush: look.flush,
         freckles: look.freckles, ...marks, ...pierced, beardColour: linear(look.beardColour), ...growth, eyeliner: look.eyeliner,
@@ -511,6 +555,26 @@ export class SkinPainter {
     const canvas = this.sized(bench, TUFTS_SIZE);
     bench.use(FILL_VERTEX, WHISKERS_FRAGMENT, { window: SKIN_WINDOWS.body, rows: -1, colour: linear(colour), tiles: WHISKERS, kind: HAIR_PICTURES.indexOf(picture) });
     bench.fill();
+    return canvas;
+  }
+
+  /** Paints one of the pictures of what coily hair is made of; the canvas is the painter's own, as with `paint`. */
+  paintCoils(picture: HairPicture, colour: string): OffscreenCanvas {
+    const bench = this.start();
+    const { gl } = bench;
+    const canvas = this.sized(bench, COILS_SIZE);
+    bench.coils ??= bench.strands();
+    // Behind the strands: the hair's own colour in shade, so that no other shows at their edges.
+    const [red, green, blue] = picture === 'colour' ? [1, 3, 5].map((at) => (Number.parseInt(colour.slice(at, at + 2), 16) / 255) * 0.55) : picture === 'normal' ? [0.5, 0.5, 1] : [0, 0, 0];
+    gl.clearColor(red, green, blue, 1);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    bench.use(STRANDS_VERTEX, STRANDS_DRAWN_FRAGMENT, { size: COILS_SIZE, colour: linear(colour), kind: HAIR_PICTURES.indexOf(picture) });
+    gl.enable(gl.BLEND);
+    gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE);
+    gl.bindVertexArray(bench.coils.shape);
+    gl.drawElements(gl.TRIANGLES, bench.coils.count, gl.UNSIGNED_INT, 0);
+    gl.bindVertexArray(null);
+    gl.disable(gl.BLEND);
     return canvas;
   }
 

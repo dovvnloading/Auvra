@@ -125,6 +125,13 @@ float scalpShare(vec3 place) {
   return smoothstep(-0.09, 0.1, place.y - line + rough) * (1.0 - ear);
 }
 
+/** Where a place on the head is in the picture of the scalp: as scalpPlace in scalp.ts. */
+vec2 scalpPlace(vec3 place) {
+  vec3 way = normalize(place - vec3(0.0, 7.5, 0.55));
+  float round = acos(clamp(way.y, -1.0, 1.0)) / 5.6;
+  return 0.5 + way.xz / max(length(way.xz), 1e-5) * round;
+}
+
 /** Where skin is oiliest: down the nose, over the forehead and on the chin. */
 float oilShare(vec3 place) {
   vec3 at = oneSide(place);
@@ -307,6 +314,8 @@ uniform sampler2D skin;
 uniform vec4 window;
 /** 0 for the young, 1 for the old. */
 uniform float old;
+/** 1 where the scalp is seen between hair, which takes its shine away. */
+uniform float haired;
 /** How wet the lips are. */
 uniform float gloss;
 /** The lines age draws (ageLines.ts): each piece's ends, then how deep at either end, how wide (below 0 for the last of its line) and from what age. */
@@ -390,7 +399,7 @@ void main() {
   rough = mix(rough, 0.38, oil);
   rough = mix(rough, 0.46, lid);
   rough = mix(rough, 0.34 + 0.12 * (1.0 - smoothstep(0.0, 0.4, crease)), lips);
-  rough = mix(rough, 0.7, scalp);
+  rough = mix(rough, haired > 0.5 ? 0.95 : 0.7, scalp);
   rough += 0.09 * (clouds(mm * 0.35 + 21.0) - 0.5) + 0.14 * pit + 0.05 * old;
   rough = mix(rough, 0.2, lips * gloss);
 
@@ -463,6 +472,9 @@ uniform vec4 window;
 /** Hair colour, in linear light, and how thickly its roots show on the scalp. */
 uniform vec3 hairColour;
 uniform float roots;
+/** Where hair grows on the scalp, seen from above and unrolled about the crown, for a style with a hairline or partings of its own. */
+uniform sampler2D scalpMap;
+uniform float mapped;
 /** 0 the lightest skin, 1 the darkest. */
 uniform float tone;
 uniform float flush;
@@ -514,11 +526,24 @@ void main() {
   // A bare scalp has seen more sun than the forehead below it.
   vec3 bare = plain * mix(vec3(1.0), vec3(0.86, 0.79, 0.76), 0.5 + 0.5 * clouds(mm * 0.07 + 5.0));
   colour = mix(colour, mix(bare, hairColour, grown), scalp);
+  float covered = scalp * grown;
+  if (mapped > 0.5) {
+    colour = mix(toLinear(texture(skin, vUv).rgb), bare, scalp);
+    // Cut short it is dots, and where it is cut to the skin only the shadow of them.
+    vec2 at = scalpPlace(vPlace);
+    float here = vPlace.y > 6.4 ? textureLod(scalpMap, at, 0.0).r : 0.0;
+    // Partings lie in the shade of the hair beside them.
+    colour *= mix(1.0, 0.62, scalp * smoothstep(0.25, 0.75, textureLod(scalpMap, at, 5.0).r));
+    float dots = noise(mm * 1.9) * 0.6 + noise(mm * 0.9 + 11.0) * 0.4;
+    covered = clamp(here * mix(0.5 + 0.9 * dots, 1.0, here), 0.0, 1.0) * mix(1.0, 0.6, smoothstep(0.1, 0.6, lightOf(hairColour)));
+    // The thicker it stands, the more it shades itself.
+    colour = mix(colour, hairColour * mix(1.0, 0.5, here), covered);
+  }
 
   // Skin is never one colour: patches a little darker or redder, down to freckle size.
   float patchy = clouds(mm * 0.11);
   float speckled = clouds(mm * 0.75 + 31.0);
-  float skinOnly = (1.0 - scalp * grown) * (1.0 - 0.6 * lips);
+  float skinOnly = (1.0 - covered) * (1.0 - 0.6 * lips);
   colour *= 1.0 + skinOnly * (0.10 * (patchy - 0.5) + 0.14 * (speckled - 0.5));
   float blood = clouds(mm * 0.3 + 57.0);
   float red = skinOnly * (flush * flushShare(vPlace) * (0.55 + 0.9 * blood) + 0.22 * (blood - 0.45)) * (1.0 - 0.55 * tone);
@@ -750,8 +775,7 @@ void main() {
 
 /**
  * The tufts locks of hair wear (hairLocks.ts), side by side, roots at the top: thick ones, then two thin ones, then a few
- * stray hairs. Every strand is drawn on its own: it starts and ends where it likes, and leans in toward the others. The
- * upper half of the picture has them straight, the lower half in coils.
+ * stray hairs. Every strand is drawn on its own: it starts and ends where it likes, and leans in toward the others.
  */
 export const TUFTS_FRAGMENT = /* glsl */ `${HEAD}
 in vec2 vUv;
@@ -766,11 +790,10 @@ void main() {
   float at = vUv.x * tufts;
   float tuft = floor(at);
   float x = fract(at);
-  float y = fract(vUv.y * 2.0);
-  bool coiled = vUv.y > 0.5;
+  float y = vUv.y;
   bool thin = tuft > 4.5;
   bool stray = tuft > 6.5;
-  int strands = stray ? 5 : thin ? 15 : coiled ? 30 : 44;
+  int strands = stray ? 5 : thin ? 15 : 44;
   float cover = 0.0;
   float light = 1.0;
   float lean = 0.0;
@@ -782,23 +805,13 @@ void main() {
     float gather = stray ? -0.15 : (0.35 + 0.4 * two.x) * smoothstep(0.25, 1.0, y);
     float middle = mix(from, 0.5 + 0.12 * (two.y - 0.5), gather);
     middle += (stray ? 0.05 : 0.018) * sin(y * (3.0 + 6.0 * two.z) + 6.283 * two.w) * smoothstep(0.0, 0.3, y);
-    float turned = 0.0;
-    float slant = 1.0;
-    if (coiled) {
-      float turns = 6.283 * (3.5 + 3.5 * two.z);
-      float reach = (0.06 + 0.1 * two.x) * smoothstep(0.0, 0.12, y);
-      turned = cos(y * turns + 6.283 * one.y);
-      middle = mix(from, middle, 0.4) + reach * sin(y * turns + 6.283 * one.y);
-      // A strand crossing the picture slantwise is as thick as one running down it.
-      slant = sqrt(1.0 + pow(reach * turns * turned * 0.5, 2.0));
-    }
     float starts = 0.2 * one.z * one.z;
     float ends = 1.0 - (stray ? 0.25 : 0.55) * one.w * one.w * one.w - 0.02;
     float width = (stray ? 0.011 : mix(0.011, 0.022, two.w)) * (1.0 - 0.65 * smoothstep(ends - 0.4, ends, y));
-    float away = (x - middle) / (width * slant);
+    float away = (x - middle) / width;
     float there = (1.0 - smoothstep(0.65, 1.0, abs(away))) * smoothstep(starts, starts + 0.08, y) * (1.0 - smoothstep(ends - 0.06, ends, y));
     if (there <= 0.0) continue;
-    light = mix(light, (0.5 + 1.0 * two.y * two.y) * (1.0 + 0.35 * turned), there);
+    light = mix(light, 0.5 + 1.0 * two.y * two.y, there);
     lean = mix(lean, clamp(away, -1.0, 1.0), there);
     cover = max(cover, there);
   }

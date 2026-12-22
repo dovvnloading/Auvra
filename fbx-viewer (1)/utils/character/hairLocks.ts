@@ -9,8 +9,8 @@ import { cross, dot, minus, steadyRandom, unit, type Vector } from './vectors';
  * own, so hair has depth, an uneven outline and ends that thin out. They hold on to the sheets, so whatever fits or
  * shapes a sheet moves its locks along, and a style's locks are grown once.
  *
- * All locks wear one picture of two rows of tufts, TUFTS side by side, roots at the top, straight ones above coiled ones
- * (`paintTufts` in skinPainter.ts).
+ * All locks wear one picture of tufts, TUFTS side by side, roots at the top (`paintTufts` in skinPainter.ts). Hair that
+ * coils is grown another way (coilyHair.ts).
  */
 
 /** The tufts in the picture locks wear: thick ones first, then thin ones, and stray hairs last. */
@@ -28,8 +28,6 @@ interface LockStyle {
   flow: 'down' | 'back';
   /** How many layers of locks lie over one another. */
   layers: number;
-  /** Whether it grows in coils. */
-  coiled: boolean;
   /** How wide its locks are, against others of its length. */
   wide: number;
   /** Whether the hair its picture has only as thin single strands is a tail, as full as the rest, running down the picture. */
@@ -38,12 +36,11 @@ interface LockStyle {
   parted: boolean;
 }
 
-const PLAIN: LockStyle = { length: 1.7, rise: 0.05, flow: 'down', layers: 3.2, coiled: false, wide: 1, tail: false, parted: false };
+const PLAIN: LockStyle = { length: 1.7, rise: 0.05, flow: 'down', layers: 3.2, wide: 1, tail: false, parted: false };
 const STYLES: Readonly<Record<string, Partial<LockStyle>>> = {
   'hair-long-straight': { length: 2.6, parted: true },
   'hair-long-braid': { length: 1.3, flow: 'back' },
   'hair-ponytail': { length: 1.5, flow: 'back', rise: 0.05, tail: true, layers: 4 },
-  'hair-short-afro': { length: 0.4, rise: 0.17, layers: 4, coiled: true, wide: 3 },
   'hair-short-crop': { length: 0.5, rise: 0.05 },
   'hair-short-spiky': { length: 0.55, flow: 'back', rise: 0.05 },
   'hair-short-tousled': { length: 0.7, rise: 0.09 },
@@ -332,7 +329,7 @@ export const growHairLocks = (item: KitItem, positions: Float32Array, field: Str
     const half = style.parted ? Math.sign(here[0]) : 0;
     const grows: Vector = style.tail && cover < THIN_COVER ? [0, -1, 0] : style.flow === 'back' ? [0, -0.35, -1] : minus(here, crown);
     if (dot(way, grows) < 0) way = [-way[0], -way[1], -way[2]];
-    const stray = !style.coiled && random() < 0.07;
+    const stray = random() < 0.07;
     const longest = style.length * (0.45 + 0.55 * random());
     const share = 0.25 + 0.5 * random();
     const start: Place = { triangle, s, t, way };
@@ -394,7 +391,7 @@ export const growHairLocks = (item: KitItem, positions: Float32Array, field: Str
         out.side.set([half[0] * side, half[1] * side], point * 2);
         out.across[point] = side * mirrored;
         out.lift[point] = lift;
-        out.uvs.set([(tuft + 0.5 + side * mirrored * 0.48) / TUFTS, (style.coiled ? 0.5 : 0) + (top + down * (0.994 - top)) / 2], point * 2);
+        out.uvs.set([(tuft + 0.5 + side * mirrored * 0.48) / TUFTS, top + down * (0.994 - top)], point * 2);
         out.tints.set(tint, point * 3);
         point += 1;
       }
@@ -454,9 +451,6 @@ export const placeHairLocks = (locks: HairLocks, surface: KitSurface, positions:
     out.tangents[point * 4 + 3] = 1;
   }
 };
-
-/** Whether a style of hair grows in coils: a beard then does too. */
-export const growsInCoils = (id: string | null): boolean => Boolean(id && STYLES[id]?.coiled);
 
 /** How strongly each bone moves each point of locks, from how it moves what they grow on: the strongest four of those of the triangle a point is on. */
 export const lockSkinWeights = (locks: Pick<HairLocks, 'count' | 'on' | 'at'>, surface: KitSurface, bones: Uint8Array, weights: Float32Array): { bones: Uint8Array; weights: Float32Array } => {
