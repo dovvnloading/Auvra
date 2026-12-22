@@ -18,6 +18,9 @@ const VIEW_FROM: Record<CharacterView, THREE.Vector3> = {
   face: new THREE.Vector3(0.32, 0.05, 1).normalize(),
 };
 
+/** The face view looks this far below the middle of the head, as a share of its size: the neck and shoulders weigh less than hair. */
+const FACE_BELOW = 0.12;
+
 /** The floor and lights are sized for this: a tall person with room around them. */
 const STAGE_UNIT = 2;
 
@@ -103,10 +106,12 @@ const goalFor = (figure: CharacterFigure, view: CharacterView, fov: number, aspe
   const { head, headSize, box } = figure.frame();
   const halfTan = Math.tan(THREE.MathUtils.degToRad(fov) / 2);
   if (view === 'face') {
-    // The head and a little of the neck below it.
-    const span = Math.max(headSize, 0.05) * 3.4;
+    // The head with its hair, and the neck below it.
+    const span = Math.max(headSize, 0.05) * 2.7;
     const distance = span / 2 / halfTan / Math.min(1, aspect);
-    return { target: head.clone(), position: head.clone().addScaledVector(VIEW_FROM.face, distance) };
+    const target = head.clone();
+    target.y -= headSize * FACE_BELOW;
+    return { target, position: target.clone().addScaledVector(VIEW_FROM.face, distance) };
   }
   const size = box.getSize(new THREE.Vector3());
   const centre = box.getCenter(new THREE.Vector3());

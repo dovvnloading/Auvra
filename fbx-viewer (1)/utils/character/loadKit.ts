@@ -1,7 +1,10 @@
 import { CharacterKit } from './kit';
+import { readRecipe, type CharacterRecipe } from './recipe';
 
 /** Where the editor serves the character kit and its pictures from. */
 const KIT_URL = new URL('../../data/character/body.kit', import.meta.url).href;
+const PEOPLE_URL = new URL('../../data/character/people/people.json', import.meta.url).href;
+const PORTRAIT_URLS = import.meta.glob('../../data/character/people/*.jpg', { eager: true, query: '?url', import: 'default' }) as Record<string, string>;
 const TEXTURE_URLS = import.meta.glob('../../data/character/textures/*', { eager: true, query: '?url', import: 'default' }) as Record<string, string>;
 
 /** Where a picture of the kit is served from. */
@@ -27,4 +30,31 @@ export const loadCharacterKit = (): Promise<CharacterKit> => {
     throw error;
   });
   return loading;
+};
+
+/** A person made beforehand, to start a character from or blend into one. */
+export interface ReadyPerson {
+  id: string;
+  name: string;
+  recipe: CharacterRecipe;
+  /** Where their picture is served from, if there is one. */
+  portrait: string | null;
+}
+
+let peopleLoading: Promise<readonly ReadyPerson[]> | null = null;
+
+const fetchPeople = async (kit: CharacterKit): Promise<readonly ReadyPerson[]> => {
+  const response = await fetch(PEOPLE_URL);
+  if (!response.ok) throw new Error('The ready-made people could not be loaded.');
+  const stored = await response.json() as readonly { id: string; name: string; recipe: unknown }[];
+  return stored.map(({ id, name, recipe }) => ({ id, name, recipe: readRecipe(kit, recipe), portrait: PORTRAIT_URLS[`../../data/character/people/${id}.jpg`] ?? null }));
+};
+
+/** The ready-made people, loaded the first time they are asked for. A failed load is tried again on the next ask. */
+export const loadReadyPeople = (kit: CharacterKit): Promise<readonly ReadyPerson[]> => {
+  peopleLoading ??= fetchPeople(kit).catch((error: unknown) => {
+    peopleLoading = null;
+    throw error;
+  });
+  return peopleLoading;
 };

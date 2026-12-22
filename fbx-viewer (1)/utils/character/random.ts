@@ -1,0 +1,215 @@
+import { ageInYears, ageSetting, isOneWay, type BodyMacros } from './body';
+import type { CharacterKit, KitItemKind, KitItemSlot } from './kit';
+import type { CharacterRecipe } from './recipe';
+
+/**
+ * RANDOM PEOPLE
+ *
+ * Rolls a character that could be someone: every feature strays from the average as far as features do, most a little and
+ * a few a lot, both sides of a face differ slightly, and what goes together in people goes together here (skin, eyes and
+ * hair with ancestry, grey hair with age).
+ */
+
+/** What a roll changes; the rest of the character stays as it is. */
+export type RollPart = 'person' | 'face' | 'body' | 'hair' | 'clothes';
+
+export interface RollOptions {
+  part: RollPart;
+  /** How far from the average: 0 hardly at all, 1 as far as striking people are. */
+  range: number;
+  /** A new person's body; either, if left out. */
+  body?: 'female' | 'male';
+  /** Any number from 0 up to 1, a new one each call. */
+  random?: () => number;
+}
+
+/**
+ * How far each slider strays, as the spread of a bell curve, and about what: the first pattern that fits an id says.
+ * One that fits none stays at 0.
+ */
+const FACE_SPREADS: readonly (readonly [RegExp, number, number?])[] = [
+  [/^head-(age|trans|angle|oval|round|square|rectangular|diamond|triangular|invertedtriangular)/, 0],
+  [/^head-back/, 0.2],
+  [/^head-fat/, 0.18],
+  [/^head-scale/, 0.13],
+  [/^forehead-/, 0.24],
+  [/^eyebrows-angle/, 0.25, 0.35],
+  [/^eyebrows-trans-down-up/, 0.22, 0.3],
+  [/^eyebrows-/, 0.18],
+  [/^eye-(bag|epicanthus)/, 0.12],
+  [/^eye-(trans-down-up|push)/, 0.14],
+  [/^eye-/, 0.24],
+  [/^nose-(trans-in-out|septumangle)/, 0],
+  [/^nose-(volume|scale|trans|greek|compression)/, 0.18],
+  [/^nose-/, 0.28],
+  [/^mouth-(trans-in-out|laugh)/, 0],
+  [/^mouth-angles/, 0.14, 0.3],
+  [/^mouth-(trans|scale-depth|dimples|philtrum)/, 0.14],
+  [/^mouth-(upper|lower)lip-(middle|ext|width)/, 0.12],
+  [/^mouth-/, 0.26],
+  [/^ear-shape-pointed/, 0],
+  [/^ear-/, 0.24],
+  [/^cheek-volume/, 0.16],
+  [/^cheek-/, 0.24],
+  [/^chin-(cleft|triangle)/, 0.18],
+  [/^chin-/, 0.24],
+  [/^asymm-/, 0],
+  [/^asym-/, 0.13],
+];
+
+const BODY_SPREADS: readonly (readonly [RegExp, number, number?])[] = [
+  [/-trans-|^leg-valgus|^stomach-(pregnant|navel)|^neck-double|^breast-point|^asymm?-/, 0],
+  [/^measure-(shoulder|hips|waist)/, 0.24],
+  [/^measure-/, 0.13],
+  [/^torso-(vshape|muscle)/, 0.24],
+  [/^(buttocks|breast|pelvis)-/, 0.22],
+  [/^stomach-/, 0.22],
+  [/^(torso|hip|neck|foot|hand|upperarm|lowerarm|upperlegs?|lowerlegs?)-/, 0.12],
+];
+
+/** What women's features average, where that is not what the woman's body starts at: a finer jaw and nose, larger eyes, fuller lips. */
+const WOMENS_AVERAGE: Readonly<Record<string, number>> = {
+  'chin-width-decr-incr': -0.35,
+  'chin-bones-decr-incr': -0.3,
+  'chin-jaw-drop-decr-incr': -0.2,
+  'chin-prominent-decr-incr': -0.15,
+  'chin-height-decr-incr': -0.15,
+  'cheek-bones-decr-incr': 0.15,
+  'eye-scale-decr-incr': 0.25,
+  'eye-corner2-down-up': 0.15,
+  'nose-scale-horiz-decr-incr': -0.25,
+  'nose-width1-decr-incr': -0.15,
+  'nose-point-width-decr-incr': -0.25,
+  'nose-point-down-up': 0.2,
+  'nose-hump-decr-incr': -0.15,
+  'mouth-upperlip-volume-decr-incr': 0.2,
+  'mouth-lowerlip-volume-decr-incr': 0.2,
+  'forehead-nubian-decr-incr': 0.1,
+};
+
+/** Ready-made head shapes: most heads lean to one of them. */
+const HEAD_SHAPES: Readonly<Record<'female' | 'male', readonly string[]>> = {
+  female: ['head-oval', 'head-oval', 'head-round', 'head-diamond', 'head-invertedtriangular', 'head-invertedtriangular'],
+  male: ['head-oval', 'head-round', 'head-square', 'head-rectangular', 'head-diamond', 'head-triangular', 'head-invertedtriangular'],
+};
+
+type Ancestry = 'african' | 'asian' | 'caucasian';
+const ANCESTRIES: readonly Ancestry[] = ['african', 'asian', 'caucasian'];
+
+/** By ancestry: how dark skin is, from and to, and the eye and hair colours there are, each with how common it is. */
+const COLOURS: Readonly<Record<Ancestry, { tone: readonly [number, number]; eyes: Readonly<Record<string, number>>; hair: Readonly<Record<string, number>> }>> = {
+  african: { tone: [0.6, 0.98], eyes: { brown: 6, black: 5, amber: 1 }, hair: { '#0f0d0c': 8, '#1d1512': 4, '#2e2119': 2 } },
+  asian: { tone: [0.16, 0.52], eyes: { brown: 6, black: 5, brownlight: 1 }, hair: { '#0f0d0c': 8, '#1d1512': 5, '#2e2119': 3 } },
+  caucasian: {
+    tone: [0.02, 0.3],
+    eyes: { brown: 5, brownlight: 2, hazel: 3, green: 2, bluegreen: 1, blue: 4, lightblue: 2, deepblue: 1, grey: 2 },
+    hair: { '#2e2119': 5, '#4a3123': 5, '#6b3a22': 2, '#9a4a24': 1, '#8a6a40': 3, '#c9a66b': 2, '#1d1512': 2 },
+  },
+};
+const GREY_HAIR = ['#8d8a86', '#b9b5ae', '#dcd8d0'] as const;
+
+/** Hair styles and brows by who mostly wears them, with how common each is; null is none. */
+const HAIR_STYLES: Readonly<Record<'female' | 'male', readonly (readonly [string | null, number])[]>> = {
+  female: [['hair-long-straight', 4], ['hair-ponytail', 4], ['hair-long-braid', 3], ['hair-straight-bob', 1.2], ['hair-bob-fringe', 1.2], ['hair-side-swept', 1.2], ['hair-short-crop', 0.8], ['hair-short-afro', 0.8]],
+  male: [['hair-short-tousled', 4], ['hair-short-crop', 5], ['hair-short-spiky', 3], ['hair-side-swept', 0.4], ['hair-short-afro', 0.8], ['hair-ponytail', 0.5], [null, 1]],
+};
+const BROWS: Readonly<Record<'female' | 'male', readonly string[]>> = {
+  female: ['brows-2', 'brows-3', 'brows-5', 'brows-7', 'brows-8', 'brows-9', 'brows-12'],
+  male: ['brows-1', 'brows-4', 'brows-6', 'brows-9', 'brows-10', 'brows-11'],
+};
+
+/** Rolls a new character out of `recipe`. */
+export const rollRecipe = (kit: CharacterKit, recipe: CharacterRecipe, { part, range, body, random = Math.random }: RollOptions): CharacterRecipe => {
+  const strength = 0.35 + 1.15 * range;
+  const between = (low: number, high: number): number => low + (high - low) * random();
+  /** Off the middle as things in people are: seldom far, and never further than about twice the spread. */
+  const about = (middle: number, spread: number): number => {
+    const bell = Math.sqrt(-2 * Math.log(1 - random())) * Math.cos(2 * Math.PI * random());
+    return middle + spread * Math.max(-2.2, Math.min(2.2, bell));
+  };
+  const pick = <T,>(choices: readonly (readonly [T, number])[]): T => {
+    let left = random() * choices.reduce((sum, [, share]) => sum + share, 0);
+    for (const [choice, share] of choices) {
+      left -= share;
+      if (left < 0) return choice;
+    }
+    return choices[choices.length - 1][0];
+  };
+  const oneOf = <T,>(choices: readonly T[]): T => choices[Math.floor(random() * choices.length)];
+  const share = (value: number, low = 0, high = 1): number => Math.round(Math.min(high, Math.max(low, value)) * 1000) / 1000;
+
+  const next: CharacterRecipe = { ...recipe, macros: { ...recipe.macros }, details: { ...recipe.details } };
+  const whole = part === 'person';
+
+  if (whole) {
+    next.macros.gender = (body ?? (random() < 0.5 ? 'female' : 'male')) === 'female' ? 0 : 1;
+    // Most people made are young or in the middle of life, and some are old.
+    next.macros.age = share(ageSetting(Math.round(18 + 60 * random() ** (2.6 - range * 0.8))));
+    const main = oneOf(ANCESTRIES);
+    const most = random() < 0.65 ? between(0.85, 1) : between(0.45, 0.8);
+    const others = ANCESTRIES.filter((ancestry) => ancestry !== main);
+    const split = random();
+    next.macros[main] = share(most);
+    next.macros[others[0]] = share((1 - most) * split);
+    next.macros[others[1]] = share((1 - most) * (1 - split));
+  }
+  const { macros } = next;
+  const kind = macros.gender < 0.5 ? 'female' : 'male';
+
+  if (whole || part === 'body') {
+    const macro = (key: keyof BodyMacros, middle: number, spread: number) => { macros[key] = share(about(middle, spread * strength), 0.03, 0.97); };
+    macro('muscle', kind === 'male' ? 0.56 : 0.5, 0.17);
+    macro('weight', 0.5, 0.17);
+    macro('height', 0.5, 0.16);
+    macro('proportions', 0.62, 0.14);
+    macro('cupSize', 0.5, 0.18);
+    macro('firmness', 0.55, 0.14);
+  }
+
+  const spreads = whole ? [FACE_SPREADS, BODY_SPREADS] : part === 'face' ? [FACE_SPREADS] : part === 'body' ? [BODY_SPREADS] : [];
+  for (const table of spreads) {
+    for (const slider of kit.sliders) {
+      const row = table.find(([pattern]) => pattern.test(slider.id));
+      if (!row) continue;
+      const [, spread, middle = 0] = row;
+      const value = spread ? share(about(middle + (kind === 'female' ? WOMENS_AVERAGE[slider.id] ?? 0 : 0), spread * strength), isOneWay(slider) ? 0 : -1) : 0;
+      if (Math.abs(value) < 0.01) delete next.details[slider.id];
+      else next.details[slider.id] = value;
+    }
+  }
+  if (whole || part === 'face') {
+    next.details[oneOf(HEAD_SHAPES[kind])] = share(between(0, 0.7) * strength);
+    // Folds beside the mouth and bags under the eyes come with the years.
+    const years = Math.max(0, (ageInYears(macros.age) - 35) / 40);
+    next.details['mouth-laugh-lines-in-out'] = share(about(0.35 * years, 0.1), -0.2);
+    next.details['eye-bag-decr-incr'] = share(about(0.35 * years, 0.12), -0.3);
+    if (macros.asian > 0.5) next.details['eye-epicanthus-in-out'] = share(about(-0.15, 0.2), -1);
+    next.brows = oneOf(BROWS[kind]);
+    next.lashes = kind === 'male' ? 'lashes-1' : oneOf(['lashes-1', 'lashes-2', 'lashes-3']);
+  }
+
+  if (whole || part === 'hair') {
+    const total = ANCESTRIES.reduce((sum, ancestry) => sum + macros[ancestry], 0) || 1;
+    // Hair and eye colours follow the main ancestry far more often than its share: dark ones win in families.
+    const from = pick(ANCESTRIES.map((ancestry) => [ancestry, (macros[ancestry] / total) ** 4 * (ancestry === 'caucasian' ? 0.5 : 1)] as const));
+    if (whole) {
+      next.skinTone = share(ANCESTRIES.reduce((sum, ancestry) => sum + (macros[ancestry] / total) * between(...COLOURS[ancestry].tone), 0));
+      next.eyeColour = pick(Object.entries(COLOURS[from].eyes));
+    }
+    const years = ageInYears(macros.age);
+    next.hairColour = random() < (years - 42) / 28 ? GREY_HAIR[Math.min(2, Math.floor(random() * Math.max(1, (years - 45) / 11)))] : pick(Object.entries(COLOURS[from].hair));
+    const coiled = macros.african / total > 0.5;
+    next.hair = pick(HAIR_STYLES[kind].map(([style, common]) => [style, style === 'hair-short-afro' && coiled ? common * 8 : common] as const));
+  }
+
+  if (whole || part === 'clothes') {
+    const worn = (kindOf: KitItemKind, slot: KitItemSlot) => kit.items.filter((item) => item.kind === kindOf && item.slot === slot);
+    const outfits = worn('clothes', 'outfit');
+    const theirs = outfits.filter((item) => !item.fits || item.fits === kind);
+    next.outfit = oneOf(theirs.length ? theirs : outfits)?.id ?? null;
+    next.shoes = oneOf(worn('clothes', 'shoes'))?.id ?? null;
+    // Hair would come through a hat.
+    next.hat = random() < 0.3 && !next.hair ? oneOf(worn('clothes', 'hat'))?.id ?? null : null;
+  }
+  return next;
+};
