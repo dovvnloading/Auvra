@@ -8,10 +8,11 @@ import { coveredBodyVertices, fitItem, itemSkinWeights } from './fit';
 import { growBeard, placeBeard } from './beard';
 import { clothKey } from './clothLook';
 import { BEARDS } from './detail';
-import { growHairLocks, growsInCoils, lockSkinWeights, placeHairLocks, readStrandField, roomForLocks, type GrownLocks, type PlacedLocks } from './hairLocks';
+import { beardCoils } from './coilyHair';
+import { growHairLocks, lockSkinWeights, placeHairLocks, readStrandField, roomForLocks, type GrownLocks, type PlacedLocks } from './hairLocks';
 import { jewelleryPictures } from './jewellery';
 import type { CharacterKit, KitItem, KitSurface } from './kit';
-import { BEARD_ROUGHNESS, BEARD_SPECULAR, EYES, HAIR_DRAWN_OUT, HAIR_SPECULAR, HAIR_UNDER_SHADE, JEWELLERY_COAT, MOUTH_SPECULAR, SPIT, TEETH_SHADE, hairHighlight, roughnessOf } from './looks';
+import { BEARD_ROUGHNESS, BEARD_SPECULAR, COILS_RELIEF, EYES, HAIR_DRAWN_OUT, HAIR_SPECULAR, HAIR_UNDER_SHADE, JEWELLERY_COAT, MOUTH_SPECULAR, SPIT, TEETH_SHADE, coilsRoughness, hairHighlight, roughnessOf } from './looks';
 import { mouthLight } from './mouth';
 import { readRecipe, type CharacterRecipe } from './recipe';
 import { KIT_METRES, characterSkeleton } from './skeleton';
@@ -416,6 +417,7 @@ export const buildCharacterGlb = async (kit: CharacterKit, recipe: CharacterReci
   const beardStyle = BEARDS.find(({ id }) => id === recipe.beard);
   const beardColour = recipe.beardColour ?? hairColour;
   let whiskers = { colour: 0, normal: 0 };
+  let coils = { colour: 0, normal: 0 };
   try {
     const look = skinLook(kit, recipe, positions);
     if (!(await painter.prepare(look))) throw new Error('The skin could not be painted.');
@@ -450,6 +452,7 @@ export const buildCharacterGlb = async (kit: CharacterKit, recipe: CharacterReci
       await painter.prepareCloth(item);
       dyedTextures.set(item, addTexture(await jpegOf(painter.paintCloth(item, recipe.cloth), 0.9)));
     }
+    if (items.some((item) => item.material.coils)) coils = await written((picture) => painter.paintCoils(picture, hairColour));
     if (beardStyle) whiskers = await written((picture) => painter.paintWhiskers(picture, beardColour));
   } finally {
     painter.dispose();
@@ -513,7 +516,7 @@ export const buildCharacterGlb = async (kit: CharacterKit, recipe: CharacterReci
   };
 
   if (beardStyle) {
-    const beard = growBeard(kit, beardStyle, growsInCoils(recipe.hair));
+    const beard = growBeard(kit, beardStyle, beardCoils(recipe));
     const placedOn = (body: Float32Array): PlacedLocks => {
       const placed = roomForLocks(beard);
       placeBeard(beard, kit.body, body, vertexNormals(kit.body, body, kit.bodyVertexCount), placed);
@@ -546,6 +549,9 @@ export const buildCharacterGlb = async (kit: CharacterKit, recipe: CharacterReci
       extensions.KHR_materials_clearcoat = { clearcoatFactor: JEWELLERY_COAT.coat, clearcoatRoughnessFactor: JEWELLERY_COAT.coatRoughness };
     } else if (item.kind === 'eyebrows' || item.kind === 'eyelashes') {
       texture = addTexture(await colouredPicture(urlOf, item, recipe.browColour ?? hairColour));
+    } else if (look.coils) {
+      texture = coils.colour;
+      extensions.KHR_materials_specular = highlightOf(hairColour, look.coils);
     } else if (hairTextures.has(item)) {
       texture = hairTextures.get(item)!.sheets.colour;
     } else if (dyedTextures.has(item)) {
@@ -558,7 +564,7 @@ export const buildCharacterGlb = async (kit: CharacterKit, recipe: CharacterReci
       extensions.KHR_materials_specular = highlightOf(hairColour);
     }
     if (item.kind in MOUTH_SPECULAR) extensions.KHR_materials_specular = { specularFactor: MOUTH_SPECULAR[item.kind] };
-    const normal = item.kind === 'teeth' ? teethTextures.normal : hairTextures.get(item)?.sheets.normal ?? (look.normal ? addTexture(await storedPicture(urlOf, look.normal)) : undefined);
+    const normal = item.kind === 'teeth' ? teethTextures.normal : look.coils ? coils.normal : hairTextures.get(item)?.sheets.normal ?? (look.normal ? addTexture(await storedPicture(urlOf, look.normal)) : undefined);
     const shade = item.kind === 'teeth' ? TEETH_SHADE : look.strands ? HAIR_UNDER_SHADE : 1;
     const fine = item.kind === 'eyebrows' || item.kind === 'eyelashes';
     const seeThrough = look.mode !== 'opaque' && (item.kind === 'hair' || fine);
@@ -567,10 +573,10 @@ export const buildCharacterGlb = async (kit: CharacterKit, recipe: CharacterReci
       pbrMetallicRoughness: {
         ...(texture !== undefined ? { baseColorTexture: { index: texture } } : {}),
         ...(shade !== 1 || fine ? { baseColorFactor: [shade, shade, shade, fine ? FINE_HAIR_COVER : 1] } : {}),
-        ...(surface !== undefined ? { metallicRoughnessTexture: { index: surface }, metallicFactor: 1, roughnessFactor: 1 } : { metallicFactor: 0, roughnessFactor: roughnessOf(item) }),
+        ...(surface !== undefined ? { metallicRoughnessTexture: { index: surface }, metallicFactor: 1, roughnessFactor: 1 } : { metallicFactor: 0, roughnessFactor: look.coils ? coilsRoughness(look.coils) : roughnessOf(item) }),
       },
       ...(item.kind === 'teeth' ? { occlusionTexture: { index: teethTextures.surface } } : {}),
-      ...(normal !== undefined ? { normalTexture: { index: normal } } : {}),
+      ...(normal !== undefined ? { normalTexture: { index: normal, ...(look.coils ? { scale: COILS_RELIEF } : {}) } } : {}),
       // Hair is cards: blended, which the model loader draws as a solid middle and a soft edge.
       ...(seeThrough ? { alphaMode: 'BLEND' } : {}),
       ...(look.doubleSided ? { doubleSided: true } : {}),
@@ -579,6 +585,7 @@ export const buildCharacterGlb = async (kit: CharacterKit, recipe: CharacterReci
     });
     const { bones, weights } = itemSkinWeights(kit, item);
     const light = mouthLight(kit, item);
+    const tintOf = light ? (at: number) => light[at >> 2] * 255 : item.grown ? (at: number) => item.grown!.tints[(at >> 2) * 3 + (at % 4)] : null;
     meshSources.push({
       name: MESH_NAMES[item.slot ?? item.kind] ?? item.label,
       surface: item.surface,
@@ -588,7 +595,8 @@ export const buildCharacterGlb = async (kit: CharacterKit, recipe: CharacterReci
       weights,
       hidden: null,
       eyes: item.kind === 'eyes',
-      ...(light ? { tints: Uint8Array.from({ length: item.vertexCount * 4 }, (_, at) => (at % 4 === 3 ? 255 : Math.round(light[at >> 2] * 255))) } : {}),
+      ...(item.grown ? { normals: item.grown.normals } : {}),
+      ...(tintOf ? { tints: Uint8Array.from({ length: item.vertexCount * 4 }, (_, at) => (at % 4 === 3 ? 255 : Math.round(tintOf(at)))) } : {}),
       tangents: Boolean(look.strands),
       moved: expressed.map(({ name, items: movedItems }) => ({ name, positions: movedItems[index] })),
       material: materials.length - 1,

@@ -7,6 +7,7 @@
  * Lengths in the kit are decimetres, Y up, with the body facing +Z and its left at +X.
  */
 
+import { coilyItems } from './coilyHair';
 import { withEarsClear, withRoundEars, type FinerKit } from './ears';
 
 const KIT_MAGIC = 'AVCK';
@@ -54,6 +55,8 @@ export interface KitMaterial {
   mode: 'opaque' | 'mask' | 'blend';
   doubleSided?: boolean;
   roughness?: number;
+  /** It is grown, not stored, and wears the picture of coils and braids (coilPictures.ts); and how strongly it shines. */
+  coils?: number;
 }
 
 interface ItemManifest extends SurfaceManifest {
@@ -152,6 +155,9 @@ export interface KitFollowers {
   gaps: Float32Array;
 }
 
+/** What hair grown on the scalp has that stored hair does not: each vertex's own normal, as light falls on hair as a whole and not card by card, and its tint. */
+export interface GrownHair { normals: Float32Array; tints: Uint8Array }
+
 export interface KitItem {
   id: string;
   kind: KitItemKind;
@@ -178,6 +184,8 @@ export interface KitItem {
   underCloth: KitSkinClearance | null;
   /** The part of hair that is cut round the ears. */
   besideEars?: KitFollowers;
+  /** For hair rooted in the scalp (coilyHair.ts). */
+  grown?: GrownHair;
   /** A small preview picture, if it has one. */
   thumbUrl: string | null;
   material: KitMaterial;
@@ -369,7 +377,7 @@ export class CharacterKit {
     this.shapeManifests = manifest.shapes;
     this.shapeBytes = bytes(manifest.shapeData);
     this.shapeIndex = new Map(manifest.shapes.map((shape, index) => [shape.name, index]));
-    this.items = manifest.items.map((item): KitItem => {
+    const stored = manifest.items.map((item): KitItem => {
       const [v0, v1, v2, w0, w1, w2, x, y, z] = readColumns(bytes(item.anchors), item.vertexCount, [true, true, true, false, false, false, false, false, false]);
       const anchorVertices = new Uint16Array(item.vertexCount * 3);
       const anchorWeights = new Float32Array(item.vertexCount * 3);
@@ -422,6 +430,10 @@ export class CharacterKit {
         material: item.material,
       }, this.basePositions);
     });
+    // Hair that coils is grown rather than stored, and a style of it takes the place of a stored one of the same name.
+    const lastHair = stored.findLastIndex(({ kind }) => kind === 'hair');
+    const coily = lastHair < 0 ? [] : coilyItems(this, stored[lastHair]);
+    this.items = [...stored.slice(0, lastHair + 1).filter(({ id }) => !coily.some((item) => item.id === id)), ...coily, ...stored.slice(lastHair + 1)];
     this.itemsById = new Map(this.items.map((item) => [item.id, item]));
   }
 

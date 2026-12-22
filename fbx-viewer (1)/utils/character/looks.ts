@@ -32,6 +32,10 @@ export const HAIR_SPECULAR = 0.85;
 /** The sheets of a hair style lie under its locks, where less light gets. */
 export const HAIR_UNDER_SHADE = 0.72;
 
+/** Coily hair shines in points, not in bands, and coils that stand every way scatter light: the less it shines, the rougher it is. */
+export const coilsRoughness = (shine: number): number => 0.86 - 0.36 * shine;
+export const COILS_RELIEF = 1.2;
+
 /** How far highlights are drawn out across hair's strands (0 to 1). */
 export const HAIR_DRAWN_OUT = 0.8;
 

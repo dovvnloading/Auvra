@@ -5,6 +5,7 @@ import { Section, TextInput } from '../UI/kit';
 import { DEFAULT_MACROS, ageInYears, ageSetting, isOneWay, type BodyMacros } from '../../utils/character/body';
 import { FACE_MOVEMENTS, FACE_PARTS } from '../../utils/character/faceMovements';
 import type { CharacterKit, KitItemKind, KitItemSlot, KitSlider } from '../../utils/character/kit';
+import { hairPicture } from '../../utils/character/loadKit';
 import { wearing, type CharacterRecipe, type RecipeItemKey } from '../../utils/character/recipe';
 import { EYE_COLOURS, irisColours } from '../../utils/character/skin';
 import { ItemPicker, SettingGroup, SettingRow, type PickerChoice } from './controls';
@@ -117,6 +118,10 @@ export const CharacterSettings: React.FC<CharacterSettingsProps> = ({ kit, recip
     { id: null, label: none, picture: null },
     ...kit.items.filter((item) => item.kind === kind && item.slot === slot).map((item) => ({ id: item.id, label: item.label, picture: item.thumbUrl })),
   ];
+
+  const hairStyles = (coily: boolean): PickerChoice[] => kit.items
+    .filter((item) => item.kind === 'hair' && Boolean(item.material.coils) === coily)
+    .map(({ id, label, thumbUrl }) => ({ id, label, picture: hairPicture(id) ?? thumbUrl }));
 
   const toggleGroup = (id: string) => {
     if (openGroups.has(id)) openGroups.delete(id);
@@ -351,7 +356,10 @@ export const CharacterSettings: React.FC<CharacterSettingsProps> = ({ kit, recip
     return (
       <>
         <Section title="Style">
-          <ItemPicker label="Hair style" choices={choices('hair', undefined, 'No hair')} value={recipe.hair} onChange={(id) => setItem('hair', id)} captions />
+          <h4 className="mb-1 text-2xs text-ink-3">Straight and wavy</h4>
+          <ItemPicker label="Straight and wavy hair" choices={[{ id: null, label: 'No hair', picture: null }, ...hairStyles(false)]} value={recipe.hair} onChange={(id) => setItem('hair', id)} captions />
+          <h4 className="mb-1 mt-2 text-2xs text-ink-3">Coils, braids and locs</h4>
+          <ItemPicker label="Coils, braids and locs" choices={hairStyles(true)} value={recipe.hair} onChange={(id) => setItem('hair', id)} captions />
         </Section>
         <Section title="Colour">
           <div className="flex items-center gap-2">

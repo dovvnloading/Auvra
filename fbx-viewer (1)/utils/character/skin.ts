@@ -1,3 +1,4 @@
+import { coilyStyle } from './coilyHair';
 import { scarStrokes } from './detail';
 import type { CharacterKit } from './kit';
 import { holesInSkin } from './piercedSkin';
@@ -18,6 +19,8 @@ export interface SkinLook {
   hairColour: string;
   /** How thickly hair roots show on the scalp. */
   roots: number;
+  /** The style whose hairline and partings show on the scalp (one of COILY_STYLES), if it has its own. */
+  scalp: string | null;
   /** How much blood shows in the cheeks, nose and ears. */
   flush: number;
   freckles: number;
@@ -81,6 +84,7 @@ export const skinLook = (kit: CharacterKit, recipe: CharacterRecipe, positions: 
   old: Math.max(oldShare(recipe), share(recipe.skin.lines)),
   hairColour: recipe.hairColour,
   roots: recipe.hair ? ROOTS_UNDER_HAIR : ROOTS_SHAVEN,
+  scalp: coilyStyle(recipe.hair)?.id ?? null,
   flush: recipe.skin.redness,
   freckles: recipe.skin.freckles,
   moles: recipe.skin.moles,
