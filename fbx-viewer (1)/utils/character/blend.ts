@@ -54,6 +54,7 @@ export const blendRecipes = (kit: CharacterKit, from: CharacterRecipe, to: Chara
   if (over && part === 'person') next.marks = to.marks;
   if (part !== 'body') {
     next.skinTone = between(from.skinTone, to.skinTone, share);
+    next.sway = between(from.sway, to.sway, share);
     if (over) {
       next.eyeColour = to.eyeColour;
       next.brows = to.brows;

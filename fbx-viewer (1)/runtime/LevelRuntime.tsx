@@ -84,6 +84,7 @@ import { LocalPlayerReplicator, RemotePlayers } from './net/RemotePlayers';
 import type { ComponentDefinition } from './components/types';
 import { ScriptRuntime } from './scripting/ScriptRuntime';
 import { CookedPictureLod } from './materials/CookedPictureLod';
+import { useModelSwing } from './useModelSwing';
 import type { GameContent, LevelRuntimeProps, PlayerStart, RuntimeHost, RuntimeLevel, RuntimeSaveState, SaveGameData } from './types';
 
 type Vec3 = [number, number, number];
@@ -422,6 +423,7 @@ const LevelObjectNode: React.FC<{ object: LevelObject; plan: LevelRenderPlan; mo
             return null;
         }
     }, [model]);
+    useModelSwing(meshes);
     // The object's own material values, worn by instances of its model's materials (materialInstances.ts).
     const materialValues = object.materialOverrides;
     useLayoutEffect(() => (meshes ? applyMaterialInstances(meshes, materialValues) : undefined), [meshes, materialValues]);

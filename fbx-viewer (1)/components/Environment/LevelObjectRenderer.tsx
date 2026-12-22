@@ -5,6 +5,7 @@ import { Billboard, Html } from '@react-three/drei';
 import { MusicIcon, SkullIcon, SunIcon } from '../UI/Icons';
 import { LoadedModelData, LevelObject } from '../../types';
 import { getComponentDefinition } from '../../runtime/components/registry';
+import { useModelSwing } from '../../runtime/useModelSwing';
 import { cloneCharacterModel } from '../../utils/mountedParts';
 import { applyMaterialInstances } from '../../utils/materialInstances';
 
@@ -86,6 +87,8 @@ export const LevelObjectRenderer = forwardRef<THREE.Group, LevelObjectRendererPr
         });
         return c;
     }, [isGizmo, model, data.id, castShadow, receiveShadow]);
+
+    useModelSwing(clone);
 
     // The object's own material values: its copy wears instances of the model's materials carrying them
     // (materialInstances.ts), made again when the model's own overrides change.

@@ -6,8 +6,9 @@ import { DEFAULT_MACROS, ageInYears, ageSetting, isOneWay, type BodyMacros } fro
 import { FACE_MOVEMENTS, FACE_PARTS } from '../../utils/character/faceMovements';
 import type { CharacterKit, KitItemKind, KitItemSlot, KitSlider } from '../../utils/character/kit';
 import { hairPicture } from '../../utils/character/loadKit';
-import { wearing, type CharacterRecipe, type RecipeItemKey } from '../../utils/character/recipe';
+import { NATURAL_SWAY, wearing, type CharacterRecipe, type RecipeItemKey } from '../../utils/character/recipe';
 import { EYE_COLOURS, irisColours } from '../../utils/character/skin';
+import { swingingHair } from '../../utils/character/softParts';
 import { ItemPicker, SettingGroup, SettingRow, type PickerChoice } from './controls';
 import { ClothColours } from './ClothSettings';
 import { FacialHair, FollowingColour, MakeupGroup } from './LookSettings';
@@ -23,6 +24,7 @@ const WEIGHT_WORDS: FiveWords = ['Very thin', 'Thin', 'Average', 'Heavy', 'Very 
 const MUSCLE_WORDS: FiveWords = ['Very soft', 'Soft', 'Average', 'Toned', 'Very muscular'];
 const PROPORTION_WORDS: FiveWords = ['Far from ideal', 'Less ideal', 'Average', 'More ideal', 'Ideal'];
 const CUP_WORDS: FiveWords = ['Very small', 'Small', 'Average', 'Large', 'Very large'];
+const SWING_WORDS: FiveWords = ['Stiff', 'Firm', 'Natural', 'Loose', 'Very loose'];
 const FIRMNESS_WORDS: FiveWords = ['Very soft', 'Soft', 'Average', 'Firm', 'Very firm'];
 
 const ANCESTRIES = [
@@ -354,6 +356,21 @@ export const CharacterSettings: React.FC<CharacterSettingsProps> = ({ kit, recip
           <h4 className="mb-1 mt-2 text-2xs text-ink-3">Coils, braids and locs</h4>
           <ItemPicker label="Coils, braids and locs" choices={hairStyles(true)} value={recipe.hair} onChange={(id) => setItem('hair', id)} captions />
         </Section>
+        {swingingHair(recipe.hair) && (
+          <Section title="Movement">
+            <SettingRow
+              label="Swing"
+              hint="How freely it moves as the character does. Have them walk or run to see it"
+              value={recipe.sway}
+              min={0}
+              max={1}
+              shown={band(recipe.sway, SWING_WORDS)}
+              changed={recipe.sway !== NATURAL_SWAY}
+              onChange={(sway) => onChange({ ...recipe, sway })}
+              onReset={() => onChange({ ...recipe, sway: NATURAL_SWAY })}
+            />
+          </Section>
+        )}
         <Section title="Colour">
           <div className="flex items-center gap-2">
             <ColourField value={recipe.hairColour} onChange={(hairColour) => onChange({ ...recipe, hairColour: hairColour.toLowerCase() })} label="Hair colour" showHex />

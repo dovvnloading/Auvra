@@ -232,8 +232,9 @@ export const StageActor: React.FC<StageActorProps> = ({ figure, doing, face, liv
     moving ||= gaze[0] !== wanted[0] || gaze[1] !== wanted[1];
     acting.gaze = gaze;
 
-    figure.act({ pose: pose as PoseMix, still, face: blinking(together(acting.face, moved, 1), lids), gaze });
-    if (moving) invalidate();
+    figure.act({ pose: pose as PoseMix, still, face: blinking(together(acting.face, moved, 1), lids), gaze, passed: { seconds: passed, pace } });
+    // What is loose on it goes on swinging after it has stopped.
+    if (moving || figure.swings) invalidate();
   });
   return null;
 };

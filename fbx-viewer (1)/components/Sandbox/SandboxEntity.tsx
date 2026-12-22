@@ -17,6 +17,7 @@ import { ownClipsFirst } from '../../utils/animationBinding';
 import { generatedMuzzleSocketName, weaponMoveClips, weaponPlacements, type WeaponPose } from '../../runtime/weapons';
 import { weaponMuzzleSocket } from '../../runtime/weaponMuzzle';
 import { supportRotationFromClip } from '../../runtime/weaponFit';
+import { useModelSwing } from '../../runtime/useModelSwing';
 import { useMeshLod } from '../Scene/useMeshLod';
 import { weaponLocomotionGraph } from '../AnimationGraph/utils/clipMatching';
 
@@ -330,6 +331,8 @@ export const SandboxEntity = forwardRef<SandboxEntityHandle, SandboxEntityProps>
             onDespawnRef.current?.();
         }
     });
+
+    useModelSwing(model.object);
 
     // --- Physics / Gameplay Interface ---
 

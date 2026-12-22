@@ -38,8 +38,14 @@ const seatFacing = (at: Vector, out: Vector): Seat => {
 };
 const flipped = ([x, y, z]: Vector): Vector => [-x, -y, -z];
 
-/** What one piece is made with: where its parts go, what of, and what holds them. */
-interface Work { into: Fittings; metal: number; stone: number; heldBy: number }
+/**
+ * A part of a piece that hangs free, by its vertices: from the first to before the last. Where it hangs from, where it
+ * bends if it does and where it ends are as far as those are from its first vertex.
+ */
+export interface LooseJewel { id: PiercingId; from: number; to: number; places: readonly Vector[] }
+
+/** What one piece is made with: where its parts go, what of, what holds them, and what is told of its parts that hang free. */
+interface Work { into: Fittings; metal: number; stone: number; heldBy: number; free: (from: number, places: readonly Vector[]) => void }
 
 /** Turns outlines about the way out of a seat: each a run of places by how far from the middle and how high, smooth along itself and sharp where one ends. */
 const turn = ({ into, metal, heldBy }: Work, seat: Seat, runs: readonly (readonly Flat2[])[], sides = 16): void => {
@@ -181,11 +187,17 @@ const hanging = (work: Work, place: PiercedPlace, piercing: Piercing, sizes: Pie
   const { out } = place.front;
   const facing = unit([out[0], 0, out[2]]);
   const reach = sizes.end * MM * 1.35;
-  const foot = chain(work, plus(onRound(round, 0), [0, 1, 0], thin * MM), facing, 2 + Math.round(piercing.size * 9), 0.0135 * scale);
+  const first = work.into.heldBy.length;
+  const links = 2 + Math.round(piercing.size * 9);
+  const top = plus(onRound(round, 0), [0, 1, 0], thin * MM);
+  const foot = chain(work, top, facing, links, 0.0135 * scale);
+  /** All below the ring hangs from it: its chain, which bends if it is long, and what is at the end. */
+  const hang = (end: number) => work.free(first, [top, ...(links > 4 ? [plus(top, minus(foot, top), 0.5)] : []), foot, plus(foot, [0, -1, 0], end)]);
   if (piercing.jewel === 'drop') {
     const middle = plus(foot, [0, 1, 0], -reach * 1.35);
     stone(work, seatFacing(plus(middle, facing, -reach * 0.3), facing), piercing.cut, reach);
     ball(work, plus(foot, [0, 1, 0], -reach * 0.02), 0.009 * scale);
+    hang(reach * 2.4);
     return;
   }
   // Of round bars with a bead on each end: something of the light runs along them however it hangs, where a flat one would mirror one thing.
@@ -197,6 +209,7 @@ const hanging = (work: Work, place: PiercedPlace, piercing: Piercing, sizes: Pie
     wire(work, [from, plus(from, minus(to, from), 0.5), to], bar, () => work.heldBy);
     for (const tip of [from, to]) ball(work, tip, bar * 1.45);
   }
+  hang(tall * 2);
 };
 
 /** A plug or a tunnel in a stretched lobe: a rim over the skin's edge in front and one behind, and what joins them. */
@@ -240,9 +253,12 @@ const pierce = (work: Work, place: PiercedPlace, piercing: Piercing, tunnel: Tun
   else if (jewel === 'hoop' || jewel === 'bead' || jewel === 'horseshoe') {
     const round = roundThrough(place, piercing, sizes, site.scale);
     const bead = sizes.wire * MM * 2.1 + 0.002;
+    const first = work.into.heldBy.length;
     ringOf(work, round, sizes.wire, jewel === 'horseshoe' ? Math.min(60, 24 + (bead / round.radius) * 40) : 0);
     if (jewel === 'bead') ball(work, onRound(round, 0), bead);
     if (jewel === 'horseshoe') for (const side of [-1, 1]) ball(work, onRound(round, side * Math.min(60, 24 + (bead / round.radius) * 40)), bead * 1.05);
+    // A ring in a lobe hangs from its hole; elsewhere the skin is too stiff, or too close all round, for one to swing.
+    if (place.spot.site.id.startsWith('lobe')) work.free(first, [onRound(round, 180), onRound(round, 0)]);
   } else if (site.other && back) {
     const far = { ...work, heldBy: farEnd };
     if (site.bare) {
@@ -292,7 +308,9 @@ const tongueEnds = (kit: CharacterKit, positions: Float32Array): (PiercedEnd & {
 };
 
 /** Which piercing each vertex of the jewellery made is a part of. */
-const pieces = new WeakMap<KitItem, { ids: readonly PiercingId[]; of: Uint16Array }>();
+const pieces = new WeakMap<KitItem, { ids: readonly PiercingId[]; of: Uint16Array; loose: readonly LooseJewel[] }>();
+/** The parts of some jewellery that hang free. */
+export const looseJewels = (item: KitItem): readonly LooseJewel[] => pieces.get(item)?.loose ?? [];
 /** The piercing a vertex of some jewellery is a part of. */
 export const pieceAt = (item: KitItem, vertex: number): PiercingId | null => {
   const known = pieces.get(item);
@@ -332,8 +350,13 @@ export const jewelleryOf = (kit: CharacterKit, worn: Piercings, positions: Float
   const holds: Hold[] = [];
   const hold = ({ on, at }: PiercedEnd): number => holds.push({ vertices: on.vertices, shares: on.shares, at }) - 1;
   const pieceOf: number[] = [];
+  const loose: LooseJewel[] = [];
   for (const [at, { piercing, place, ends, spot }] of worked.entries()) {
-    const work = { into, metal: finishOf(piercing.finish), stone: FIRST_STONE + Math.max(0, colours.indexOf(piercing.stone)) };
+    const free: Work['free'] = (from, places) => {
+      const first = readAt(into.places, from * 3);
+      loose.push({ id: spot.id, from, to: into.heldBy.length, places: places.map((place) => minus(place, first)) });
+    };
+    const work = { into, metal: finishOf(piercing.finish), stone: FIRST_STONE + Math.max(0, colours.indexOf(piercing.stone)), free };
     if (ends) {
       const sizes = sizesOf(spot.site, piercing);
       ends.forEach((one, at) => end({ ...work, heldBy: holds.push(one.hold) - 1 }, one, at ? { ...piercing, jewel: 'ball' } : piercing, sizes));
@@ -362,7 +385,7 @@ export const jewelleryOf = (kit: CharacterKit, worn: Piercings, positions: Float
       surface: { corners: Uint16Array.from({ length: count }, (_, at) => at), uvs: Float32Array.from(into.uvs), triangles: Uint16Array.from(into.triangles) },
       hiddenRuns: null, offSkin: null, underCloth: null, thumbUrl: null, material: { mode: 'opaque' },
     };
-    pieces.set(item, { ids: worked.map(({ spot }) => spot.id), of: Uint16Array.from(pieceOf) });
+    pieces.set(item, { ids: worked.map(({ spot }) => spot.id), of: Uint16Array.from(pieceOf), loose });
   }
   made.set(kit, { key, item });
   return item;
