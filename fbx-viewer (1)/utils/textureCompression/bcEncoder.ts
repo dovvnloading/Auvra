@@ -261,7 +261,7 @@ const fillFaint = (level: Uint8Array, width: number, height: number, smaller: Ui
 
 /** The mip chain of an image with alpha, as BC3. All levels are made before any is compressed, as each is filled from the one below. */
 const compressAlphaChain = (rgba: Uint8Array | Uint8ClampedArray, width: number, height: number, srgb: boolean): CompressedLevel[] => {
-    const levels = [{ data: new Uint8Array(rgba), width, height }];
+    const levels: CompressedLevel[] = [{ data: new Uint8Array(rgba), width, height }];
     for (let last = levels[0]; last.width > 1 || last.height > 1; last = levels[levels.length - 1]) {
         levels.push(halveImage(last.data, last.width, last.height, srgb));
     }
