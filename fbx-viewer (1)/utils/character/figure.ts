@@ -778,7 +778,7 @@ export class CharacterFigure {
       while (!this.disposed && this.recipe) {
         const eyes = eyeLook(this.recipe);
         const eyesKey = JSON.stringify(eyes);
-        const look = skinLook(this.kit, this.recipe);
+        const look = skinLook(this.kit, this.recipe, this.shaper.positions);
         const { hairColour, teeth } = this.recipe;
         const teethPicture = SKIN_PICTURES.find((candidate) => this.paintedTeeth.get(candidate) !== teethPictureKey(teeth, candidate));
         const hair = this.hairToPaint(hairColour);

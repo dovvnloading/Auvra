@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { gunzipSync } from 'node:zlib';
 import { beforeAll, describe, expect, it } from 'vitest';
+import { BodyShaper } from '../../utils/character/body';
 import { fitItem } from '../../utils/character/fit';
 import { jewelleryOf, jewelleryPictures, pieceAt } from '../../utils/character/jewellery';
 import { CharacterKit } from '../../utils/character/kit';
@@ -115,14 +116,29 @@ describe('piercings on a body', () => {
   });
 
   it('leave a hole each end, also with nothing in them, and none in a tongue', () => {
-    const holes = (id: string, jewel: 'empty' | 'ball') => holesInSkin(kit, withPiercing(NO_PIERCINGS, [id], { jewel }));
+    const holes = (id: string, jewel: 'empty' | 'ball' | 'tunnel') => holesInSkin(kit, withPiercing(NO_PIERCINGS, [id], { jewel }), kit.basePositions);
     // In front of the lobe and behind it, eight numbers each.
     expect(holes('lobe-l', 'empty')).toHaveLength(16);
     expect(holes('lobe-l', 'ball')).toHaveLength(16);
+    // One bar through both rims of the ear, and a lobe seen through.
+    expect(holes('industrial-l', 'ball')).toHaveLength(32);
+    expect(holes('lobe-l', 'tunnel')).toHaveLength(8);
     expect(holes('tongue', 'ball')).toHaveLength(0);
     const everywhere = withPiercing(NO_PIERCINGS, PIERCING_SPOTS.map(({ id }) => id), {});
-    expect(holesInSkin(kit, everywhere).length).toBeLessThanOrEqual(MOST_HOLES * 8);
+    expect(holesInSkin(kit, everywhere, kit.basePositions).length).toBeLessThanOrEqual(MOST_HOLES * 8);
     expect(jewelleryOf(kit, everywhere, kit.basePositions, null)!.vertexCount).toBeLessThan(65536);
+  });
+
+  it('put an industrial bar through both rims of every ready-made ear', () => {
+    const people = JSON.parse(readFileSync(resolve(__dirname, '../../data/character/people/people.json')).toString()) as { name: string; recipe: unknown }[];
+    const shaper = new BodyShaper(kit);
+    const worn = withPiercing(NO_PIERCINGS, ['industrial-l', 'industrial-r'], {});
+    for (const { name, recipe } of people) {
+      const { macros, details } = readRecipe(kit, recipe);
+      shaper.shape(macros, details);
+      // In, out into the hollow, in again and out, on each side.
+      expect(holesInSkin(kit, worn, shaper.positions), name).toHaveLength(64);
+    }
   });
 
   it('are wider the thicker what is worn, and drawn together with nothing in them', () => {

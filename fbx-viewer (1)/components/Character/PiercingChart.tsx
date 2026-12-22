@@ -1,5 +1,5 @@
 import React, { useId, useRef } from 'react';
-import { PIERCING_AREAS, areaOf, type PiercingArea, type PiercingId, type PiercingSpot, type Piercings } from '../../utils/character/piercings';
+import { FINISHES, PIERCING_AREAS, areaOf, type PiercingArea, type PiercingId, type PiercingSpot, type Piercings } from '../../utils/character/piercings';
 import { JewelDrawing } from './JewelDrawing';
 import type { PickHow } from './ToothChart';
 
@@ -18,11 +18,13 @@ const FACE = { at: [160, -10], scale: 0.545 } as const;
 const BODY = { at: [160, 6], scale: 1 } as const;
 
 const EAR_PLACES: Readonly<Record<string, Point>> = {
-  lobe: [190, 372], lobe2: [234, 372], lobe3: [274, 344], helix: [383, 230], helix2: [403, 158], helix3: [381, 82], forward: [192, 66], industrial: [232, 28],
+  lobe: [190, 372], lobe2: [234, 372], lobe3: [274, 344], helix: [383, 230], helix2: [403, 158], helix3: [381, 82], forward: [192, 66], industrial: [222, 24],
   rook: [296, 148], daith: [222, 188], tragus: [186, 250], conch: [286, 246],
 };
 /** Where the other end of an industrial bar is. */
-const BAR_END: Point = [392, 196];
+const BAR_END: Point = [412, 116];
+/** How much of the bar shows, in hundredths of it: a little outside, under the rim, across the hollow, under the rim, outside. */
+const BAR_SHOWN = '9 13 56 13 9';
 /** From the middle of the face. */
 const FACE_PLACES: Readonly<Record<string, Point>> = {
   nostril: [43, 236], nostril2: [35, 208], septum: [0, 262], bridge: [0, 122], brow: [124, 58], cheekbone: [118, 160],
@@ -210,8 +212,8 @@ export const PiercingChart: React.FC<PiercingChartProps> = ({ area, worn, tone, 
           >
             {site.id === 'industrial' && piercing && piercing.jewel !== 'empty' && (
               <>
-                <path d={`M${at.join(' ')}L${bar.join(' ')}`} stroke="rgb(0 0 0 / 0.6)" strokeWidth={3.2} strokeLinecap="round" />
-                <path d={`M${at.join(' ')}L${bar.join(' ')}`} stroke="#dfe2e6" strokeWidth={2} strokeLinecap="round" />
+                <path d={`M${at.join(' ')}L${bar.join(' ')}`} stroke="rgb(0 0 0 / 0.6)" strokeWidth={3.4} pathLength={100} strokeDasharray={BAR_SHOWN} />
+                <path d={`M${at.join(' ')}L${bar.join(' ')}`} stroke={FINISHES.find(({ id: finish }) => finish === piercing.finish)!.hex} strokeWidth={2} pathLength={100} strokeDasharray={BAR_SHOWN} />
                 <g transform={`translate(${bar.join(' ')}) scale(0.9)`}><JewelDrawing piercing={piercing} /></g>
               </>
             )}

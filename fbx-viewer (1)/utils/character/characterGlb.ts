@@ -416,7 +416,7 @@ export const buildCharacterGlb = async (kit: CharacterKit, recipe: CharacterReci
   const beardColour = recipe.beardColour ?? hairColour;
   let whiskers = { colour: 0, normal: 0 };
   try {
-    const look = skinLook(kit, recipe);
+    const look = skinLook(kit, recipe, positions);
     if (!(await painter.prepare(look))) throw new Error('The skin could not be painted.');
     for (const part of SKIN_PARTS) {
       const texture = async (picture: SkinPicture) => ({ index: addTexture(await jpegOf(painter.paint(look, part, picture), SKIN_QUALITY[picture])) });

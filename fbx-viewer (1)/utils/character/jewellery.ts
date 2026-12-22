@@ -196,19 +196,16 @@ const standsOut = ({ at, on }: PiercedEnd, out: Vector, reach: number, positions
   return most;
 };
 
-/** A plug or a tunnel in a stretched lobe: its two faces, one each side. */
-const plug = (work: Work, { front, back }: PiercedPlace, jewel: 'plug' | 'tunnel', { end: size }: PiercingSizes, positions: ArrayLike<number>): void => {
+/** A plug or a tunnel in a stretched lobe, as it is seen from in front, flat on the skin there. */
+const plug = (work: Work, { front }: PiercedPlace, jewel: 'plug' | 'tunnel', { end: size }: PiercingSizes, positions: ArrayLike<number>): void => {
   const reach = size * MM;
-  const through = back ? unit(plus(unit(minus(front.at, back.at)), plus(front.out, back.out, -1), 0.5)) : front.out;
-  for (const [side, out] of [[front, through], [back, flipped(through)]] as const) {
-    if (!side) continue;
-    const seat = seatFacing(plus(side.at, out, standsOut(side, out, reach * 0.9, positions) * 0.75), out);
-    const [inner, lip] = [reach * 0.86, reach + 0.006];
-    const rim: Flat2[] = [[lip, -0.014], [lip + 0.001, 0.001], [lip - 0.002, 0.007], [reach - 0.002, 0.01], [inner, 0.008]];
-    if (jewel === 'plug') turn(work, seat, [rim, [[inner, 0.008], [inner * 0.95, 0.0045], [inner * 0.5, 0.0058], [0, 0.0064]]], 32);
-    // What is seen through it is painted on the skin (skinShaders.ts).
-    else turn(work, seat, [rim, [[inner, 0.008], [inner - 0.002, 0.005], [inner - 0.002, -0.016]]], 32);
-  }
+  const { at, out } = front;
+  const seat = seatFacing(plus(at, out, standsOut(front, out, reach * 0.9, positions) * 0.75), out);
+  const [inner, lip] = [reach * 0.86, reach + 0.006];
+  const rim: Flat2[] = [[lip, -0.014], [lip + 0.001, 0.001], [lip - 0.002, 0.007], [reach - 0.002, 0.01], [inner, 0.008]];
+  if (jewel === 'plug') turn(work, seat, [rim, [[inner, 0.008], [inner * 0.95, 0.0045], [inner * 0.5, 0.0058], [0, 0.0064]]], 32);
+  // What is seen through it is painted on the skin (skinShaders.ts).
+  else turn(work, seat, [rim, [[inner, 0.008], [inner - 0.002, 0.005], [inner - 0.002, -0.016]]], 32);
 };
 
 const pierce = (work: Work, place: PiercedPlace, piercing: Piercing, positions: ArrayLike<number>, farEnd: number): void => {
@@ -228,9 +225,15 @@ const pierce = (work: Work, place: PiercedPlace, piercing: Piercing, positions: 
   } else if (site.other && back) {
     const far = { ...work, heldBy: farEnd };
     if (site.bare) {
-      // A straight bar, seen all the way: its ends stand out past the skin.
+      // One straight bar through the skin at both ends, with what is on each end resting on the skin outside: it goes in
+      // at a slant, so that sits further out along the bar than it would standing upright.
       const way = unit(minus(front.at, back.at));
-      const [from, to] = [plus(front.at, way, 0.03), plus(back.at, way, -0.03)];
+      const reach = sizes.end * MM;
+      const lift = (leans: number): number => {
+        const upright = Math.min(1, Math.max(0.7, leans));
+        return reach * (jewel === 'ball' ? 0.82 / upright - 0.86 : (0.85 * Math.sqrt(1 - upright * upright)) / upright);
+      };
+      const [from, to] = [plus(front.at, way, lift(dot(front.out, way))), plus(back.at, way, -lift(-dot(back.out, way)))];
       wire(work, [from, plus(from, minus(to, from), 0.5), to], sizes.wire * MM, (at) => (at === 2 ? farEnd : work.heldBy));
       end(work, { at: from, out: way }, piercing, sizes);
       end(far, { at: to, out: flipped(way) }, piercing, sizes);

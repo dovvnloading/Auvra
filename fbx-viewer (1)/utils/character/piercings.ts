@@ -73,7 +73,7 @@ export interface PiercingSite {
   edge: Vector;
   /** How far off the edge a ring here goes round is (decimetres), where that is not simply where the skin ends that way. */
   round?: number;
-  /** Whether what is worn shows between its two ends. */
+  /** Whether what is worn is one straight bar that shows between its two ends, and goes through the skin at each of them. */
   bare?: boolean;
   /** Skin and jewellery here are finer or coarser than elsewhere: what sizes are multiplied by. */
   scale: number;
@@ -91,14 +91,14 @@ const ENDS: readonly JewelId[] = [...STUDS, 'empty'];
 const DOWN: Vector = [0, -1, 0];
 
 export const PIERCING_SITES: readonly PiercingSite[] = [
-  { id: 'lobe', label: 'Lobe', region: 'ear', paired: true, place: [0.729, 6.932, 0.585], edge: DOWN, scale: 1, jewels: LOBE },
-  { id: 'lobe2', label: 'Second lobe', region: 'ear', paired: true, place: [0.744, 6.934, 0.542], edge: [0, -1, -0.4], scale: 0.85, jewels: ANY },
-  { id: 'lobe3', label: 'Third lobe', region: 'ear', paired: true, place: [0.757, 6.962, 0.5], edge: [0, -0.6, -0.8], scale: 0.75, jewels: ANY },
+  { id: 'lobe', label: 'Lobe', region: 'ear', paired: true, place: [0.729, 6.932, 0.585], into: [-0.33, -0.26, -0.91], edge: DOWN, scale: 1, jewels: LOBE },
+  { id: 'lobe2', label: 'Second lobe', region: 'ear', paired: true, place: [0.744, 6.934, 0.542], into: [-0.5, -0.2, -0.84], edge: [0, -1, -0.4], scale: 0.85, jewels: ANY },
+  { id: 'lobe3', label: 'Third lobe', region: 'ear', paired: true, place: [0.757, 6.962, 0.5], into: [-0.62, -0.2, -0.75], edge: [0, -0.6, -0.8], scale: 0.75, jewels: ANY },
   { id: 'helix', label: 'Lower helix', region: 'ear', paired: true, place: [0.827, 7.088, 0.388], edge: [0.1, -0.1, -1], scale: 0.8, jewels: RINGS_FIRST },
   { id: 'helix2', label: 'Middle helix', region: 'ear', paired: true, place: [0.857, 7.165, 0.368], edge: [0.1, 0.15, -1], scale: 0.8, jewels: RINGS_FIRST },
   { id: 'helix3', label: 'Upper helix', region: 'ear', paired: true, place: [0.876, 7.245, 0.39], edge: [0.1, 0.6, -0.8], scale: 0.8, jewels: RINGS_FIRST },
   { id: 'forward', label: 'Forward helix', region: 'ear', paired: true, place: [0.785, 7.288, 0.572], edge: [0.2, 0.5, 0.85], scale: 0.7, jewels: ANY },
-  { id: 'industrial', label: 'Industrial', region: 'ear', paired: true, place: [0.8, 7.31, 0.555], other: [0.842, 7.135, 0.378], edge: [1, 0, 0], bare: true, scale: 1, jewels: ENDS },
+  { id: 'industrial', label: 'Industrial', region: 'ear', paired: true, place: [0.78, 7.326, 0.565], other: [0.865, 7.22, 0.361], edge: [1, 0, 0], bare: true, scale: 1, jewels: ENDS },
   { id: 'rook', label: 'Rook', region: 'ear', paired: true, place: [0.785, 7.172, 0.483], other: [0.812, 7.215, 0.462], edge: [1, 0, 0.2], scale: 0.8, jewels: ANY },
   { id: 'daith', label: 'Daith', region: 'ear', paired: true, place: [0.742, 7.128, 0.554], edge: [0.3, -1, -0.5], round: 0.045, scale: 0.85, jewels: RINGS_FIRST },
   { id: 'tragus', label: 'Tragus', region: 'ear', paired: true, place: [0.744, 7.054, 0.592], edge: [0.3, 0, -1], scale: 0.8, jewels: ANY },

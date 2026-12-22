@@ -64,9 +64,8 @@ const sharesIn = (place: Vector, [a, b, c]: readonly [Vector, Vector, Vector]): 
   return [1 - second - third, second, third];
 };
 
-/** The place on the kit's body nearest to another. */
-const placeNear = (kit: CharacterKit, at: Vector, among: readonly Vector[]): SkinPlace => {
-  const base = kit.basePositions;
+/** The place on a body, the kit's own unless another is given, nearest to another. */
+const placeNear = (kit: CharacterKit, at: Vector, among: readonly Vector[], base: ArrayLike<number> = kit.basePositions): SkinPlace => {
   const near = among.filter((face) => Math.hypot(base[face[0] * 3] - at[0], base[face[0] * 3 + 1] - at[1], base[face[0] * 3 + 2] - at[2]) < ROUND);
   let found: { face: Vector; place: Vector; off: number } | null = null;
   for (const face of near) {
@@ -102,6 +101,25 @@ const endAt = (on: SkinPlace, positions: ArrayLike<number>): PiercedEnd => {
     if (dot(way, own) > 0) sum = plus(sum, way, share);
   }
   return { at, out: unit(plus(sum, own, 1e-9)), on };
+};
+
+/**
+ * Where a straight bar between two places on the skin goes through more of it on its way: out of the rim of an ear and
+ * into the other side of it. That depends on how the ear is shaped, so it is found on the body as it is.
+ */
+const placesBetween = (kit: CharacterKit, front: SkinPlace, back: SkinPlace, positions: ArrayLike<number>): SkinPlace[] => {
+  const [from, to] = [placeOnBody(front, positions), placeOnBody(back, positions)];
+  const way = unit(minus(to, from));
+  const long = Math.hypot(...minus(to, from));
+  const places: SkinPlace[] = [];
+  let gone = 0.004;
+  for (;;) {
+    const met = meets(plus(from, way, gone), way, front.near, positions);
+    if (!met || gone + met.far > long - 0.004) return places;
+    gone += met.far;
+    places.push(placeNear(kit, plus(from, way, gone), front.near, positions));
+    gone += 0.001;
+  }
 };
 
 const foundIn = new WeakMap<CharacterKit, Map<PiercingId, Found>>();
@@ -155,15 +173,19 @@ export const spotOnBody = (kit: CharacterKit, spot: PiercingSpot, positions: Arr
 export const MOST_HOLES = 64;
 
 /** Every hole in the skin as the painter wants it, eight numbers each: where it is on the kit's body (decimetres) and how wide; how far what sits on it reaches, how sore it is, how much longer than wide, and a number of its own. */
-export const holesInSkin = (kit: CharacterKit, worn: Piercings): number[] => Object.keys(worn).flatMap((id, at) => {
+export const holesInSkin = (kit: CharacterKit, worn: Piercings, positions: ArrayLike<number>): number[] => Object.keys(worn).flatMap((id, at) => {
   const spot = spotOf(id);
   if (!spot || spot.site.region === 'tongue') return [];
   const { front, back } = findPlaces(kit, spot);
+  const { bare } = spot.site;
   const { jewel, fresh } = worn[id];
-  const { hole, foot, behind } = sizesOf(spot.site, worn[id]);
+  const { hole, foot, behind, wire } = sizesOf(spot.site, worn[id]);
   // Weight draws the hole in a lobe out downwards.
   const slit = jewel === 'plug' || jewel === 'tunnel' ? 2 : spot.site.edge[1] < -0.9 && spot.site.region === 'ear' ? 1 : 0;
-  return [front, back].flatMap((place, end) => (place
-    ? [...placeOnBody(place, kit.basePositions), hole, end && !spot.site.other ? behind : foot, fresh, slit, (at * 7 + end * 3) % 50]
+  // One stretched open is seen through from in front; behind, it is lost in the fold where the ear meets the head.
+  const ends = slit === 2 ? [front] : [front, back, ...(bare && back ? placesBetween(kit, front, back, positions) : [])];
+  return ends.flatMap((place, end) => (place
+    // To a tenth of a millimetre, so that the skin is not painted again for less.
+    ? [...placeOnBody(place, kit.basePositions).map((value) => Math.round(value * 1000) / 1000), hole, bare ? foot && wire : end && !spot.site.other ? behind : foot, fresh, slit, (at * 7 + end * 3) % 50]
     : []));
 }).slice(0, MOST_HOLES * 8);
