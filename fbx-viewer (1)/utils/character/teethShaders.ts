@@ -178,7 +178,7 @@ const vec3 SILVER = vec3(0.86, 0.87, 0.88);
 const vec3 ROSE = vec3(0.93, 0.5, 0.36);
 const vec3 AMALGAM = vec3(0.4, 0.41, 0.43);
 /** Polished metal shows what is before it, and before a mouth there is often nothing: some of its colour is its own. */
-const float METAL_SHARE = 0.72;
+const float METAL_SHARE = 0.86;
 `;
 
 export const TEETH_COLOUR_FRAGMENT = /* glsl */ `${HEAD}${INPUTS}${TOOLS}${TOOTH}${METALS}
@@ -275,7 +275,7 @@ void main() {
   float set = smoothstep(0.4, 0.8, filling());
   float metal = smoothstep(0.4, 0.8, capped());
   rough = mix(rough, worked(6.0) ? 0.2 : 0.36, set);
-  rough = mix(rough, 0.24 + 0.1 * clouds(at * 0.9), metal);
+  rough = mix(rough, 0.29 + 0.08 * clouds(at * 0.9), metal);
   float open = mix(0.55, 1.0, smoothstep(-0.08, 0.14, shows)) * (1.0 - 0.35 * beside());
   result = vec4(open, rough, METAL_SHARE * max(set, metal), 1.0);
 }`;
@@ -298,7 +298,7 @@ void main() {
   vec2 within = fract(cell);
   bool gem = swatch && which >= ${SWATCH.gems} && which < ${SWATCH.gems + TEETH.length};
   if (kind > 1.5) {
-    result = !swatch ? vec4(1.0, 0.4, 0.0, 1.0) : gem ? vec4(1.0, 0.08, 0.15, 1.0) : which == ${SWATCH.band} ? vec4(1.0, 0.35, 0.0, 1.0) : vec4(1.0, 0.24, METAL_SHARE, 1.0);
+    result = !swatch ? vec4(1.0, 0.4, 0.0, 1.0) : gem ? vec4(1.0, 0.08, 0.15, 1.0) : which == ${SWATCH.band} ? vec4(1.0, 0.35, 0.0, 1.0) : vec4(1.0, 0.3, METAL_SHARE, 1.0);
     return;
   }
   if (kind > 0.5) {
