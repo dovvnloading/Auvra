@@ -131,12 +131,15 @@ const placesBetween = (kit: CharacterKit, front: SkinPlace, back: SkinPlace, pos
   }
 };
 
+/** Where a plane crosses the side of a triangle between two vertices, the lower number first. */
+interface Cut { a: number; b: number; at: Vector }
+
 /** The rim of skin between both ends of a hole, followed over its edge where a ring's plane cuts it. */
 const rimBetween = (front: PiercedEnd, back: PiercedEnd, edge: Vector, positions: ArrayLike<number>): Vector[] => {
   const across = unit(cross(edge, minus(front.at, back.at)));
   const off = (vertex: number): number => dot(minus(readAt(positions, vertex * 3), front.at), across) || 1e-9;
   /** Where the plane cuts the sides of a triangle. */
-  const cutsOf = (face: Vector): { a: number; b: number; at: Vector }[] => face.flatMap((a, corner) => {
+  const cutsOf = (face: Vector): Cut[] => face.flatMap((a, corner) => {
     const b = face[(corner + 1) % 3];
     const [from, to] = [off(a), off(b)];
     if (from * to > 0) return [];
@@ -144,13 +147,13 @@ const rimBetween = (front: PiercedEnd, back: PiercedEnd, edge: Vector, positions
   });
   // It sets out both ways from the hole; the other one leads away over the head.
   const ways = cutsOf(front.on.vertices).map((start): Vector[] => {
-    let cut: typeof start | undefined = start;
+    let cut: Cut | undefined = start;
     const rim: Vector[] = [];
     const seen = new Set([front.on.vertices]);
     while (cut && rim.length < 120) {
       rim.push(cut.at);
-      const { a, b }: typeof start = cut;
-      const next = front.on.near.find((other) => !seen.has(other) && other.includes(a) && other.includes(b));
+      const { a, b }: Cut = cut;
+      const next: Vector | undefined = front.on.near.find((other) => !seen.has(other) && other.includes(a) && other.includes(b));
       if (!next) return [];
       if (next === back.on.vertices) return rim;
       seen.add(next);
