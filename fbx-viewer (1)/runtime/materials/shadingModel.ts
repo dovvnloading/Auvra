@@ -27,7 +27,7 @@ export const SKIN_LIGHT = {
     /** How far each colour goes by the skin's shape rather than by its pores and lines. */
     smooth: [0.75, 0.4, 0.2],
     /** What occlusion is raised to, by colour. */
-    crease: [0.62, 0.88, 1],
+    crease: [0.75, 0.92, 1],
 } as const;
 
 export const HAIR_LIGHT = {

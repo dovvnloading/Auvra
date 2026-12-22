@@ -233,9 +233,12 @@ in float vOpenness;
 uniform sampler2D relief;
 uniform vec4 window;
 out vec4 result;
+${TOOLS}
 void main() {
   vec4 here = texture(relief, (vUv - window.xy) / window.zw);
   float open = pow(clamp(vOpenness * 1.08, 0.0, 1.0), 1.7);
+  // Light goes through lips, so they are never as dark where they meet as their shape alone would have them.
+  open = mix(open, 0.35 + 0.65 * open, lipShare(vPlace));
   result = vec4(open * (1.0 - 0.35 * here.b), here.g, 0.0, 1.0);
 }`;
 
@@ -398,7 +401,70 @@ void main() {
   vec3 fine = texture(strands, vUv).rgb;
   float edge = 1.0 - smoothstep(0.6, 0.98, around);
   float kept = smoothstep(0.32, 0.6, here + edge * (0.35 * (fine.r - 0.5) + 0.45 * (fine.g - 0.5)));
+  // Hair too thin to be a sheet is left to the locks growing there.
+  kept *= smoothstep(0.3, 0.6, textureLod(cover, vUv, 5.0).r);
   result = vec4(vec3(mix(here, kept * smoothstep(0.02, 0.2, here), step(0.02, edge))), 1.0);
+}`;
+
+/**
+ * The tufts locks of hair wear (hairLocks.ts), side by side, roots at the top: thick ones, then two thin ones, then a few
+ * stray hairs. Every strand is drawn on its own: it starts and ends where it likes, and leans in toward the others. The
+ * upper half of the picture has them straight, the lower half in coils.
+ */
+export const TUFTS_FRAGMENT = /* glsl */ `${HEAD}
+in vec2 vUv;
+uniform vec3 colour;
+uniform float tufts;
+/** 0 its colour, 1 which way it faces, 2 how much is there. */
+uniform float kind;
+out vec4 result;
+${TOOLS}
+vec4 ofStrand(float tuft, float strand) { return vec4(chance(vec3(tuft, strand, 7.0)), chance(vec3(strand, tuft, 13.0)).x); }
+void main() {
+  float at = vUv.x * tufts;
+  float tuft = floor(at);
+  float x = fract(at);
+  float y = fract(vUv.y * 2.0);
+  bool coiled = vUv.y > 0.5;
+  bool thin = tuft > 4.5;
+  bool stray = tuft > 6.5;
+  int strands = stray ? 5 : thin ? 15 : coiled ? 30 : 44;
+  float cover = 0.0;
+  float light = 1.0;
+  float lean = 0.0;
+  for (int strand = 0; strand < strands; strand += 1) {
+    vec4 one = ofStrand(tuft, float(strand));
+    vec4 two = ofStrand(tuft + 64.0, float(strand));
+    // A lock is thickest in the middle, and its strands draw together toward its end.
+    float from = 0.5 + (one.x - 0.5) * (0.72 + 0.2 * one.y);
+    float gather = stray ? -0.15 : (0.35 + 0.4 * two.x) * smoothstep(0.25, 1.0, y);
+    float middle = mix(from, 0.5 + 0.12 * (two.y - 0.5), gather);
+    middle += (stray ? 0.05 : 0.018) * sin(y * (3.0 + 6.0 * two.z) + 6.283 * two.w) * smoothstep(0.0, 0.3, y);
+    float turned = 0.0;
+    float slant = 1.0;
+    if (coiled) {
+      float turns = 6.283 * (3.5 + 3.5 * two.z);
+      float reach = (0.06 + 0.1 * two.x) * smoothstep(0.0, 0.12, y);
+      turned = cos(y * turns + 6.283 * one.y);
+      middle = mix(from, middle, 0.4) + reach * sin(y * turns + 6.283 * one.y);
+      // A strand crossing the picture slantwise is as thick as one running down it.
+      slant = sqrt(1.0 + pow(reach * turns * turned * 0.5, 2.0));
+    }
+    float starts = 0.2 * one.z * one.z;
+    float ends = 1.0 - (stray ? 0.25 : 0.55) * one.w * one.w * one.w - 0.02;
+    float width = (stray ? 0.011 : mix(0.011, 0.022, two.w)) * (1.0 - 0.65 * smoothstep(ends - 0.4, ends, y));
+    float away = (x - middle) / (width * slant);
+    float there = (1.0 - smoothstep(0.65, 1.0, abs(away))) * smoothstep(starts, starts + 0.08, y) * (1.0 - smoothstep(ends - 0.06, ends, y));
+    if (there <= 0.0) continue;
+    light = mix(light, (0.5 + 1.0 * two.y * two.y) * (1.0 + 0.35 * turned), there);
+    lean = mix(lean, clamp(away, -1.0, 1.0), there);
+    cover = max(cover, there);
+  }
+  // No strand reaches the edges of its own tuft, or it would show in the next.
+  cover *= smoothstep(0.0, 0.03, x) * smoothstep(0.0, 0.03, 1.0 - x);
+  if (kind < 0.5) result = vec4(toSrgb(colour * light * mix(0.8, 1.0, smoothstep(0.0, 0.3, y)) * mix(1.0, 1.12, smoothstep(0.6, 1.0, y))), 1.0);
+  else if (kind < 1.5) result = vec4(normalize(vec3(lean * 0.75, 0.0, 1.0)) * 0.5 + 0.5, 1.0);
+  else result = vec4(vec3(cover), 1.0);
 }`;
 
 /** The same change of colour where no body is drawn, so nothing else bleeds in at the edges. */

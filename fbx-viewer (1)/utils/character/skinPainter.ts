@@ -1,7 +1,8 @@
+import { TUFTS } from './hairLocks';
 import type { CharacterKit, KitItem } from './kit';
 import { irisColours, type EyeLook, type SkinLook } from './skin';
 import { EYE_MIDDLES, IRIS_SIZE } from './surface';
-import { COLOUR_FRAGMENT, COPY_FRAGMENT, EYES_FRAGMENT, FILL_VERTEX, FLAT_BODY_VERTEX, HAIR_COLOUR_FRAGMENT, HAIR_COVER_FRAGMENT, HAIR_NORMAL_FRAGMENT, NORMAL_FRAGMENT, RELIEF_FRAGMENT, SPARE_FRAGMENT, STRANDS_FRAGMENT, STRANDS_START_FRAGMENT, SURFACE_FRAGMENT } from './skinShaders';
+import { COLOUR_FRAGMENT, COPY_FRAGMENT, EYES_FRAGMENT, FILL_VERTEX, FLAT_BODY_VERTEX, HAIR_COLOUR_FRAGMENT, HAIR_COVER_FRAGMENT, HAIR_NORMAL_FRAGMENT, NORMAL_FRAGMENT, RELIEF_FRAGMENT, SPARE_FRAGMENT, STRANDS_FRAGMENT, STRANDS_START_FRAGMENT, SURFACE_FRAGMENT, TUFTS_FRAGMENT } from './skinShaders';
 
 /**
  * THE SKIN AND EYE PAINTER
@@ -30,6 +31,7 @@ export const SKIN_WINDOWS: Readonly<Record<SkinPart, readonly [number, number, n
 const PICTURE_SIZES: Readonly<Record<SkinPicture, number>> = { colour: 2048, normal: 2048, surface: 1024 };
 const EYES_SIZE = 1024;
 const HAIR_SIZE = 2048;
+const TUFTS_SIZE = 1024;
 
 export type HairPicture = 'colour' | 'normal' | 'cover';
 export const HAIR_PICTURES: readonly HairPicture[] = ['colour', 'normal', 'cover'];
@@ -390,6 +392,15 @@ export class SkinPainter {
       shade, strands, cover, window: SKIN_WINDOWS.body, rows: -1,
       ...(picture === 'colour' ? { colour: linear(colour), mean: this.kit.hairShadeMean } : {}),
     });
+    bench.fill();
+    return canvas;
+  }
+
+  /** Paints one of the pictures of the tufts every lock of hair wears; the canvas is the painter's own, as with `paint`. */
+  paintTufts(picture: HairPicture, colour: string): OffscreenCanvas {
+    const bench = this.start();
+    const canvas = this.sized(bench, TUFTS_SIZE);
+    bench.use(FILL_VERTEX, TUFTS_FRAGMENT, { window: SKIN_WINDOWS.body, rows: -1, colour: linear(colour), tufts: TUFTS, kind: HAIR_PICTURES.indexOf(picture) });
     bench.fill();
     return canvas;
   }

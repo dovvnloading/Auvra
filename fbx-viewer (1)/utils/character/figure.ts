@@ -2,10 +2,11 @@ import * as THREE from 'three';
 import { setShadingModel } from '../../runtime/materials/shadingModel';
 import { BodyShaper, addExpression } from './body';
 import { coveredBodyVertices, fitItem } from './fit';
+import { growHairLocks, placeHairLocks, readStrandField, roomForLocks, type HairLocks, type PlacedLocks } from './hairLocks';
 import type { CharacterKit, KitItem, KitSurface } from './kit';
 import { wornItemIds, type CharacterRecipe } from './recipe';
 import { KIT_METRES } from './skeleton';
-import { EYES, HAIR_DRAWN_OUT, HAIR_SPECULAR, TEETH_SHADE, hairHighlight, roughnessOf } from './looks';
+import { EYES, HAIR_DRAWN_OUT, HAIR_SPECULAR, HAIR_UNDER_SHADE, TEETH_SHADE, hairHighlight, roughnessOf } from './looks';
 import { eyeLook, skinLook } from './skin';
 import { HAIR_PICTURES, SKIN_PARTS, SKIN_PICTURES, SKIN_WINDOWS, SkinPainter, isFaceTriangle, skinPictureKey, type HairPicture, type SkinPart, type SkinPicture } from './skinPainter';
 import { cornerTangents, domeEyeNormals, vertexNormals } from './surface';
@@ -31,9 +32,10 @@ interface SurfaceOptions {
  */
 class SurfaceGeometry {
   readonly geometry = new THREE.BufferGeometry();
+  /** Each vertex's normal, as last placed. */
+  readonly normals: Float32Array;
   private readonly surface: KitSurface;
   private readonly vertexCount: number;
-  private readonly normals: Float32Array;
   private readonly position: THREE.BufferAttribute;
   private readonly normal: THREE.BufferAttribute;
   private readonly index: THREE.BufferAttribute;
@@ -99,7 +101,7 @@ class SurfaceGeometry {
     this.geometry.computeBoundingBox();
   }
 
-  /** Draws only the triangles none of whose vertices `hidden` marks (all of them without it). */
+  /** Draws only the triangles with a vertex `hidden` does not mark (all of them without it). */
   hide(hidden: Uint8Array | null): void {
     const { corners, triangles } = this.surface;
     const out = this.index.array as Uint16Array | Uint32Array;
@@ -112,7 +114,7 @@ class SurfaceGeometry {
         const a = triangles[at];
         const b = triangles[at + 1];
         const c = triangles[at + 2];
-        if (hidden && (hidden[corners[a]] || hidden[corners[b]] || hidden[corners[c]])) continue;
+        if (hidden && hidden[corners[a]] && hidden[corners[b]] && hidden[corners[c]]) continue;
         out[count] = a;
         out[count + 1] = b;
         out[count + 2] = c;
@@ -225,10 +227,91 @@ const partPictures = (item: KitItem): string[] => {
   return (strands ? [strands] : [texture, alpha, normal]).filter((name): name is string => Boolean(name));
 };
 
-/** A hair style's painted pictures, and the colour each was last painted in. */
+/** Hair's painted pictures, and the colour each was last painted in. */
 interface HairPaint {
   textures: Readonly<Record<HairPicture, THREE.Texture>>;
   painted: Map<HairPicture, string>;
+}
+
+const newHairPaint = (): HairPaint => ({
+  textures: { colour: paintedTexture(true), normal: paintedTexture(false), cover: paintedTexture(false) }, painted: new Map(),
+});
+
+const disposeHairPaint = (paint: HairPaint): void => {
+  for (const texture of Object.values(paint.textures)) {
+    texture.dispose();
+    (texture.image as ImageBitmap | null)?.close();
+  }
+};
+
+/** The picture of hair that is yet to be painted, or was in another colour. */
+const unpainted = (paint: HairPaint, colour: string): HairPicture | undefined =>
+  HAIR_PICTURES.find((picture) => (picture === 'colour' ? paint.painted.get(picture) !== colour : !paint.painted.has(picture)));
+
+/** What hair's sheets and its locks are both made of, but for their pictures. */
+const hairMaterial = (item: KitItem, paint: HairPaint): THREE.MeshPhysicalMaterial => {
+  const material = new THREE.MeshPhysicalMaterial({
+    metalness: 0, roughness: roughnessOf(item), anisotropy: HAIR_DRAWN_OUT, specularIntensity: HAIR_SPECULAR,
+    map: paint.textures.colour, normalMap: paint.textures.normal, alphaMap: paint.textures.cover, side: THREE.DoubleSide,
+  });
+  setShadingModel(material, 'hair');
+  return material;
+};
+
+/** Has a mesh of cards drawn as a solid middle, and in a second pass over it its soft edge, which is returned. */
+const softEdge = (mesh: THREE.Mesh, material: THREE.Material, order: number): THREE.Mesh => {
+  material.alphaTest = 0.5;
+  const edge = material.clone();
+  edge.alphaTest = 0;
+  edge.transparent = true;
+  edge.depthWrite = false;
+  edge.forceSinglePass = true;
+  const fringe = new THREE.Mesh(mesh.geometry, edge);
+  fringe.renderOrder = order;
+  fringe.castShadow = false;
+  mesh.add(fringe);
+  return fringe;
+};
+
+/** The locks of a hair style, grown once and placed again whenever its sheets are. */
+class LocksMesh {
+  readonly mesh: THREE.Mesh;
+  readonly materials: readonly THREE.MeshPhysicalMaterial[];
+  private readonly locks: HairLocks;
+  private readonly placed: PlacedLocks;
+  private readonly geometry = new THREE.BufferGeometry();
+
+  constructor(item: KitItem, locks: HairLocks, tufts: HairPaint) {
+    this.locks = locks;
+    this.placed = roomForLocks(locks);
+    const { positions, normals, tangents } = this.placed;
+    for (const [name, data, size] of [['position', positions, 3], ['normal', normals, 3], ['tangent', tangents, 4]] as const) {
+      this.geometry.setAttribute(name, new THREE.BufferAttribute(data, size).setUsage(THREE.DynamicDrawUsage));
+    }
+    this.geometry.setAttribute('uv', new THREE.BufferAttribute(locks.uvs, 2));
+    this.geometry.setAttribute('color', new THREE.BufferAttribute(locks.tints, 3, true));
+    this.geometry.setIndex(new THREE.BufferAttribute(locks.triangles, 1));
+    const material = hairMaterial(item, tufts);
+    material.vertexColors = true;
+    this.mesh = new THREE.Mesh(this.geometry, material);
+    this.mesh.name = `${item.label} locks`;
+    this.mesh.castShadow = true;
+    this.mesh.receiveShadow = true;
+    const fringe = softEdge(this.mesh, material, 3.5 + item.depth / 1000);
+    this.materials = [material, fringe.material as THREE.MeshPhysicalMaterial];
+  }
+
+  place(surface: KitSurface, positions: Float32Array, normals: Float32Array): void {
+    placeHairLocks(this.locks, surface, positions, normals, this.placed);
+    for (const name of ['position', 'normal', 'tangent']) this.geometry.attributes[name].needsUpdate = true;
+    this.geometry.computeBoundingSphere();
+    this.geometry.computeBoundingBox();
+  }
+
+  dispose(): void {
+    this.geometry.dispose();
+    for (const material of this.materials) material.dispose();
+  }
 }
 
 /** An add-on as shown: its surface, the mesh drawing it and, for hair cards, the mesh drawing their soft edge. */
@@ -240,16 +323,16 @@ interface FigurePart {
   mesh: THREE.Mesh;
   fringe: THREE.Mesh | null;
   hair: HairPaint | null;
+  /** The locks grown on hair, once they are. */
+  locks: LocksMesh | null;
 }
 
 const disposePart = (part: FigurePart): void => {
   part.surface.dispose();
   part.material.dispose();
   (part.fringe?.material as THREE.Material | undefined)?.dispose();
-  for (const texture of Object.values(part.hair?.textures ?? {})) {
-    texture.dispose();
-    (texture.image as ImageBitmap | null)?.close();
-  }
+  if (part.hair) disposeHairPaint(part.hair);
+  part.locks?.dispose();
 };
 
 /** A colour from #rrggbb, in the working (linear) space. */
@@ -260,6 +343,8 @@ export class CharacterFigure {
   readonly root = new THREE.Group();
   /** Called when a picture finishes loading, for a renderer that draws on demand. */
   onChange: () => void = () => undefined;
+  /** Called when the character cannot be painted, with why. */
+  onProblem: (why: string) => void = () => undefined;
   /** Counts the times the character was placed again: a view that follows it checks this. */
   revision = 0;
   private readonly kit: CharacterKit;
@@ -271,6 +356,11 @@ export class CharacterFigure {
   /** What each painted picture was last painted from. */
   private readonly painted = new Map<SkinPicture | 'eyes', string>();
   private painting = false;
+  /** The picture every lock of hair wears, whatever the style. */
+  private readonly tufts = newHairPaint();
+  /** The locks of each hair style worn so far. */
+  private readonly grown = new Map<string, Promise<HairLocks>>();
+  private readonly urlOf: (name: string) => string;
   private readonly textures: FigureTextures;
   private readonly parts = new Map<string, FigurePart>();
   private readonly lifted = new THREE.Group();
@@ -280,9 +370,11 @@ export class CharacterFigure {
   private recipe: CharacterRecipe | null = null;
   private hiddenKey = '';
   private disposed = false;
+  private problem: string | null = null;
 
   constructor(kit: CharacterKit, urlOf: (name: string) => string) {
     this.kit = kit;
+    this.urlOf = urlOf;
     this.shaper = new BodyShaper(kit);
     this.shown = this.shaper.positions;
     this.textures = new FigureTextures(urlOf, () => this.changed());
@@ -350,6 +442,7 @@ export class CharacterFigure {
       for (const part of this.parts.values()) {
         fitItem(part.item, this.shown, part.positions, this.shaper.positions);
         part.surface.update(part.positions);
+        part.locks?.place(part.item.surface, part.positions, part.surface.normals);
       }
     }
     // Stand the lowest point of the body or anything worn on the floor.
@@ -368,7 +461,8 @@ export class CharacterFigure {
     // Until its skin and eyes are painted the character is not shown at all, rather than shown black.
     this.lifted.visible = this.painted.size === SKIN_PICTURES.length + 1;
     for (const part of this.parts.values()) {
-      part.mesh.visible = partPictures(part.item).every((name) => this.textures.settled(name)) && (!part.hair || part.hair.painted.size === HAIR_PICTURES.length);
+      part.mesh.visible = partPictures(part.item).every((name) => this.textures.settled(name))
+        && (!part.hair || (part.locks !== null && [part.hair, this.tufts].every(({ painted }) => painted.size === HAIR_PICTURES.length)));
     }
     this.onChange();
   }
@@ -387,6 +481,7 @@ export class CharacterFigure {
         const look = skinLook(this.kit, this.recipe);
         const { hairColour } = this.recipe;
         const hair = this.hairToPaint(hairColour);
+        const tuft = [...this.parts.values()].some((part) => part.hair) ? unpainted(this.tufts, hairColour) : undefined;
         const picture = SKIN_PICTURES.find((candidate) => this.painted.get(candidate) !== skinPictureKey(look, candidate));
         if (this.painted.get('eyes') !== eyesKey) {
           takePicture(this.eyes, this.painter.paintEyes(eyes));
@@ -399,6 +494,9 @@ export class CharacterFigure {
             takePicture(hair.paint.textures[hair.picture], this.painter.paintHair(hair.picture, hairColour));
             hair.paint.painted.set(hair.picture, hairColour);
           }
+        } else if (tuft) {
+          takePicture(this.tufts.textures[tuft], this.painter.paintTufts(tuft, hairColour));
+          this.tufts.painted.set(tuft, hairColour);
         } else if (picture) {
           await this.painter.prepare(look);
           if (this.disposed) return;
@@ -417,10 +515,26 @@ export class CharacterFigure {
   private hairToPaint(colour: string): { part: FigurePart; paint: HairPaint; picture: HairPicture } | null {
     for (const part of this.parts.values()) {
       const paint = part.hair;
-      const picture = paint && HAIR_PICTURES.find((candidate) => (candidate === 'colour' ? paint.painted.get(candidate) !== colour : !paint.painted.has(candidate)));
+      const picture = paint && unpainted(paint, colour);
       if (paint && picture) return { part, paint, picture };
     }
     return null;
+  }
+
+  /** Grows the locks of a hair style just put on. */
+  private async growLocks(part: FigurePart): Promise<void> {
+    const { item } = part;
+    let growing = this.grown.get(item.id);
+    if (!growing) {
+      growing = readStrandField(item, this.urlOf).then((field) => growHairLocks(item, fitItem(item, this.kit.basePositions), field));
+      this.grown.set(item.id, growing);
+    }
+    const locks = await growing;
+    if (this.disposed || this.parts.get(item.id) !== part) return;
+    part.locks = new LocksMesh(item, locks, this.tufts);
+    part.locks.place(item.surface, part.positions, part.surface.normals);
+    part.mesh.add(part.locks.mesh);
+    if (this.recipe) this.paintMaterials(this.recipe);
   }
 
   /** The shaped body with a face movement added. */
@@ -434,22 +548,20 @@ export class CharacterFigure {
     const { material: look } = item;
     const surface = new SurfaceGeometry(item.surface, item.vertexCount, { tangents: Boolean(look.strands), eyes: item.kind === 'eyes' });
     const base = { metalness: 0, roughness: roughnessOf(item) };
-    const material = item.kind === 'eyes'
-      ? new THREE.MeshPhysicalMaterial({ ...base, map: this.eyes, clearcoat: EYES.coat, clearcoatRoughness: EYES.coatRoughness })
-      : look.strands
-        ? new THREE.MeshPhysicalMaterial({ ...base, anisotropy: HAIR_DRAWN_OUT, anisotropyMap: this.textures.get(look.strands, false), specularIntensity: HAIR_SPECULAR })
+    const hair = look.strands ? newHairPaint() : null;
+    const material = hair
+      ? hairMaterial(item, hair)
+      : item.kind === 'eyes'
+        ? new THREE.MeshPhysicalMaterial({ ...base, map: this.eyes, clearcoat: EYES.coat, clearcoatRoughness: EYES.coatRoughness })
         : new THREE.MeshStandardMaterial(base);
-    if (item.kind === 'hair') setShadingModel(material, 'hair');
+    if (look.strands && material instanceof THREE.MeshPhysicalMaterial) {
+      material.anisotropyMap = this.textures.get(look.strands, false);
+      material.color.setScalar(HAIR_UNDER_SHADE);
+    }
     material.side = look.doubleSided ? THREE.DoubleSide : THREE.FrontSide;
     if (look.texture && !look.strands) material.map = this.textures.get(look.texture, true);
     if (item.kind === 'teeth') material.color.setScalar(TEETH_SHADE);
-    let hair: HairPaint | null = null;
-    if (look.strands) {
-      hair = { textures: { colour: paintedTexture(true), normal: paintedTexture(false), cover: paintedTexture(false) }, painted: new Map() };
-      material.map = hair.textures.colour;
-      material.normalMap = hair.textures.normal;
-      material.alphaMap = hair.textures.cover;
-    } else if (look.alpha) material.alphaMap = this.textures.get(look.alpha, false);
+    if (look.alpha && !hair) material.alphaMap = this.textures.get(look.alpha, false);
     if (look.normal) {
       material.normalMap = this.textures.get(look.normal, false);
       // As the model loader does for a mesh with no tangents, whose texture positions run down from the top.
@@ -465,26 +577,18 @@ export class CharacterFigure {
       material.depthWrite = false;
       mesh.renderOrder = 2 + item.depth / 1000;
     } else if (look.mode === 'mask') {
-      // A card's solid middle draws as a solid surface; a second pass blends its soft edge over it.
-      material.alphaTest = 0.5;
-      const edge = material.clone();
-      edge.alphaTest = 0;
-      edge.transparent = true;
-      edge.depthWrite = false;
-      edge.forceSinglePass = true;
-      fringe = new THREE.Mesh(surface.geometry, edge);
-      fringe.renderOrder = 3 + item.depth / 1000;
-      fringe.castShadow = false;
-      mesh.add(fringe);
+      fringe = softEdge(mesh, material, 3 + item.depth / 1000);
     }
     this.lifted.add(mesh);
-    return { item, surface, positions: new Float32Array(item.vertexCount * 3), material, mesh, fringe, hair };
+    const part: FigurePart = { item, surface, positions: new Float32Array(item.vertexCount * 3), material, mesh, fringe, hair, locks: null };
+    if (hair) this.attempt(this.growLocks(part));
+    return part;
   }
 
   private paintMaterials(recipe: CharacterRecipe): void {
     for (const part of this.parts.values()) {
       const { kind } = part.item;
-      const materials = [part.material, ...(part.fringe ? [part.fringe.material as THREE.MeshStandardMaterial] : [])];
+      const materials = [part.material, ...(part.fringe ? [part.fringe.material as THREE.MeshStandardMaterial] : []), ...(part.locks?.materials ?? [])];
       if (kind === 'hair') {
         const colour = linearColour(recipe.hairColour);
         for (const material of materials) {
@@ -495,7 +599,16 @@ export class CharacterFigure {
       }
     }
     this.changed();
-    void this.paint();
+    this.attempt(this.paint());
+  }
+
+  /** Tells of work that could not be done, once, rather than leaving the stage waiting for it. */
+  private attempt(work: Promise<void>): void {
+    work.catch((error: unknown) => {
+      if (this.disposed || this.problem) return;
+      this.problem = error instanceof Error ? error.message : String(error);
+      this.onProblem(this.problem);
+    });
   }
 
   /** The middle of the head and the body's bounds, in the root's space, for framing the camera. */
@@ -538,6 +651,7 @@ export class CharacterFigure {
     this.parts.clear();
     this.body.dispose();
     for (const part of SKIN_PARTS) this.skins[part].dispose();
+    disposeHairPaint(this.tufts);
     this.eyes.dispose();
     (this.eyes.image as ImageBitmap | null)?.close();
     this.textures.dispose();

@@ -43,12 +43,15 @@ export const RECIPE_ITEM_KINDS: Readonly<Record<RecipeItemKey, { kind: KitItemKi
 export const startingRecipe = (body: 'female' | 'male'): CharacterRecipe => ({
   version: RECIPE_VERSION,
   macros: { ...DEFAULT_MACROS, gender: body === 'female' ? 0 : 1 },
-  details: {},
+  // A brow at rest, and lips that just begin to smile.
+  details: body === 'female'
+    ? { 'eyebrows-angle-down-up': 0.45, 'eyebrows-trans-down-up': 0.35, 'mouth-angles-down-up': 0.35 }
+    : { 'eyebrows-angle-down-up': 0.3, 'eyebrows-trans-down-up': 0.3, 'mouth-angles-down-up': 0.2 },
   skinTone: 0.15,
   eyeColour: 'brown',
   hairColour: body === 'female' ? '#4a3123' : '#2e2119',
   hair: body === 'female' ? 'hair-long-straight' : 'hair-short-tousled',
-  brows: body === 'female' ? 'brows-3' : 'brows-1',
+  brows: body === 'female' ? 'brows-5' : 'brows-1',
   lashes: body === 'female' ? 'lashes-2' : 'lashes-1',
   outfit: body === 'female' ? 'clothes-fitted-tee-jeans' : 'clothes-white-tee-jeans',
   shoes: 'clothes-white-trainers',

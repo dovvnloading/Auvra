@@ -142,6 +142,7 @@ export const CharacterCreator: React.FC = () => {
   useEffect(() => {
     if (!kit) return undefined;
     const made = new CharacterFigure(kit, textureUrl);
+    made.onProblem = (why) => setMessage(`The skin and hair could not be painted. ${why}`);
     setFigure(made);
     return () => {
       made.dispose();
