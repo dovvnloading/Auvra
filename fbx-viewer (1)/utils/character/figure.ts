@@ -4,22 +4,26 @@ import { BodyShaper, addExpression } from './body';
 import { coveredBodyVertices, fitItem, itemSkinWeights } from './fit';
 import { growBeard, placeBeard, type Beard } from './beard';
 import { clothKey } from './clothLook';
-import { dentureOf, wornItems } from './dentistry';
+import { dentureOf } from './dentistry';
 import { BEARDS } from './detail';
 import { growHairLocks, growsInCoils, placeHairLocks, readStrandField, roomForLocks, type GrownLocks, type HairLocks, type PlacedLocks } from './hairLocks';
 import type { FaceMix } from './expressions';
 import type { CharacterKit, KitItem, KitSurface } from './kit';
+import { TONGUE_AT, jewelleryPictureKey, jewelleryPictures, pieceAt } from './jewellery';
 import { isUpperJaw, mouthLight } from './mouth';
 import { bendBones, bendPoints, type BentBones, type PoseMix } from './pose';
 import type { CharacterRecipe } from './recipe';
 import type { BodyPoint, Carry } from './shaping';
 import { KIT_METRES } from './skeleton';
-import { BEARD_ROUGHNESS, BEARD_SPECULAR, EYES, HAIR_DRAWN_OUT, HAIR_SPECULAR, HAIR_UNDER_SHADE, MOUTH_SPECULAR, TEETH_SHADE, hairHighlight, roughnessOf } from './looks';
+import { spotOnBody } from './piercedSkin';
+import { PIERCING_SPOTS, areaOf, spotOf, type PiercingId, type PiercingSpot } from './piercings';
+import { BEARD_ROUGHNESS, BEARD_SPECULAR, EYES, HAIR_DRAWN_OUT, HAIR_SPECULAR, HAIR_UNDER_SHADE, JEWELLERY_COAT, MOUTH_SPECULAR, SPIT, TEETH_SHADE, hairHighlight, roughnessOf } from './looks';
 import { eyeLook, skinLook } from './skin';
 import { HAIR_PICTURES, SKIN_PARTS, SKIN_PICTURES, SKIN_WINDOWS, SkinPainter, isFaceTriangle, skinPictureKey, type HairPicture, type SkinPart, type SkinPicture } from './skinPainter';
 import { cornerTangents, domeEyeNormals, vertexNormals } from './surface';
 import { TEETH, type ToothId } from './teeth';
 import { teethPictureKey } from './teethShaders';
+import { clothesOver, wornItems } from './worn';
 
 /**
  * The character the creator shows: its body and the add-ons it wears as meshes that take each new
@@ -154,6 +158,15 @@ const paintedTexture = (colour: boolean): THREE.Texture => {
   texture.flipY = false;
   texture.colorSpace = colour ? THREE.SRGBColorSpace : THREE.NoColorSpace;
   texture.anisotropy = 8;
+  return texture;
+};
+
+/** A picture of plain colours in squares, as RGBA bytes. */
+const squaresTexture = (colour: boolean): THREE.DataTexture => {
+  const texture = new THREE.DataTexture(new Uint8Array(4), 1, 1, THREE.RGBAFormat);
+  texture.colorSpace = colour ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+  texture.magFilter = THREE.LinearFilter;
+  texture.minFilter = THREE.LinearFilter;
   return texture;
 };
 
@@ -442,6 +455,24 @@ const GLOW_STRENGTH = 0.34;
 /** How deep the front of a jaw's gum is, in the kit's decimetres: as far back as the canines. */
 const GUM_FRONT = 0.17;
 
+/** The top of a tongue, a third of the way back from its tip: where it is pierced. */
+const topOfTongue = (positions: Float32Array): [number, number, number] => {
+  let [tip, back] = [-Infinity, Infinity];
+  for (let at = 2; at < positions.length; at += 3) {
+    tip = Math.max(tip, positions[at]);
+    back = Math.min(back, positions[at]);
+  }
+  const wanted = tip - (tip - back) * TONGUE_AT;
+  let best = 0;
+  let least = Infinity;
+  for (let at = 0; at < positions.length; at += 3) {
+    // As near as there is, and of those the highest.
+    const off = Math.abs(positions[at + 2] - wanted) + Math.abs(positions[at]) - 0.5 * positions[at + 1];
+    if (off < least) [least, best] = [off, at];
+  }
+  return [positions[best], positions[best + 1], positions[best + 2]];
+};
+
 export class CharacterFigure {
   /** Holds everything, in metres, standing on y = 0. */
   readonly root = new THREE.Group();
@@ -462,6 +493,10 @@ export class CharacterFigure {
   private readonly teeth: Readonly<Record<SkinPicture, THREE.Texture>> = { colour: paintedTexture(true), normal: paintedTexture(false), surface: paintedTexture(false) };
   private readonly paintedTeeth = new Map<SkinPicture, string>();
   private painting = false;
+  /** What jewellery is made of: its colours, and how rough and how much of a metal each is. */
+  private readonly jewels = { colour: squaresTexture(true), surface: squaresTexture(false), key: null as string | null };
+  /** Hair and hats are put aside while something under them is worked on. */
+  private bareHead = false;
   /** The picture every lock of hair wears, whatever the style. */
   private readonly tufts = newHairPaint();
   /** The locks of each hair style worn so far. */
@@ -619,7 +654,8 @@ export class CharacterFigure {
     const reshaped = this.shaper.shape(recipe.macros, recipe.details);
 
     // Add-ons put on and taken off.
-    const worn = wornItems(this.kit, recipe);
+    const worn = wornItems(this.kit, recipe, this.shaper.positions);
+    this.colourJewels(recipe);
     let changed = reshaped || !previous;
     for (const [id, part] of this.parts) {
       if (worn.some((item) => item.id === id)) continue;
@@ -631,7 +667,7 @@ export class CharacterFigure {
       this.glows.delete(id);
     }
     let added = false;
-    let remade: FigurePart | null = null;
+    const remade: FigurePart[] = [];
     for (const item of worn) {
       const part = this.parts.get(item.id);
       if (!part) {
@@ -639,12 +675,12 @@ export class CharacterFigure {
         added = true;
       } else if (part.item !== item) {
         this.remakePart(part, item);
-        remade = part;
+        remade.push(part);
       }
     }
     const bearded = this.wearBeard(recipe);
     const refit = reshaped || added || bearded || !previous;
-    if (remade && !refit) this.placePart(remade);
+    if (!refit) for (const part of remade) this.placePart(part);
     if (changed || added || bearded) this.place(refit);
 
     // The body under clothes is not drawn.
@@ -721,7 +757,8 @@ export class CharacterFigure {
     // Until its skin and eyes are painted the character is not shown at all, rather than shown black.
     this.lifted.visible = this.painted.size === SKIN_PICTURES.length + 1;
     for (const part of this.parts.values()) {
-      part.mesh.visible = partPictures(part.item).every((name) => this.textures.settled(name))
+      part.mesh.visible = !(this.bareHead && (part.item.kind === 'hair' || part.item.slot === 'hat'))
+        && partPictures(part.item).every((name) => this.textures.settled(name))
         && (part.item.kind !== 'teeth' || this.paintedTeeth.size === SKIN_PICTURES.length)
         && (part.dyed.key !== null || !this.recipe || !clothKey(part.item.id, this.recipe.cloth))
         && (!part.hair || (part.locks !== null && [part.hair, this.tufts].every(({ painted }) => painted.size === HAIR_PICTURES.length)));
@@ -854,8 +891,8 @@ export class CharacterFigure {
       ? hairMaterial(roughnessOf(item), hair)
       : item.kind === 'eyes'
         ? new THREE.MeshPhysicalMaterial({ ...base, map: this.eyes, clearcoat: EYES.coat, clearcoatRoughness: EYES.coatRoughness })
-        : light
-          ? new THREE.MeshPhysicalMaterial({ ...base, specularIntensity: MOUTH_SPECULAR[item.kind] })
+        : light || item.kind === 'jewellery'
+          ? new THREE.MeshPhysicalMaterial({ ...base, specularIntensity: MOUTH_SPECULAR[item.kind], ...(item.kind === 'teeth' ? { clearcoat: SPIT.coat, clearcoatRoughness: SPIT.coatRoughness } : {}) })
           : new THREE.MeshStandardMaterial(base);
     if (look.strands && material instanceof THREE.MeshPhysicalMaterial) {
       material.anisotropyMap = this.textures.get(look.strands, false);
@@ -874,6 +911,15 @@ export class CharacterFigure {
       material.aoMap = this.teeth.surface;
       material.roughness = 1;
       material.metalness = 1;
+    }
+    if (item.kind === 'jewellery' && material instanceof THREE.MeshPhysicalMaterial) {
+      material.map = this.jewels.colour;
+      material.roughnessMap = this.jewels.surface;
+      material.metalnessMap = this.jewels.surface;
+      material.roughness = 1;
+      material.metalness = 1;
+      material.clearcoat = JEWELLERY_COAT.coat;
+      material.clearcoatRoughness = JEWELLERY_COAT.coatRoughness;
     }
     if (look.alpha && !hair) material.alphaMap = this.textures.get(look.alpha, false);
     if (look.normal) {
@@ -914,6 +960,76 @@ export class CharacterFigure {
     part.positions = new Float32Array(item.vertexCount * 3);
     part.held = itemSkinWeights(this.kit, item);
     part.mesh.geometry = part.surface.geometry;
+  }
+
+  /** Has what jewellery is made of in the colours a recipe asks for. */
+  private colourJewels({ piercings }: CharacterRecipe): void {
+    const key = jewelleryPictureKey(piercings);
+    if (key === this.jewels.key) return;
+    const { width, height, colour, surface } = jewelleryPictures(piercings);
+    for (const [texture, data] of [[this.jewels.colour, colour], [this.jewels.surface, surface]] as const) {
+      const sized = texture.image.width === width && texture.image.height === height;
+      texture.image = { data, width, height };
+      // A picture of another size needs a new place on the graphics card.
+      if (!sized) texture.dispose();
+      texture.needsUpdate = true;
+    }
+    this.jewels.key = key;
+  }
+
+  /** Puts hair and hats aside, or back, without the character's recipe changing. */
+  setBareHead(bare: boolean): void {
+    if (bare === this.bareHead) return;
+    this.bareHead = bare;
+    this.changed();
+  }
+
+  /** Every place that can be pierced as the character stands, but for those under clothes: where it is and which way the skin faces, in the root's space. */
+  piercingPlaces(): { spot: PiercingSpot; at: THREE.Vector3; out: THREE.Vector3 }[] {
+    const tongue = [...this.parts.values()].find((part) => part.item.kind === 'tongue');
+    return PIERCING_SPOTS.flatMap((spot) => {
+      if (!this.recipe || clothesOver(this.kit, this.recipe, spot.id)) return [];
+      const end = spotOnBody(this.kit, spot, this.shown) ?? (tongue ? { at: topOfTongue(tongue.positions), out: [0, 1, 0] as const } : null);
+      if (!end) return [];
+      const at = new THREE.Vector3(...end.at).multiplyScalar(KIT_METRES);
+      at.y += this.lifted.position.y;
+      return [{ spot, at, out: new THREE.Vector3(...end.out) }];
+    });
+  }
+
+  /** What to look at, from where and how much of it to see to work on a place that can be pierced: all of the ear it is on, the face, or the skin about it. */
+  piercingFrame(id: PiercingId): { middle: THREE.Vector3; way: THREE.Vector3; span: number } {
+    const { site: { region }, side } = spotOf(id)!;
+    const about = {
+      ear: { by: ['lobe', 'lobe3', 'helix2', 'helix3', 'forward', 'tragus'].map((name) => `${name}-${side > 0 ? 'l' : 'r'}`), turn: side * 74, up: 2, span: 0.088 },
+      face: { by: ['nostril-l', 'nostril-r', 'bridge', 'labret'], turn: 12, up: 2, span: 0.165 },
+      tongue: { by: ['tongue', 'labret'], turn: 0, up: 14, span: 0.09 },
+      collar: { by: ['collar-l', 'collar-r'], turn: 8, up: 6, span: 0.36 },
+      navel: { by: ['navel'], turn: 10, up: 4, span: 0.2 },
+    }[region === 'nose' || region === 'brow' || region === 'mouth' ? 'face' : region];
+    const middle = new THREE.Vector3();
+    for (const name of about.by) {
+      const spot = spotOf(name)!;
+      const end = spotOnBody(this.kit, spot, this.shown);
+      const tongue = end ? null : [...this.parts.values()].find((part) => part.item.kind === 'tongue');
+      middle.add(new THREE.Vector3(...(end?.at ?? (tongue ? topOfTongue(tongue.positions) : [0, 0, 0]))));
+    }
+    middle.multiplyScalar(KIT_METRES / about.by.length);
+    middle.y += this.lifted.position.y;
+    const way = new THREE.Vector3(0, 0, 1).applyEuler(new THREE.Euler(THREE.MathUtils.degToRad(-about.up), THREE.MathUtils.degToRad(about.turn), 0, 'YXZ'));
+    if (areaOf(region) !== 'body') way.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), this.headFacing()));
+    return { middle, way, span: about.span };
+  }
+
+  /** What a ray lands on among the body and what is worn: how far off it is, and the piercing there if it is one's jewellery. */
+  jewelAt(ray: THREE.Raycaster): { distance: number; piercing: PiercingId | null } | null {
+    if (!this.lifted.visible) return null;
+    const jewellery = [...this.parts.values()].find((part) => part.item.kind === 'jewellery');
+    const solid = [...this.parts.values()].filter(({ item, mesh }) => mesh.visible && (item.kind === 'clothes' || item.kind === 'jewellery'));
+    const [hit] = ray.intersectObjects([this.bodyMesh, ...solid.map(({ mesh }) => mesh)], false);
+    if (!hit) return null;
+    const vertex = jewellery && hit.object === jewellery.mesh && hit.face ? jewellery.item.surface.corners[hit.face.a] : null;
+    return { distance: hit.distance, piercing: vertex === null ? null : pieceAt(jewellery!.item, vertex) };
   }
 
   /** The tooth a ray lands on, or null where the lips or anything else is before it. */
@@ -978,7 +1094,7 @@ export class CharacterFigure {
     const { toothOf } = dentureOf(this.kit, this.recipe.teeth);
     const jaws: THREE.Vector3[][] = [[], []];
     toothOf.forEach((tooth, vertex) => {
-      if (tooth < 0) jaws[isUpperJaw(teeth.item, vertex) ? 0 : 1].push(new THREE.Vector3().fromArray(teeth.positions, vertex * 3));
+      if (tooth < 0) jaws[isUpperJaw(this.kit, teeth.item, vertex) ? 0 : 1].push(new THREE.Vector3().fromArray(teeth.positions, vertex * 3));
     });
     if (jaws.some((gum) => !gum.length)) return null;
     const [box, lower] = jaws.map((gum) => {
@@ -990,6 +1106,12 @@ export class CharacterFigure {
     const facing = new THREE.Vector3(0, 0, 1);
     if (this.bent) facing.applyQuaternion(this.bent.turns[this.bent.boneNamed('Head')]);
     return { middle, width: Math.hypot(box.max.x - box.min.x, box.max.z - box.min.z) * KIT_METRES, facing };
+  }
+
+  /** Where the head faces, in the root's space. */
+  headFacing(): THREE.Vector3 {
+    const facing = new THREE.Vector3(0, 0, 1);
+    return this.bent ? facing.applyQuaternion(this.bent.turns[this.bent.boneNamed('Head')]) : facing;
   }
 
   /** The middle of the head and the body's bounds, in the root's space, for framing the camera. */
@@ -1039,6 +1161,8 @@ export class CharacterFigure {
       this.beard.locks.dispose();
       disposeHairPaint(this.beard.paint);
     }
+    this.jewels.colour.dispose();
+    this.jewels.surface.dispose();
     for (const texture of [this.eyes, ...Object.values(this.teeth)]) {
       texture.dispose();
       (texture.image as ImageBitmap | null)?.close();

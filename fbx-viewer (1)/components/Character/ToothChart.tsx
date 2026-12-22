@@ -147,7 +147,7 @@ export const ToothChart: React.FC<ToothChartProps> = ({ look, picked, onPick, ov
               onPointerEnter={() => onOver(id)}
               onKeyDown={(event) => onKeyDown(event, at)}
             >
-              <ToothDrawing number={number} wide={wide} high={TOOTH_HIGH} colour={look.colour} work={care?.work ?? null} gem={care?.gem ?? null} up={upper ? 1 : -1} />
+              <ToothDrawing number={number} wide={wide} high={TOOTH_HIGH} colour={care?.colour ?? look.colour} work={care?.work ?? null} gem={care?.gem ?? null} up={upper ? 1 : -1} />
               <path
                 d={toothPath(number, wide, TOOTH_HIGH)}
                 fill={over === id ? 'rgb(255 255 255 / 0.25)' : 'transparent'}

@@ -17,6 +17,12 @@ export const EYES = { roughness: 0.42, coat: 1, coatRoughness: 0.025 } as const;
 /** Teeth sit in the shade of the mouth, which nothing else tells the light. */
 export const TEETH_SHADE = 0.92;
 
+/** Jewellery mirrors the light round it more than its pictures alone say: it is polished. */
+export const JEWELLERY_COAT = { coat: 0.35, coatRoughness: 0.04 } as const;
+
+/** Teeth and gums are wet: a thin clear coat, which the lips keep from mirroring all it would in the open. */
+export const SPIT = { coat: 0.55, coatRoughness: 0.07 } as const;
+
 /** What is in the mouth has the lips round it, not the sky: it mirrors this much of what it would in the open. */
 export const MOUTH_SPECULAR: Readonly<Record<string, number>> = { teeth: 0.45, tongue: 0.1 };
 

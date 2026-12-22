@@ -60,6 +60,7 @@ export const blendRecipes = (kit: CharacterKit, from: CharacterRecipe, to: Chara
       next.scars = to.scars;
       next.beard = to.beard;
       next.beardColour = to.beardColour;
+      next.piercings = to.piercings;
     }
     next.skin = { ...from.skin };
     for (const key of Object.keys(from.skin) as (keyof SkinDetails)[]) next.skin[key] = between(from.skin[key], to.skin[key], share);

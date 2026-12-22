@@ -8,15 +8,18 @@ import { captureLightPanels, type LightPanel } from '../Scene/localEnvironmentCa
 import { StageLight, type StageLighting } from '../Tools/Retexture/RetextureStage';
 import type { CharacterFigure } from '../../utils/character/figure';
 import type { KitSlider } from '../../utils/character/kit';
+import { spotOf, type PiercingId } from '../../utils/character/piercings';
 import { TEETH } from '../../utils/character/teeth';
+import { PiercingsByHand, type PiercingsByHandProps } from './PiercingsByHand';
 import { ShapeByHand, type ShapeByHandProps } from './ShapeByHand';
 import { StageActor, type Role } from './StageActor';
 import { TeethByHand, type TeethByHandProps } from './TeethByHand';
 
-export type CharacterView = 'body' | 'face' | 'mouth';
+/** `close` is on the place that is being pierced. */
+export type CharacterView = 'body' | 'face' | 'mouth' | 'close';
 
 /** Where each view looks from: the body from a little to the side and above, the face and the mouth nearly straight on. */
-const VIEW_FROM: Record<CharacterView, THREE.Vector3> = {
+const VIEW_FROM: Record<Exclude<CharacterView, 'close'>, THREE.Vector3> = {
   body: new THREE.Vector3(0.38, 0.16, 1).normalize(),
   face: new THREE.Vector3(0.32, 0.05, 1).normalize(),
   mouth: new THREE.Vector3(0.1, 0.02, 1).normalize(),
@@ -26,8 +29,8 @@ const VIEW_FROM: Record<CharacterView, THREE.Vector3> = {
 const MOUTH_ROOM = 1.45;
 
 /** How near the camera may come, and from how far below it may look: teeth are seen from closer, and from under the upper row. */
-const NEAREST = { body: 0.15, face: 0.15, mouth: 0.05 } as const;
-const LOWEST = { body: Math.PI / 2.02, face: Math.PI / 2.02, mouth: Math.PI * 0.72 } as const;
+const NEAREST = { body: 0.15, face: 0.15, mouth: 0.05, close: 0.04 } as const;
+const LOWEST = { body: Math.PI / 2.02, face: Math.PI / 2.02, mouth: Math.PI * 0.72, close: Math.PI * 0.72 } as const;
 
 /** The face view looks this far below the middle of the head, as a share of its size: the neck and shoulders weigh less than hair. */
 const FACE_BELOW = 0.12;
@@ -106,17 +109,22 @@ const PortraitSurround: React.FC<{ lighting: StageLighting }> = ({ lighting }) =
 
 interface CameraGoal { target: THREE.Vector3; position: THREE.Vector3 }
 
-/** The point a view keeps in sight: the middle of the head, of the body, or between the rows of teeth. */
-const focusOf = (figure: CharacterFigure, view: CharacterView): THREE.Vector3 => {
+/** The point a view keeps in sight: the middle of the head, of the body, between the rows of teeth, or of what is about the place `at`. */
+const focusOf = (figure: CharacterFigure, view: CharacterView, at: PiercingId): THREE.Vector3 => {
+  if (view === 'close') return figure.piercingFrame(at).middle;
   const { head, box } = figure.frame();
   if (view === 'mouth') return figure.mouthFrame()?.middle ?? head;
   return view === 'face' ? head : box.getCenter(new THREE.Vector3());
 };
 
 /** The camera place and the point it looks at that frame `view` of the character. */
-const goalFor = (figure: CharacterFigure, view: CharacterView, fov: number, aspect: number): CameraGoal => {
+const goalFor = (figure: CharacterFigure, view: CharacterView, at: PiercingId, fov: number, aspect: number): CameraGoal => {
   const { head, headSize, box } = figure.frame();
   const halfTan = Math.tan(THREE.MathUtils.degToRad(fov) / 2);
+  if (view === 'close') {
+    const { middle, way, span } = figure.piercingFrame(at);
+    return { target: middle, position: middle.clone().addScaledVector(way, span / 2 / halfTan / Math.min(1, aspect)) };
+  }
   const mouth = view === 'mouth' ? figure.mouthFrame() : null;
   if (mouth) {
     const way = VIEW_FROM.mouth.clone().applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), mouth.facing));
@@ -144,7 +152,7 @@ type Controls = THREE.EventDispatcher<{ start: object }> & { target: THREE.Vecto
  * Moves the camera to frame the view asked for, on a new view and whenever `frameSignal` changes, and
  * keeps what it looks at in sight as the character changes shape, at the angle and distance it was left.
  */
-const CameraRig: React.FC<{ figure: CharacterFigure; view: CharacterView; frameSignal: number; holding: React.MutableRefObject<boolean> }> = ({ figure, view, frameSignal, holding }) => {
+const CameraRig: React.FC<{ figure: CharacterFigure; view: CharacterView; closeTo: PiercingId; frameSignal: number; holding: React.MutableRefObject<boolean> }> = ({ figure, view, closeTo, frameSignal, holding }) => {
   const camera = useThree((state) => state.camera) as THREE.PerspectiveCamera;
   const controls = useThree((state) => state.controls) as unknown as Controls | null;
   const invalidate = useThree((state) => state.invalidate);
@@ -156,11 +164,15 @@ const CameraRig: React.FC<{ figure: CharacterFigure; view: CharacterView; frameS
   const seen = useRef(-1);
   const viewNow = useRef(view);
   viewNow.current = view;
+  const closeNow = useRef(closeTo);
+  closeNow.current = closeTo;
+  // One view shows several places: going from one to another there leaves it be.
+  const shows = view === 'close' ? spotOf(closeTo)!.site.region === 'ear' ? `ear ${spotOf(closeTo)!.side}` : ['nose', 'brow', 'mouth'].includes(spotOf(closeTo)!.site.region) ? 'face' : spotOf(closeTo)!.site.region : view;
   const framedOnce = useRef(false);
 
   useEffect(() => {
     if (!controls) return;
-    goal.current = goalFor(figure, view, camera.fov, aspectNow.current);
+    goal.current = goalFor(figure, viewNow.current, closeNow.current, camera.fov, aspectNow.current);
     focus.current = goal.current.target.clone();
     seen.current = figure.revision;
     // The first framing is a cut, not a move from wherever the camera began.
@@ -172,7 +184,7 @@ const CameraRig: React.FC<{ figure: CharacterFigure; view: CharacterView; frameS
       controls.update();
     }
     invalidate();
-  }, [camera, controls, figure, frameSignal, invalidate, view]);
+  }, [camera, controls, figure, frameSignal, invalidate, shows]);
 
   // Taking hold of the view stops a move under way.
   useEffect(() => {
@@ -186,7 +198,7 @@ const CameraRig: React.FC<{ figure: CharacterFigure; view: CharacterView; frameS
     if (!controls || !framedOnce.current) return;
     if (figure.revision !== seen.current) {
       seen.current = figure.revision;
-      const next = focusOf(figure, viewNow.current);
+      const next = focusOf(figure, viewNow.current, closeNow.current);
       // While a part of the body is held the view stays put, or what is held would slip from under the pointer.
       if (focus.current && !holding.current) {
         const shift = next.clone().sub(focus.current);
@@ -244,12 +256,16 @@ export interface CharacterStageProps {
   hand: Omit<ShapeByHandProps, 'figure' | 'holding' | 'onHand'> | null;
   /** Picking teeth, while that is what the pointer does. */
   teeth: Omit<TeethByHandProps, 'figure' | 'onAt'> | null;
+  /** Picking places to pierce, while that is what the pointer does. */
+  piercings: Omit<PiercingsByHandProps, 'figure' | 'onAt'> | null;
+  /** The place the close view is on. */
+  closeTo: PiercingId;
   /** The name of the part of the body a slider shapes. */
   partName: (slider: KitSlider) => string;
 }
 
 /** The character on a lit stage with a floor. */
-export const CharacterStage: React.FC<CharacterStageProps> = ({ figure, view, lighting, floor, turntable, frameSignal, role, hand, teeth, partName }) => {
+export const CharacterStage: React.FC<CharacterStageProps> = ({ figure, view, lighting, floor, turntable, frameSignal, role, hand, teeth, piercings, closeTo, partName }) => {
   const rig = PORTRAIT[lighting];
   const holding = useRef(false);
   const label = useRef<HTMLDivElement>(null);
@@ -292,11 +308,12 @@ export const CharacterStage: React.FC<CharacterStageProps> = ({ figure, view, li
         )}
 
         <OrbitControls makeDefault enableDamping autoRotate={turntable} autoRotateSpeed={1.1} minDistance={NEAREST[view]} maxDistance={40} minPolarAngle={0} maxPolarAngle={LOWEST[view]} />
-        <CameraRig figure={figure} view={view} frameSignal={frameSignal} holding={holding} />
+        <CameraRig figure={figure} view={view} closeTo={closeTo} frameSignal={frameSignal} holding={holding} />
         <DrawOnChange figure={figure} lighting={lighting} floor={floor} turntable={turntable} />
         <StageActor figure={figure} {...role} />
         {hand && <ShapeByHand {...hand} figure={figure} holding={holding} onHand={(at) => nameBeside(at && { ...at, name: partName(at.slider) })} />}
         {teeth && <TeethByHand {...teeth} figure={figure} onAt={(at) => nameBeside(at && { ...at, name: TEETH.find(({ id }) => id === at.id)!.label })} />}
+        {piercings && <PiercingsByHand {...piercings} figure={figure} onAt={(at) => nameBeside(at && { ...at, name: spotOf(at.id)!.label })} />}
       </AuvraCanvas>
       <div ref={label} aria-hidden style={{ opacity: 0 }} className="pointer-events-none absolute left-0 top-0 whitespace-nowrap rounded bg-ground/90 px-1.5 py-0.5 text-2xs text-ink" />
     </div>

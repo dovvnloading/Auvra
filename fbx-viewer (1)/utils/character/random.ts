@@ -2,8 +2,9 @@ import { ageInYears, ageSetting, isOneWay, type BodyMacros } from './body';
 import type { CharacterKit, KitItemKind, KitItemSlot } from './kit';
 import { GARMENTS, PLAIN_CLOTH, type ClothPattern } from './clothLook';
 import { MAKEUP_COLOURS, PLAIN_SKIN, SCARS } from './detail';
+import { NO_PIERCINGS, spotOf, twinOf, withPiercing, type FinishId, type JewelId, type Piercing, type PiercingId, type Piercings } from './piercings';
 import type { CharacterRecipe } from './recipe';
-import { GUM_COLOURS, MOST_SEED, TEETH, TOOTH_COLOURS, withCare, type TeethLook, type ToothWork } from './teeth';
+import { GEM_COLOURS, GUM_COLOURS, MOST_SEED, TEETH, TOOTH_COLOURS, withCare, type TeethLook, type ToothWork } from './teeth';
 
 /**
  * RANDOM PEOPLE
@@ -14,7 +15,7 @@ import { GUM_COLOURS, MOST_SEED, TEETH, TOOTH_COLOURS, withCare, type TeethLook,
  */
 
 /** What a roll changes; the rest of the character stays as it is. */
-export type RollPart = 'person' | 'face' | 'body' | 'hair' | 'clothes' | 'teeth';
+export type RollPart = 'person' | 'face' | 'body' | 'hair' | 'clothes' | 'teeth' | 'piercings';
 
 export interface RollOptions {
   part: RollPart;
@@ -140,6 +141,16 @@ const BOTTOM_COLOURS = ['#23262b', '#3a3f46', '#5b4f3f', '#8a7a5e', '#2b3550', '
 const SUIT_COLOURS = ['#23345c', '#3a3f46', '#4a3a2e', '#2f3d36', '#6a6f78', '#4b2530'];
 const TIE_COLOURS = ['#a8232f', '#27406b', '#2f5a48', '#b98a2e', '#5b3f5e'];
 const PATTERNS_WORN: readonly (readonly [ClothPattern, number])[] = [['stripes', 4], ['checks', 3], ['tartan', 2], ['dots', 1.5], ['pinstripes', 1.5], ['camouflage', 0.6]];
+
+/** Where people are pierced besides their lobes, by how common it is among those who are, and what they wear there. */
+const PIERCED: readonly (readonly [site: string, common: number, jewels: readonly JewelId[]])[] = [
+  ['lobe2', 0.34, ['ball', 'gem', 'hoop']], ['lobe3', 0.12, ['ball', 'gem']], ['helix', 0.1, ['hoop', 'ball']], ['helix2', 0.2, ['hoop', 'bead', 'ball']], ['helix3', 0.1, ['hoop', 'gem']],
+  ['forward', 0.05, ['ball', 'gem']], ['industrial', 0.05, ['ball']], ['rook', 0.04, ['ball', 'hoop']], ['daith', 0.06, ['hoop', 'bead']], ['tragus', 0.1, ['ball', 'gem']], ['conch', 0.07, ['gem', 'ball', 'hoop']],
+  ['nostril', 0.2, ['gem', 'ball', 'hoop']], ['septum', 0.08, ['horseshoe', 'bead', 'hoop']], ['bridge', 0.015, ['ball']], ['brow', 0.06, ['ball', 'spike']], ['cheekbone', 0.01, ['gem']],
+  ['philtrum', 0.02, ['gem', 'ball']], ['beauty', 0.03, ['ball', 'gem']], ['labret', 0.05, ['ball', 'spike']], ['labret2', 0.05, ['hoop', 'ball']], ['vertical', 0.02, ['ball']], ['cheek', 0.015, ['ball']],
+  ['tongue', 0.04, ['ball']], ['navel', 0.1, ['gem', 'ball']],
+];
+const FINISHES_WORN: readonly (readonly [FinishId, number])[] = [['gold', 5], ['steel', 5], ['rose', 1.5], ['black', 1.2], ['blue', 0.2], ['violet', 0.2]];
 
 /** Rolls a new character out of `recipe`. */
 export const rollRecipe = (kit: CharacterKit, recipe: CharacterRecipe, { part, range, body, random = Math.random }: RollOptions): CharacterRecipe => {
@@ -290,6 +301,10 @@ export const rollRecipe = (kit: CharacterKit, recipe: CharacterRecipe, { part, r
       const value = share(about(middle, spread * strength));
       return value < 0.03 ? 0 : value;
     };
+    const eitherWay = (spread: number): number => {
+      const value = share(about(0, spread * strength), -1);
+      return Math.abs(value) < 0.03 ? 0 : value;
+    };
     const [bleached, natural, ivory, yellowed, tobacco] = TOOTH_COLOURS.map(({ hex }) => hex);
     const [pale, pink, red, brown, dark] = GUM_COLOURS.map(({ hex }) => hex);
     const teeth: TeethLook = {
@@ -303,6 +318,11 @@ export const rollRecipe = (kit: CharacterKit, recipe: CharacterRecipe, { part, r
       stains: amount(0.05 + 0.22 * years, 0.1),
       worn: amount(0.5 * years, 0.14),
       canines: amount(0, 0.16),
+      size: eitherWay(0.22),
+      corners: eitherWay(0.4),
+      bite: eitherWay(0.2),
+      receding: amount(0.35 * years - 0.04, 0.12),
+      sore: random() < 0.2 ? amount(0.1, 0.16) : 0,
     };
     if (whole) {
       // What dentists and the years have done, to some.
@@ -318,6 +338,32 @@ export const rollRecipe = (kit: CharacterKit, recipe: CharacterRecipe, { part, r
       }
       next.teeth = mouth;
     } else next.teeth = teeth;
+  }
+
+  if (whole || part === 'piercings') {
+    const years = ageInYears(macros.age);
+    // Asked for by themselves, there are some; among people at large most women have pierced ears and fewer men do.
+    const lobes = whole ? (years < 12 ? 0.1 : kind === 'female' ? 0.72 : 0.16) : 0.9;
+    const more = whole ? (years < 16 ? 0 : strength * (years < 45 ? 0.75 : 0.25) * (kind === 'female' ? 0.8 : 0.45)) : 1.1 * strength;
+    const finish = pick(FINISHES_WORN);
+    const stone = random() < 0.6 ? GEM_COLOURS[0].hex : oneOf(GEM_COLOURS).hex;
+    let worn: Piercings = NO_PIERCINGS;
+    const pierce = (ids: readonly PiercingId[], jewel: JewelId, change: Partial<Piercing> = {}) => {
+      worn = withPiercing(worn, ids, { jewel, finish, stone, size: share(about(0.25, 0.1)), thick: share(about(0.35, 0.1)), ...change });
+    };
+    if (random() < lobes) {
+      const jewel = pick<JewelId>([['ball', 3], ['gem', 3], ['hoop', 4], ['drop', kind === 'female' ? 1.5 : 0], ['tunnel', years < 45 ? 0.3 * strength : 0], ['empty', 0.8]]);
+      const both = kind === 'female' || random() < 0.6;
+      pierce(both ? ['lobe-l', 'lobe-r'] : ['lobe-l'], jewel, { size: share(about(jewel === 'hoop' ? 0.4 : 0.3, 0.16)), cut: random() < 0.75 ? 'round' : oneOf(['square', 'drop'] as const) });
+    }
+    for (const [site, common, jewels] of PIERCED) {
+      if (random() >= common * more) continue;
+      const side = random() < 0.5 ? `${site}-l` : `${site}-r`;
+      const id = spotOf(side) ? side : site;
+      const twin = twinOf(id);
+      pierce(twin && (site.startsWith('lobe') || site === 'cheek' || random() < 0.2) ? [id, twin] : [id], oneOf(jewels), { fresh: random() < 0.06 ? share(between(0.4, 0.9)) : 0 });
+    }
+    next.piercings = worn;
   }
   return next;
 };

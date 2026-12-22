@@ -7,6 +7,8 @@
  * Lengths in the kit are decimetres, Y up, with the body facing +Z and its left at +X.
  */
 
+import { withRoundEars, type FinerKit } from './ears';
+
 const KIT_MAGIC = 'AVCK';
 const KIT_VERSION = 1;
 
@@ -38,7 +40,8 @@ export interface KitSlider extends SliderEnds {
 /** A movement of the face, as one shape for each of the three ancestries the body blends. */
 export interface KitExpression { id: string; african: number; asian: number; caucasian: number }
 
-export type KitItemKind = 'eyes' | 'teeth' | 'tongue' | 'eyebrows' | 'eyelashes' | 'hair' | 'clothes';
+/** What an add-on is. Jewellery is made for each character (jewellery.ts), not kept in the kit. */
+export type KitItemKind = 'eyes' | 'teeth' | 'tongue' | 'eyebrows' | 'eyelashes' | 'hair' | 'clothes' | 'jewellery';
 export type KitItemSlot = 'outfit' | 'shoes' | 'hat';
 
 export interface KitMaterial {
@@ -293,6 +296,7 @@ export class CharacterKit {
   private readonly shapeSteps: number;
   private readonly shapeManifests: readonly ShapeManifest[];
   private readonly shapeBytes: Uint8Array;
+  private readonly ears: FinerKit;
   private readonly shapes = new Map<number, SparseShape>();
   private readonly itemsById: Map<string, KitItem>;
 
@@ -320,21 +324,32 @@ export class CharacterKit {
         triangles: part.wideIndices ? new Uint32Array(buffer, base + part.triangles.at, part.triangles.bytes / 4) : shorts(part.triangles),
       };
     };
+    const ears = withRoundEars({
+      vertexCount: manifest.vertexCount,
+      bodyVertexCount: manifest.bodyVertexCount,
+      basePositions: floats(manifest.basePositions),
+      body: surface(manifest.body),
+      openness: bytes(manifest.openness),
+      weightBones: bytes(manifest.weights.bones),
+      weightValues: bytes(manifest.weights.values),
+    });
+    const { numbered } = ears;
     const pictureUrl = (section: Section) => URL.createObjectURL(new Blob([bytes(section)], { type: 'image/jpeg' }));
 
-    this.vertexCount = manifest.vertexCount;
-    this.bodyVertexCount = manifest.bodyVertexCount;
-    this.basePositions = floats(manifest.basePositions);
-    this.body = surface(manifest.body);
-    this.openness = bytes(manifest.openness);
+    this.ears = ears;
+    this.vertexCount = manifest.vertexCount + ears.added;
+    this.bodyVertexCount = manifest.bodyVertexCount + ears.added;
+    this.basePositions = ears.basePositions;
+    this.body = ears.body;
+    this.openness = ears.openness;
     this.bones = manifest.bones.map((bone) => ({
       name: bone.name.replace(/^mixamorig:/, ''),
       parent: bone.parent,
-      head: Uint16Array.from(bone.head),
-      tail: Uint16Array.from(bone.tail),
+      head: Uint16Array.from(bone.head, numbered),
+      tail: Uint16Array.from(bone.tail, numbered),
     }));
-    this.weightBones = bytes(manifest.weights.bones);
-    this.weightValues = bytes(manifest.weights.values);
+    this.weightBones = ears.weightBones;
+    this.weightValues = ears.weightValues;
     this.sliders = manifest.sliders;
     this.expressions = manifest.expressions;
     this.skins = manifest.skins;
@@ -349,11 +364,11 @@ export class CharacterKit {
       const anchorWeights = new Float32Array(item.vertexCount * 3);
       const anchorOffsets = new Float32Array(item.vertexCount * 3);
       for (let vertex = 0; vertex < item.vertexCount; vertex += 1) {
-        anchorVertices.set([v0[vertex], v1[vertex], v2[vertex]], vertex * 3);
+        anchorVertices.set([numbered(v0[vertex]), numbered(v1[vertex]), numbered(v2[vertex])], vertex * 3);
         anchorWeights.set([w0[vertex] * manifest.fitStep, w1[vertex] * manifest.fitStep, w2[vertex] * manifest.fitStep], vertex * 3);
         anchorOffsets.set([x[vertex] * manifest.fitStep, y[vertex] * manifest.fitStep, z[vertex] * manifest.fitStep], vertex * 3);
       }
-      const scale = (value: [number, number, number] | null): KitScale | null => (value ? { from: value[0], to: value[1], length: value[2] } : null);
+      const scale = (value: [number, number, number] | null): KitScale | null => (value ? { from: numbered(value[0]), to: numbered(value[1]), length: value[2] } : null);
       /** Pairs as the kit writes them: the vertex, its two skin vertices if `withSkin`, the triangle, the weights and the gap. */
       const clearance = (section: Section | undefined, count: number | undefined, withSkin: boolean): KitSkinClearance | null => {
         if (!section || !count) return null;
@@ -361,15 +376,16 @@ export class CharacterKit {
         const columns = readColumns(bytes(section), count, Array.from({ length: ids + 4 }, (_, at) => at < ids));
         const [vertex, a, b, c, wa, wb, wc, gap] = [columns[0], ...columns.slice(ids - 3)];
         const pairs: KitSkinClearance = {
-          vertices: Uint32Array.from(vertex),
+          // With skin vertices the pair's own is one too, and its triangle the add-on's; without, the other way about.
+          vertices: withSkin ? Uint32Array.from(vertex, numbered) : Uint32Array.from(vertex),
           skin: new Uint32Array(withSkin ? count * 2 : 0),
           corners: new Uint32Array(count * 3),
           weights: new Float32Array(count * 3),
           gaps: new Float32Array(count),
         };
         for (let entry = 0; entry < count; entry += 1) {
-          if (withSkin) pairs.skin.set([columns[1][entry], columns[2][entry]], entry * 2);
-          pairs.corners.set([a[entry], b[entry], c[entry]], entry * 3);
+          if (withSkin) pairs.skin.set([numbered(columns[1][entry]), numbered(columns[2][entry])], entry * 2);
+          pairs.corners.set(withSkin ? [a[entry], b[entry], c[entry]] : [numbered(a[entry]), numbered(b[entry]), numbered(c[entry])], entry * 3);
           pairs.weights.set([wa[entry] * manifest.clearStep, wb[entry] * manifest.clearStep, wc[entry] * manifest.clearStep], entry * 3);
           pairs.gaps[entry] = gap[entry] * manifest.clearStep;
         }
@@ -388,7 +404,7 @@ export class CharacterKit {
         anchorOffsets,
         scales: [scale(item.scales.x), scale(item.scales.y), scale(item.scales.z)],
         surface: surface(item),
-        hiddenRuns: item.hidden ? shorts(item.hidden) : null,
+        hiddenRuns: item.hidden ? ears.hidden(shorts(item.hidden)) : null,
         offSkin: clearance(item.offSkin, item.offSkinCount, false),
         underCloth: clearance(item.underCloth, item.underClothCount, true),
         thumbUrl: item.thumb ? pictureUrl(item.thumb) : null,
@@ -419,9 +435,8 @@ export class CharacterKit {
       const relative = this.shapeManifests[manifest.relative];
       whole = addShapeSteps(own, readShapeSteps(this.shapeBytes.subarray(relative.at, relative.at + relative.bytes)));
     }
-    const offsets = new Float32Array(whole.steps.length);
-    for (let at = 0; at < offsets.length; at += 1) offsets[at] = whole.steps[at] * this.shapeSteps;
-    const shape: SparseShape = { vertices: Uint16Array.from(whole.vertices), offsets };
+    const offsets = Float32Array.from(whole.steps, (steps) => steps * this.shapeSteps);
+    const shape = this.ears.shape(whole.vertices, offsets);
     this.shapes.set(index, shape);
     return shape;
   }

@@ -1,5 +1,6 @@
 import { scarStrokes } from './detail';
 import type { CharacterKit } from './kit';
+import { holesInSkin } from './piercedSkin';
 import type { CharacterRecipe } from './recipe';
 
 /**
@@ -34,6 +35,8 @@ export interface SkinLook {
   blush: [string, number];
   /** Scars' strokes, as scarStrokes gives them. */
   scars: number[];
+  /** Where the skin is pierced, as holesInSkin gives it. */
+  holes: number[];
 }
 
 export interface EyeLook {
@@ -91,6 +94,7 @@ export const skinLook = (kit: CharacterKit, recipe: CharacterRecipe): SkinLook =
   eyeshadow: [recipe.makeup.eyeshadow, recipe.skin.eyeshadow],
   blush: [recipe.makeup.blush, recipe.skin.blush],
   scars: scarStrokes(recipe.scars),
+  holes: holesInSkin(kit, recipe.piercings),
 });
 
 export const eyeLook = (recipe: CharacterRecipe): EyeLook => ({ eyeColour: recipe.eyeColour, old: oldShare(recipe) });

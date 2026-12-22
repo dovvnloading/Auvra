@@ -7,17 +7,18 @@ import { faceMovementName } from './faceMovements';
 import { coveredBodyVertices, fitItem, itemSkinWeights } from './fit';
 import { growBeard, placeBeard } from './beard';
 import { clothKey } from './clothLook';
-import { wornItems } from './dentistry';
 import { BEARDS } from './detail';
 import { growHairLocks, growsInCoils, lockSkinWeights, placeHairLocks, readStrandField, roomForLocks, type GrownLocks, type PlacedLocks } from './hairLocks';
+import { jewelleryPictures } from './jewellery';
 import type { CharacterKit, KitItem, KitSurface } from './kit';
-import { BEARD_ROUGHNESS, BEARD_SPECULAR, EYES, HAIR_DRAWN_OUT, HAIR_SPECULAR, HAIR_UNDER_SHADE, MOUTH_SPECULAR, TEETH_SHADE, hairHighlight, roughnessOf } from './looks';
+import { BEARD_ROUGHNESS, BEARD_SPECULAR, EYES, HAIR_DRAWN_OUT, HAIR_SPECULAR, HAIR_UNDER_SHADE, JEWELLERY_COAT, MOUTH_SPECULAR, SPIT, TEETH_SHADE, hairHighlight, roughnessOf } from './looks';
 import { mouthLight } from './mouth';
 import { readRecipe, type CharacterRecipe } from './recipe';
 import { KIT_METRES, characterSkeleton } from './skeleton';
 import { eyeLook, skinLook } from './skin';
 import { SKIN_PARTS, SKIN_PICTURES, SKIN_WINDOWS, SkinPainter, isFaceTriangle, type HairPicture, type SkinPart, type SkinPicture } from './skinPainter';
 import { cornerTangents, domeEyeNormals, vertexNormals } from './surface';
+import { wornItems } from './worn';
 
 /**
  * Writes a character as one rigged GLB: its body and everything it wears skinned to a 65-joint
@@ -340,7 +341,7 @@ const hairPicture = (colour: Uint8Array, cover: Uint8Array, size: number): Promi
 
 /** The name of each kind of add-on's mesh in the model. */
 const MESH_NAMES: Record<string, string> = {
-  eyes: 'Eyes', teeth: 'Teeth', tongue: 'Tongue', eyebrows: 'Brows', eyelashes: 'Lashes', hair: 'Hair',
+  eyes: 'Eyes', teeth: 'Teeth', tongue: 'Tongue', eyebrows: 'Brows', eyelashes: 'Lashes', hair: 'Hair', jewellery: 'Piercings',
   outfit: 'Outfit', shoes: 'Shoes', hat: 'Hat',
 };
 
@@ -374,7 +375,7 @@ export const buildCharacterGlb = async (kit: CharacterKit, recipe: CharacterReci
   const shaper = new BodyShaper(kit);
   shaper.shape(recipe.macros, recipe.details);
   const positions = new Float32Array(shaper.positions);
-  const items = wornItems(kit, recipe);
+  const items = wornItems(kit, recipe, positions);
   const fitted = items.map((item) => fitItem(item, positions));
 
   // Stand the lowest point of the body or anything worn on the floor.
@@ -527,12 +528,21 @@ export const buildCharacterGlb = async (kit: CharacterKit, recipe: CharacterReci
   for (const [index, item] of items.entries()) {
     const look = item.material;
     let texture: number | undefined;
+    /** A picture of how rough it is and what of it is metal. */
+    let surface: number | undefined;
     const extensions: Record<string, unknown> = {};
     if (item.kind === 'eyes') {
       texture = eyesTexture;
       extensions.KHR_materials_clearcoat = { clearcoatFactor: EYES.coat, clearcoatRoughnessFactor: EYES.coatRoughness };
     } else if (item.kind === 'teeth') {
       texture = teethTextures.colour;
+      surface = teethTextures.surface;
+      extensions.KHR_materials_clearcoat = { clearcoatFactor: SPIT.coat, clearcoatRoughnessFactor: SPIT.coatRoughness };
+    } else if (item.kind === 'jewellery') {
+      const { width, height, colour, surface: made } = jewelleryPictures(recipe.piercings);
+      texture = addTexture(await pngOf(colour, width, height));
+      surface = addTexture(await pngOf(made, width, height));
+      extensions.KHR_materials_clearcoat = { clearcoatFactor: JEWELLERY_COAT.coat, clearcoatRoughnessFactor: JEWELLERY_COAT.coatRoughness };
     } else if (item.kind === 'eyebrows' || item.kind === 'eyelashes') {
       texture = addTexture(await colouredPicture(urlOf, item, recipe.browColour ?? hairColour));
     } else if (hairTextures.has(item)) {
@@ -556,8 +566,7 @@ export const buildCharacterGlb = async (kit: CharacterKit, recipe: CharacterReci
       pbrMetallicRoughness: {
         ...(texture !== undefined ? { baseColorTexture: { index: texture } } : {}),
         ...(shade !== 1 || fine ? { baseColorFactor: [shade, shade, shade, fine ? FINE_HAIR_COVER : 1] } : {}),
-        // Teeth have a picture of how rough they are and what of them is metal.
-        ...(item.kind === 'teeth' ? { metallicRoughnessTexture: { index: teethTextures.surface }, metallicFactor: 1, roughnessFactor: 1 } : { metallicFactor: 0, roughnessFactor: roughnessOf(item) }),
+        ...(surface !== undefined ? { metallicRoughnessTexture: { index: surface }, metallicFactor: 1, roughnessFactor: 1 } : { metallicFactor: 0, roughnessFactor: roughnessOf(item) }),
       },
       ...(item.kind === 'teeth' ? { occlusionTexture: { index: teethTextures.surface } } : {}),
       ...(normal !== undefined ? { normalTexture: { index: normal } } : {}),
