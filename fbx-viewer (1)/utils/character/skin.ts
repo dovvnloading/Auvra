@@ -37,6 +37,11 @@ export interface SkinLook {
   lipstick: [string, number];
   eyeshadow: [string, number];
   blush: [string, number];
+  nails: [string, number];
+  /** What naturalSkin.ts paints: veins, hair on arms and legs, hair on the chest, sinews; sun, sweat, dirt, unevenness; joints and stretch marks. */
+  nature: readonly [number, number, number, number];
+  weather: readonly [number, number, number, number];
+  worn: readonly [number, number];
   /** Scars' strokes, as scarStrokes gives them. */
   scars: number[];
   /** Where the skin is pierced, as holesInSkin gives it. */
@@ -81,6 +86,20 @@ export const skinLayers = (kit: CharacterKit, recipe: CharacterRecipe): [string,
 const ROOTS_UNDER_HAIR = 1;
 const ROOTS_SHAVEN = 0.45;
 
+/** Veins and sinews show more on the old, the lean and the strong. */
+const naturalLook = ({ macros, skin }: CharacterRecipe): Pick<SkinLook, 'nature' | 'weather' | 'worn'> => {
+  const old = share(macros.age * 2 - 1);
+  const grown = share((macros.age - 0.25) * 6);
+  const lean = share(1.1 - 1.2 * macros.weight);
+  const strong = share(macros.muscle * 1.6 - 0.6);
+  const veins = share(skin.veins * (0.75 + 0.5 * lean + 0.5 * strong) + (skin.veins > 0 ? 0.35 * old : 0)) * (0.35 + 0.65 * grown);
+  return {
+    nature: [veins, skin.bodyHair, skin.bodyHair * share(macros.gender * 2 - 1) * grown, share(0.12 + 0.4 * old + 0.35 * lean + 0.25 * strong) * (0.5 + 0.5 * grown)],
+    weather: [skin.sun, skin.sweat, skin.grime, skin.uneven],
+    worn: [skin.joints, skin.stretchMarks],
+  };
+};
+
 export const skinLook = (kit: CharacterKit, recipe: CharacterRecipe, positions: ArrayLike<number>): SkinLook => ({
   layers: skinLayers(kit, recipe),
   tone: share(recipe.skinTone),
@@ -100,6 +119,8 @@ export const skinLook = (kit: CharacterKit, recipe: CharacterRecipe, positions: 
   lipstick: [recipe.makeup.lipstick, recipe.skin.lipstick],
   eyeshadow: [recipe.makeup.eyeshadow, recipe.skin.eyeshadow],
   blush: [recipe.makeup.blush, recipe.skin.blush],
+  nails: [recipe.makeup.nails, recipe.skin.nails],
+  ...naturalLook(recipe),
   scars: scarStrokes(recipe.scars),
   holes: holesInSkin(kit, recipe.piercings, positions),
   marks: recipe.marks,

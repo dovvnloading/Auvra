@@ -20,16 +20,32 @@ export interface SkinDetails {
   eyeshadow: number;
   eyeliner: number;
   blush: number;
+  /** How uneven its colour is. */
+  uneven: number;
+  /** How far veins stand out on forearms and hands. */
+  veins: number;
+  /** How red or dark knuckles, elbows and knees are. */
+  joints: number;
+  /** How brown the sun has made what clothes leave bare. */
+  sun: number;
+  /** Hair on arms and legs, and on the chest and belly of men. */
+  bodyHair: number;
+  stretchMarks: number;
+  sweat: number;
+  grime: number;
+  /** Nail polish. */
+  nails: number;
 }
 
 export const PLAIN_SKIN: Readonly<SkinDetails> = {
   freckles: 0, moles: 0.1, arrangement: 0, redness: 0.4, lines: 0, stubble: 0, lipstick: 0, gloss: 0, eyeshadow: 0, eyeliner: 0, blush: 0,
+  uneven: 0.35, veins: 0.3, joints: 0.4, sun: 0, bodyHair: 0, stretchMarks: 0, sweat: 0, grime: 0, nails: 0,
 };
 
 /** The colours of what a character wears on its face, as #rrggbb. */
-export interface MakeupColours { lipstick: string; eyeshadow: string; blush: string }
+export interface MakeupColours { lipstick: string; eyeshadow: string; blush: string; nails: string }
 
-export const MAKEUP_COLOURS: Readonly<MakeupColours> = { lipstick: '#a02c3a', eyeshadow: '#6e4638', blush: '#c9605c' };
+export const MAKEUP_COLOURS: Readonly<MakeupColours> = { lipstick: '#a02c3a', eyeshadow: '#6e4638', blush: '#c9605c', nails: '#a3142c' };
 
 /** A scar: the strokes that make it, each from one place to another across the front of the face (x, y, x, y), and how wide it is. */
 export interface Scar { id: string; label: string; width: number; strokes: readonly (readonly [number, number, number, number])[] }

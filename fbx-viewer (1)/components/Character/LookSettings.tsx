@@ -45,7 +45,9 @@ const plainAgain = (recipe: CharacterRecipe, keys: readonly (keyof SkinDetails)[
   ...recipe, skin: { ...recipe.skin, ...Object.fromEntries(keys.map((key) => [key, PLAIN_SKIN[key]])) },
 });
 
-const SKIN_KEYS = ['freckles', 'moles', 'redness', 'lines'] as const;
+const SKIN_KEYS = ['freckles', 'moles', 'redness', 'lines', 'uneven', 'sun'] as const;
+const BODY_KEYS = ['bodyHair', 'veins', 'joints', 'stretchMarks', 'nails'] as const;
+const WEAR_KEYS = ['sweat', 'grime'] as const;
 
 export const SkinGroup: React.FC<FoldingProps> = ({ recipe, onChange, open, onToggle }) => (
   <SettingGroup label="Skin" open={open} onToggle={onToggle} changed={changedOf(recipe, SKIN_KEYS)} onReset={() => onChange(plainAgain(recipe, SKIN_KEYS))}>
@@ -62,6 +64,25 @@ export const SkinGroup: React.FC<FoldingProps> = ({ recipe, onChange, open, onTo
     )}
     <AmountRow recipe={recipe} onChange={onChange} of="redness" label="Redness" hint="In the cheeks, nose and ears" />
     <AmountRow recipe={recipe} onChange={onChange} of="lines" label="Lines" hint="On top of those that come with age" />
+    <AmountRow recipe={recipe} onChange={onChange} of="uneven" label="Uneven colour" hint="Patches a little redder, yellower or darker" />
+    <AmountRow recipe={recipe} onChange={onChange} of="sun" label="Tan" hint="Browner where a T-shirt and shorts leave skin bare" />
+  </SettingGroup>
+);
+
+export const BodySkinGroup: React.FC<FoldingProps> = ({ recipe, onChange, open, onToggle }) => (
+  <SettingGroup label="Arms, legs and hands" open={open} onToggle={onToggle} changed={changedOf(recipe, BODY_KEYS)} onReset={() => onChange({ ...plainAgain(recipe, BODY_KEYS), makeup: { ...recipe.makeup, nails: MAKEUP_COLOURS.nails } })}>
+    <AmountRow recipe={recipe} onChange={onChange} of="bodyHair" label="Body hair" hint="In the colour of the head's hair" />
+    <AmountRow recipe={recipe} onChange={onChange} of="veins" label="Veins" hint="They show more on the lean, the strong and the old" />
+    <AmountRow recipe={recipe} onChange={onChange} of="joints" label="Knuckles and elbows" hint="Redder on light skin, darker on dark skin" />
+    <AmountRow recipe={recipe} onChange={onChange} of="stretchMarks" label="Stretch marks" />
+    <AmountRow recipe={recipe} onChange={onChange} of="nails" label="Nail polish" colour="nails" />
+  </SettingGroup>
+);
+
+export const WearGroup: React.FC<FoldingProps> = ({ recipe, onChange, open, onToggle }) => (
+  <SettingGroup label="Sweat and dirt" open={open} onToggle={onToggle} changed={changedOf(recipe, WEAR_KEYS)} onReset={() => onChange(plainAgain(recipe, WEAR_KEYS))}>
+    <AmountRow recipe={recipe} onChange={onChange} of="sweat" label="Sweat" />
+    <AmountRow recipe={recipe} onChange={onChange} of="grime" label="Dirt" hint="Most on hands, elbows, knees and feet" />
   </SettingGroup>
 );
 
