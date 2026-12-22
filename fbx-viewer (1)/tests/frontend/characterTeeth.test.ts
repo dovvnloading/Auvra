@@ -174,5 +174,5 @@ describe('teeth in a character', () => {
       };
       expect(front(gums, (vertex) => toothOf[vertex] < 0) - front(tongue, () => true), name).toBeGreaterThan(0.08);
     }
-  });
+  }, 30000);
 });

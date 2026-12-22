@@ -324,7 +324,15 @@ export const withRoundEars = (read: BodyData): FinerKit => {
     return more.length ? Uint16Array.from([...runs, ...more]) : runs;
   };
 
+  /** 1 for the kit's own vertices that a finer ear is made of. */
+  const inEars = new Uint8Array(total);
+  for (const vertex of [...made.keys(), ...partOf.keys()]) inEars[vertex] = 1;
+
   const shape = (vertices: ArrayLike<number>, offsets: Float32Array): SparseShape => {
+    // Most shapes leave the ears alone.
+    let near = false;
+    for (let at = 0; at < vertices.length && !near; at += 1) near = vertices[at] < bodyVertexCount && inEars[vertices[at]] === 1;
+    if (!near) return { vertices: Uint16Array.from(vertices, numbered), offsets };
     const by = new Float32Array(total * 3);
     const moves = new Uint8Array(total);
     let count = 0;
@@ -342,7 +350,7 @@ export const withRoundEars = (read: BodyData): FinerKit => {
     for (let vertex = 0, at = 0; vertex < total; vertex += 1) {
       if (!moves[vertex]) continue;
       moved.vertices[at] = vertex;
-      moved.offsets.set(by.subarray(vertex * 3, vertex * 3 + 3), at * 3);
+      for (let axis = 0; axis < 3; axis += 1) moved.offsets[at * 3 + axis] = by[vertex * 3 + axis];
       at += 1;
     }
     return moved;

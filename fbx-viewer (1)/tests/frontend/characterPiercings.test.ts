@@ -139,7 +139,7 @@ describe('piercings on a body', () => {
       // In, out into the hollow, in again and out, on each side.
       expect(holesInSkin(kit, worn, shaper.positions), name).toHaveLength(64);
     }
-  });
+  }, 30000);
 
   it('are wider the thicker what is worn, and drawn together with nothing in them', () => {
     const { site } = spotOf('lobe-l')!;

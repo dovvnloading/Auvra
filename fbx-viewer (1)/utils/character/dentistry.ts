@@ -124,7 +124,11 @@ const profileOf = (from: Vector, way: Vector, deeper: Vector, faces: readonly Ve
   const across: Vector = [way[2], 0, -way[0]];
   const at = new Map<string, Vector>();
   const beside = new Map<string, string[]>();
+  const beyond = (vertex: number): boolean => ((places[vertex * 3] - from[0]) * across[0] + (places[vertex * 3 + 2] - from[2]) * across[2] || 1e-9) > 0;
   for (const face of faces) {
+    // Nearly all of them are wholly to one side of the cut.
+    const side = beyond(face[0]);
+    if (side === beyond(face[1]) && side === beyond(face[2])) continue;
     const corners = face.map((vertex) => readAt(places, vertex * 3));
     if (Math.abs(corners[0][0] - from[0]) > 0.4 || Math.abs(corners[0][2] - from[2]) > 0.4) continue;
     const far = corners.map((corner) => dot(minus(corner, from), across) || 1e-9);
@@ -164,6 +168,22 @@ const profileOf = (from: Vector, way: Vector, deeper: Vector, faces: readonly Ve
     return dot(minus(place, run[0]), deeper) + 0.5 * dot(minus(place, run[0]), way);
   };
   return runs.sort((a, b) => goes(b) - goes(a))[0] ?? [];
+};
+
+/** The four of some vertices nearest to a place, nearest first, and how far off each is. */
+const nearestFour = (vertices: readonly number[], places: ArrayLike<number>, [x, y, z]: Vector): { vertex: number; far: number }[] => {
+  const near: { vertex: number; far: number }[] = [];
+  let most = Infinity;
+  for (const vertex of vertices) {
+    const off = (places[vertex * 3] - x) ** 2 + (places[vertex * 3 + 1] - y) ** 2 + (places[vertex * 3 + 2] - z) ** 2;
+    if (off >= most) continue;
+    let at = near.length;
+    while (at > 0 && near[at - 1].far > off) at -= 1;
+    near.splice(at, 0, { vertex, far: off });
+    if (near.length > 4) near.pop();
+    if (near.length === 4) most = near[3].far;
+  }
+  return near.map(({ vertex, far }) => ({ vertex, far: Math.sqrt(far) }));
 };
 
 /** The place so far along some places joined one to the next; past their end, a little straight on. */
@@ -395,7 +415,7 @@ const takeApart = (kit: CharacterKit): Mouthful => {
     const own = rowOf[sheet][tooth];
     const edge = at % (TOOTH_COLUMNS + 1) === TOOTH_COLUMNS ? plus(own, minus(rowOf[sheet][tooth + 1], own), 0.5) : own;
     if (depth < NEAR_TEETH) return edge;
-    const near = jawVertices[sheet].map((vertex) => ({ vertex, far: Math.hypot(...minus(readAt(places, vertex * 3), place)) })).sort((a, b) => a.far - b.far).slice(0, 4);
+    const near = nearestFour(jawVertices[sheet], places, place);
     const pulls = near.map(({ far }) => 1 / (far + 0.004));
     const whole = pulls.reduce((sum, pull) => sum + pull, 0);
     const deep = near.reduce<Vector>((sum, { vertex }, index) => plus(sum, sharesOf(vertex), pulls[index] / whole), [0, 0, 0]);
@@ -434,14 +454,16 @@ const takeApart = (kit: CharacterKit): Mouthful => {
 
   // Of the kit's own gums, what lies past ours.
   const past = new Map<number, boolean>();
+  const reachedAt = reached.map((all) => Float64Array.from(all.flatMap(({ place, past: far }) => [...place, far])));
   const isPast = (vertex: number): boolean => {
     let known = past.get(vertex);
     if (known === undefined) {
       const [x, y, z] = readAt(places, vertex * 3);
       let [nearest, by] = [Infinity, 0];
-      for (const { place, past: far } of reached[isUpperJaw(kit, item, vertex) ? 0 : 1]) {
-        const off = (place[0] - x) ** 2 + (place[1] - y) ** 2 + (place[2] - z) ** 2;
-        if (off < nearest) [nearest, by] = [off, far];
+      const all = reachedAt[isUpperJaw(kit, item, vertex) ? 0 : 1];
+      for (let at = 0; at < all.length; at += 4) {
+        const off = (all[at] - x) ** 2 + (all[at + 1] - y) ** 2 + (all[at + 2] - z) ** 2;
+        if (off < nearest) [nearest, by] = [off, all[at + 3]];
       }
       known = by > -0.008;
       past.set(vertex, known);
