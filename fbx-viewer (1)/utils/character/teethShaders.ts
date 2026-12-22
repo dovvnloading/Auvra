@@ -232,13 +232,17 @@ vec3 enamel;
 
 vec3 gums() {
   float blotch = clouds(on * 0.35);
-  float light = lightOf(gumColour);
+  // Brown gums are pink ones with brown lying over them: in patches on the firm gum beside the teeth, and hardly at all deeper.
+  float brown = smoothstep(0.17, 0.05, lightOf(gumColour));
+  float patches = smoothstep(0.22, 0.72, clouds(on * vec3(0.45, 0.3, 0.45) + 83.0) + 0.3 * brown - 0.12 * smoothstep(1.0, 0.0, below));
+  vec3 flesh = mix(gumColour, vec3(0.36, 0.125, 0.12), brown * mix(0.78, 0.3, patches * smoothstep(6.0, 3.6, below)));
+  float light = lightOf(flesh);
   // Firm gum is the palest. Deeper, where it is thin and loose, blood shows through it, and its very edge is a little redder.
   float loose = smoothstep(4.2, 7.0, below + 2.0 * (clouds(on * 0.6 + 7.0) - 0.5));
   float edge = smoothstep(1.4, 0.2, below);
-  vec3 firm = mix(gumColour, vec3(light) * vec3(1.35, 0.98, 0.92), 0.22) * (0.96 + 0.26 * blotch);
-  vec3 colour = mix(firm, gumColour * vec3(0.84, 0.5, 0.5) * (0.9 + 0.3 * blotch), loose);
-  colour = mix(colour, gumColour * vec3(0.98, 0.76, 0.76), 0.55 * edge);
+  vec3 firm = mix(flesh, vec3(light) * vec3(1.35, 0.98, 0.92), 0.22) * (0.96 + 0.26 * blotch);
+  vec3 colour = mix(firm, flesh * vec3(0.84, 0.5, 0.5) * (0.9 + 0.3 * blotch), loose);
+  colour = mix(colour, flesh * vec3(0.98, 0.76, 0.76), 0.55 * edge);
   float veins = pow(1.0 - abs(2.0 * clouds(on * vec3(0.8, 0.35, 0.8) + 31.0) - 1.0), 9.0);
   colour = mix(colour, colour * vec3(0.92, 0.5, 0.55), (0.1 + 0.4 * loose) * veins);
   colour = mix(colour, colour * vec3(1.07, 1.12, 1.1), 0.35 * (1.0 - loose) * (1.0 - edge) * smoothstep(0.3, 0.75, spots(on * 1.9).x));

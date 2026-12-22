@@ -431,9 +431,9 @@ export class CharacterKit {
       }, this.basePositions);
     });
     // Hair that coils is grown rather than stored, and a style of it takes the place of a stored one of the same name.
-    const lastHair = stored.findLastIndex(({ kind }) => kind === 'hair');
-    const coily = lastHair < 0 ? [] : coilyItems(this, stored[lastHair]);
-    this.items = [...stored.slice(0, lastHair + 1).filter(({ id }) => !coily.some((item) => item.id === id)), ...coily, ...stored.slice(lastHair + 1)];
+    const hairEnd = stored.reduce((end, { kind }, at) => (kind === 'hair' ? at + 1 : end), 0);
+    const coily = hairEnd ? coilyItems(this, stored[hairEnd - 1]) : [];
+    this.items = [...stored.slice(0, hairEnd).filter(({ id }) => !coily.some((item) => item.id === id)), ...coily, ...stored.slice(hairEnd)];
     this.itemsById = new Map(this.items.map((item) => [item.id, item]));
   }
 

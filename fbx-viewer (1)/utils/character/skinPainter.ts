@@ -4,7 +4,7 @@ import { COILS_SIZE, STRANDS_DRAWN_FRAGMENT, STRANDS_VERTEX, STRAND_CORNER, stra
 import { coilyStyle } from './coilyHair';
 import { cutCloth, type ClothCut } from './clothCut';
 import { teethToPaint } from './dentistry';
-import { CLOTH_PATTERNS, GARMENTS, PLAIN_CLOTH, isUndyed, type ClothLook, type ClothPart, type GarmentPart } from './clothLook';
+import { CLOTH_PATTERNS, GARMENTS, isUndyed, type ClothLook, type ClothPart, type GarmentPart } from './clothLook';
 import { BEARDS, MOST_STROKES, STUBBLE_PARTS, beardParts } from './detail';
 import { TUFTS } from './hairLocks';
 import type { CharacterKit, KitItem } from './kit';

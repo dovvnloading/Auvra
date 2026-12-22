@@ -2,7 +2,7 @@ import { COLUMN_LENGTH, FULL_MAT, MATS, TUFTS_OF_COILS, columnPart, type CoilCol
 import type { CharacterKit, GrownHair, KitItem, KitScale } from './kit';
 import type { CharacterRecipe } from './recipe';
 import { HEAD_MIDDLE, boxAt, headOf, insideHairline, mix, noiseAt, rowAt, rowWay, smooth, type Hairline, type Head, type Rooted } from './scalp';
-import { cross, dot, minus, plus, readAt, steadyRandom, unit, type Vector } from './vectors';
+import { cross, dot, minus, plus, steadyRandom, unit, type Vector } from './vectors';
 
 /**
  * COILY HAIR
