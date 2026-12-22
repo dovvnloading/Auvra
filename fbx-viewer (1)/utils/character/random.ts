@@ -1,5 +1,6 @@
 import { ageInYears, ageSetting, isOneWay, type BodyMacros } from './body';
 import type { CharacterKit, KitItemKind, KitItemSlot } from './kit';
+import { GARMENTS, PLAIN_CLOTH, type ClothPattern } from './clothLook';
 import { MAKEUP_COLOURS, PLAIN_SKIN, SCARS } from './detail';
 import type { CharacterRecipe } from './recipe';
 
@@ -132,6 +133,13 @@ const DEEP_MAKEUP_SETS: typeof MAKEUP_SETS = [
   ['#7c2434', '#4c3440', '#b0525c'], ['#8c3b34', '#5a4034', '#b8604c'], ['#a02c3a', '#6a3a26', '#c0564c'], ['#6a2c30', '#7a5230', '#a84c44'],
 ];
 
+/** Colours clothes are worn in: tops of most colours, what is below them darker and quieter. */
+const TOP_COLOURS = ['#e8e4da', '#23262b', '#6b2f35', '#2f4a3a', '#27406b', '#8a9aa8', '#c9b08a', '#7a3b2c', '#54606b', '#b5533c', '#d2b45e', '#5b3f5e', '#3f7a78', '#cfa0a0'];
+const BOTTOM_COLOURS = ['#23262b', '#3a3f46', '#5b4f3f', '#8a7a5e', '#2b3550', '#6d6a58', '#4a2f2a'];
+const SUIT_COLOURS = ['#23345c', '#3a3f46', '#4a3a2e', '#2f3d36', '#6a6f78', '#4b2530'];
+const TIE_COLOURS = ['#a8232f', '#27406b', '#2f5a48', '#b98a2e', '#5b3f5e'];
+const PATTERNS_WORN: readonly (readonly [ClothPattern, number])[] = [['stripes', 4], ['checks', 3], ['tartan', 2], ['dots', 1.5], ['pinstripes', 1.5], ['camouflage', 0.6]];
+
 /** Rolls a new character out of `recipe`. */
 export const rollRecipe = (kit: CharacterKit, recipe: CharacterRecipe, { part, range, body, random = Math.random }: RollOptions): CharacterRecipe => {
   const strength = 0.35 + 1.15 * range;
@@ -250,6 +258,23 @@ export const rollRecipe = (kit: CharacterKit, recipe: CharacterRecipe, { part, r
     next.shoes = oneOf(worn('clothes', 'shoes'))?.id ?? null;
     // Hair would come through a hat.
     next.hat = random() < 0.3 && !next.hair ? oneOf(worn('clothes', 'hat'))?.id ?? null : null;
+    next.cloth = {};
+    const parts = new Set([next.outfit, next.shoes, next.hat].flatMap((id) => (id ? GARMENTS[id]?.parts ?? [] : []).map((of) => of.part)));
+    const dye = (colour: string, pattern: ClothPattern = 'plain') => ({ colour, pattern, second: oneOf(TOP_COLOURS.filter((other) => other !== colour)) });
+    if (parts.has('tie')) {
+      if (random() < 0.7) {
+        const cloth = { ...PLAIN_CLOTH, colour: oneOf(SUIT_COLOURS), pattern: random() < 0.3 ? 'pinstripes' as const : 'plain' as const, second: '#9aa3b5' };
+        Object.assign(next.cloth, { top: cloth, bottom: cloth });
+      }
+      next.cloth.tie = dye(oneOf(TIE_COLOURS), random() < 0.3 ? 'stripes' : 'plain');
+    } else {
+      if (random() < 0.7) next.cloth.top = dye(oneOf(TOP_COLOURS), random() < 0.3 ? pick(PATTERNS_WORN) : 'plain');
+      if (parts.has('under')) next.cloth.under = dye(oneOf(TOP_COLOURS));
+      if (random() < 0.5) next.cloth.bottom = dye(oneOf(BOTTOM_COLOURS));
+    }
+    if (random() < 0.3) next.cloth.socks = dye(oneOf(TOP_COLOURS));
+    if (parts.has('hat') && random() < 0.6) next.cloth.hat = dye(oneOf(BOTTOM_COLOURS));
+    for (const part of Object.keys(next.cloth) as (keyof typeof next.cloth)[]) if (!parts.has(part)) delete next.cloth[part];
   }
   return next;
 };

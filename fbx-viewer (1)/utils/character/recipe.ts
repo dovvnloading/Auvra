@@ -1,5 +1,5 @@
 import { DEFAULT_MACROS, isOneWay, type BodyMacros } from './body';
-import { CLOTH_PARTS, CLOTH_PATTERNS, PLAIN_CLOTH, isUndyed, type ClothLook, type ClothPart } from './clothLook';
+import { CLOTH_PARTS, CLOTH_PATTERNS, PLAIN_CLOTH, SLOT_PARTS, isUndyed, type ClothLook, type ClothPart } from './clothLook';
 import { BEARDS, MAKEUP_COLOURS, PLAIN_SKIN, SCARS, type MakeupColours, type SkinDetails } from './detail';
 import type { CharacterKit, KitItemKind, KitItemSlot } from './kit';
 import { isEyeColour } from './skin';
@@ -52,6 +52,16 @@ export const RECIPE_ITEM_KINDS: Readonly<Record<RecipeItemKey, { kind: KitItemKi
   outfit: { kind: 'clothes', slot: 'outfit' },
   shoes: { kind: 'clothes', slot: 'shoes' },
   hat: { kind: 'clothes', slot: 'hat' },
+};
+
+/** The recipe wearing something else, or nothing, there. New clothes come in their own colours. */
+export const wearing = (recipe: CharacterRecipe, key: RecipeItemKey, id: string | null): CharacterRecipe => {
+  const next = { ...recipe, [key]: id };
+  if ((key === 'outfit' || key === 'shoes' || key === 'hat') && recipe[key] !== id) {
+    next.cloth = { ...recipe.cloth };
+    for (const part of SLOT_PARTS[key]) delete next.cloth[part];
+  }
+  return next;
 };
 
 /** A starting character of each kind. */

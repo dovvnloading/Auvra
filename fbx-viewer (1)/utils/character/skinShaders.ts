@@ -812,3 +812,94 @@ void main() {
   colour *= mix(1.0, 0.5, smoothstep(1.35, 2.3, away));
   result = vec4(toSrgb(colour), 1.0);
 }`;
+
+/**
+ * A garment's picture, one part of it dyed and printed. The kit's picture gives the cloth its folds, wear and weave: how
+ * light it is beside the part's own colour. vPlace says where on the cloth a place is, in decimetres across and along.
+ */
+export const CLOTH_FRAGMENT = /* glsl */ `${HEAD}
+in vec2 vUv;
+in vec3 vPlace;
+uniform sampler2D picture;
+/** 0 leaves the part as the kit has it. */
+uniform float dyed;
+/** The part's colour in the kit's picture, what it is dyed, and the pattern's other colour, all in linear light. */
+uniform vec3 before;
+uniform vec3 ground;
+uniform vec3 second;
+/** Which of CLOTH_PATTERNS. */
+uniform float pattern;
+uniform float printed;
+uniform float keepsPale;
+/** Where only a part inside an outline is drawn, its corners. */
+uniform vec2 outline[16];
+uniform float outlineCount;
+out vec4 result;
+${TOOLS}
+bool outlined() {
+  bool inside = false;
+  int count = int(outlineCount);
+  for (int at = 0, last = count - 1; at < count; last = at++) {
+    vec2 a = outline[at];
+    vec2 b = outline[last];
+    if ((a.y > vUv.y) != (b.y > vUv.y) && vUv.x < (b.x - a.x) * (vUv.y - a.y) / (b.y - a.y) + a.x) inside = !inside;
+  }
+  return inside;
+}
+/** Bands across a direction, one every so far and each as wide as its share of that. */
+float bands(float at, float every, float share) {
+  float turn = at / every;
+  float soft = max(fwidth(turn), 1e-4);
+  float away = abs(fract(turn) - 0.5);
+  return clamp((share * 0.5 - away) / soft + 0.5, 0.0, 1.0);
+}
+float above(float value, float line) {
+  float soft = max(fwidth(value), 0.004);
+  return smoothstep(line - soft, line + soft, value);
+}
+vec3 printedOn(vec2 at) {
+  if (pattern < 0.5) return ground;
+  if (pattern < 1.5) return mix(ground, second, bands(at.y, 0.44, 0.5));
+  if (pattern < 2.5) return mix(ground, second, 0.85 * bands(at.x, 0.17, 0.12));
+  if (pattern < 3.5) return mix(ground, second, 0.5 * (bands(at.x, 0.26, 0.5) + bands(at.y, 0.26, 0.5)));
+  if (pattern < 4.5) {
+    // Threads running both ways, each showing half the time: broad bands, a dark pair beside them and a fine pale line between.
+    vec3 warp = mix(ground, second, bands(at.x, 1.1, 0.36));
+    vec3 weft = mix(ground, second, bands(at.y, 1.1, 0.36));
+    vec3 deep = min(ground, second) * 0.3;
+    warp = mix(warp, deep, 0.85 * bands(at.x + 0.31, 1.1, 0.07) + 0.85 * bands(at.x - 0.31, 1.1, 0.07));
+    weft = mix(weft, deep, 0.85 * bands(at.y + 0.31, 1.1, 0.07) + 0.85 * bands(at.y - 0.31, 1.1, 0.07));
+    vec3 pale = mix(max(ground, second), vec3(0.8), 0.6);
+    warp = mix(warp, pale, 0.8 * bands(at.x + 0.55, 1.1, 0.03));
+    weft = mix(weft, pale, 0.8 * bands(at.y + 0.55, 1.1, 0.03));
+    return 0.5 * (warp + weft);
+  }
+  if (pattern < 5.5) {
+    vec2 cell = at / 0.3;
+    cell.x += 0.5 * mod(floor(cell.y), 2.0);
+    float away = length(fract(cell) - 0.5);
+    float soft = max(length(vec2(dFdx(at.x), dFdy(at.y))) / 0.3, 1e-3);
+    return mix(ground, second, clamp((0.21 - away) / soft + 0.5, 0.0, 1.0));
+  }
+  vec3 there = vec3(at * vec2(1.0, 1.5), 3.0);
+  vec3 cloth = mix(ground, mix(ground, second, 0.55) * 0.75, above(clouds(there * 1.1 + 11.0), 0.5));
+  cloth = mix(cloth, second, above(clouds(there * 1.3 + 47.0), 0.57));
+  return mix(cloth, min(ground, second) * 0.28, above(clouds(there * 1.5 + 83.0), 0.62));
+}
+void main() {
+  if (outlineCount > 0.5 && !outlined()) discard;
+  vec3 stored = toLinear(texture(picture, vUv).rgb);
+  vec3 cloth = printedOn(vPlace.xy);
+  if (dyed < 0.5) {
+    result = vec4(toSrgb(stored), 1.0);
+    return;
+  }
+  float own = max(lightOf(before), 0.004);
+  float fine = (lightOf(stored) + 0.004) / (own + 0.004);
+  float broad = (lightOf(toLinear(textureLod(picture, vUv, 4.5).rgb)) + 0.004) / (own + 0.004);
+  // A print shows as light and dark of its own: under a new colour only the broad light and shade is left of it.
+  float shade = pow(clamp(mix(fine, mix(1.0, broad, 0.6), printed), 0.0, 2.4), 0.8);
+  vec3 dye = cloth * shade;
+  dye = mix(dye, stored, keepsPale * smoothstep(2.4, 4.0, fine));
+  result = vec4(toSrgb(dye), 1.0);
+}`;

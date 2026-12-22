@@ -5,9 +5,10 @@ import { Section, TextInput } from '../UI/kit';
 import { DEFAULT_MACROS, ageInYears, ageSetting, isOneWay, type BodyMacros } from '../../utils/character/body';
 import { FACE_MOVEMENTS, FACE_PARTS } from '../../utils/character/faceMovements';
 import type { CharacterKit, KitItemKind, KitItemSlot, KitSlider } from '../../utils/character/kit';
-import type { CharacterRecipe, RecipeItemKey } from '../../utils/character/recipe';
+import { wearing, type CharacterRecipe, type RecipeItemKey } from '../../utils/character/recipe';
 import { EYE_COLOURS, irisColours } from '../../utils/character/skin';
 import { ItemPicker, SettingGroup, SettingRow, type PickerChoice } from './controls';
+import { ClothColours } from './ClothSettings';
 import { FacialHair, FollowingColour, MakeupGroup, ScarGroup, SkinGroup } from './LookSettings';
 import { DETAIL_GROUPS, SLIDER_ORDER, SLIDER_WORDS, type DetailPage } from './sliderWords';
 
@@ -98,7 +99,7 @@ export const CharacterSettings: React.FC<CharacterSettingsProps> = ({ kit, recip
     for (const id of ids) delete next[id];
     onChange({ ...recipe, details: next });
   };
-  const setItem = (key: RecipeItemKey, id: string | null) => onChange({ ...recipe, [key]: id });
+  const setItem = (key: RecipeItemKey, id: string | null) => onChange(wearing(recipe, key, id));
 
   // Ancestry shares are kept summing to a whole: moving one shares what is left among the others as they were.
   const ancestryTotal = ANCESTRIES.reduce((sum, { key }) => sum + macros[key], 0) || 1;
@@ -384,6 +385,9 @@ export const CharacterSettings: React.FC<CharacterSettingsProps> = ({ kit, recip
   const cutFor = (fits: 'female' | 'male') => outfits.filter((choice) => choice.id && kit.item(choice.id)?.fits === fits);
   return (
     <>
+      <Section title="Colours">
+        <ClothColours recipe={recipe} onChange={onChange} />
+      </Section>
       <Section title="Outfit">
         <ItemPicker label="Outfit" choices={outfits.slice(0, 1)} value={recipe.outfit} onChange={(id) => setItem('outfit', id)} captions />
         <h4 className="mb-1 mt-2 text-2xs text-ink-3">Women&rsquo;s cut</h4>

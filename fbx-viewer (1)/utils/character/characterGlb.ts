@@ -6,6 +6,7 @@ import { SHADING_KEY, type ShadingModel } from '../../runtime/materials/shadingM
 import { faceMovementName } from './faceMovements';
 import { coveredBodyVertices, fitItem, itemSkinWeights } from './fit';
 import { growBeard, placeBeard } from './beard';
+import { clothKey } from './clothLook';
 import { BEARDS } from './detail';
 import { growHairLocks, growsInCoils, lockSkinWeights, placeHairLocks, readStrandField, roomForLocks, type GrownLocks, type PlacedLocks } from './hairLocks';
 import type { CharacterKit, KitItem, KitSurface } from './kit';
@@ -405,6 +406,7 @@ export const buildCharacterGlb = async (kit: CharacterKit, recipe: CharacterReci
   let eyesTexture = 0;
   // Hair's sheets and the tufts its locks wear: colour and alpha in one, and which way strands face.
   const hairTextures = new Map<KitItem, Record<'sheets' | 'locks', { colour: number; normal: number }>>();
+  const dyedTextures = new Map<KitItem, number>();
   const { hairColour } = recipe;
   const beardStyle = BEARDS.find(({ id }) => id === recipe.beard);
   const beardColour = recipe.beardColour ?? hairColour;
@@ -436,6 +438,11 @@ export const buildCharacterGlb = async (kit: CharacterKit, recipe: CharacterReci
       if (!item.material.strands) continue;
       if (!(await painter.prepareHair(item))) throw new Error('The hair could not be painted.');
       hairTextures.set(item, { sheets: await written((picture) => painter.paintHair(picture, hairColour)), locks: await written((picture) => painter.paintTufts(picture, hairColour)) });
+    }
+    for (const item of items) {
+      if (item.kind !== 'clothes' || !clothKey(item.id, recipe.cloth)) continue;
+      await painter.prepareCloth(item);
+      dyedTextures.set(item, addTexture(await jpegOf(painter.paintCloth(item, recipe.cloth), 0.9)));
     }
     if (beardStyle) whiskers = await written((picture) => painter.paintWhiskers(picture, beardColour));
   } finally {
@@ -524,6 +531,8 @@ export const buildCharacterGlb = async (kit: CharacterKit, recipe: CharacterReci
       texture = addTexture(await colouredPicture(urlOf, item, recipe.browColour ?? hairColour));
     } else if (hairTextures.has(item)) {
       texture = hairTextures.get(item)!.sheets.colour;
+    } else if (dyedTextures.has(item)) {
+      texture = dyedTextures.get(item);
     } else if (look.texture) {
       texture = addTexture(await storedPicture(urlOf, look.texture));
     }

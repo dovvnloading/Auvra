@@ -1,10 +1,12 @@
 import { WHISKERS } from './beard';
+import { cutCloth, type ClothCut } from './clothCut';
+import { CLOTH_PATTERNS, GARMENTS, PLAIN_CLOTH, isUndyed, type ClothLook, type ClothPart, type GarmentPart } from './clothLook';
 import { BEARDS, MOST_STROKES, STUBBLE_PARTS, beardParts } from './detail';
 import { TUFTS } from './hairLocks';
 import type { CharacterKit, KitItem } from './kit';
 import { irisColours, type EyeLook, type SkinLook } from './skin';
 import { EYE_MIDDLES, IRIS_SIZE } from './surface';
-import { COLOUR_FRAGMENT, COPY_FRAGMENT, EYES_FRAGMENT, FILL_VERTEX, FLAT_BODY_VERTEX, HAIR_COLOUR_FRAGMENT, HAIR_COVER_FRAGMENT, HAIR_NORMAL_FRAGMENT, NORMAL_FRAGMENT, RELIEF_FRAGMENT, SPARE_FRAGMENT, STRANDS_FRAGMENT, STRANDS_START_FRAGMENT, SURFACE_FRAGMENT, TUFTS_FRAGMENT, WHISKERS_FRAGMENT } from './skinShaders';
+import { CLOTH_FRAGMENT, COLOUR_FRAGMENT, COPY_FRAGMENT, EYES_FRAGMENT, FILL_VERTEX, FLAT_BODY_VERTEX, HAIR_COLOUR_FRAGMENT, HAIR_COVER_FRAGMENT, HAIR_NORMAL_FRAGMENT, NORMAL_FRAGMENT, RELIEF_FRAGMENT, SPARE_FRAGMENT, STRANDS_FRAGMENT, STRANDS_START_FRAGMENT, SURFACE_FRAGMENT, TUFTS_FRAGMENT, WHISKERS_FRAGMENT } from './skinShaders';
 
 /**
  * THE SKIN AND EYE PAINTER
@@ -34,6 +36,8 @@ const PICTURE_SIZES: Readonly<Record<SkinPicture, number>> = { colour: 2048, nor
 const EYES_SIZE = 1024;
 const HAIR_SIZE = 2048;
 const TUFTS_SIZE = 1024;
+/** Larger than the stored pictures of clothes, so that a pattern printed on one is sharp. */
+const CLOTH_SIZE = 2048;
 
 export type HairPicture = 'colour' | 'normal' | 'cover';
 export const HAIR_PICTURES: readonly HairPicture[] = ['colour', 'normal', 'cover'];
@@ -61,6 +65,12 @@ type Values = Record<string, number | readonly number[] | Float32Array | WebGLTe
 
 interface Program { handle: WebGLProgram; places: Map<string, WebGLUniformLocation | null> }
 
+/** Something laid out flat, as its picture has it, ready to be drawn. */
+interface Flat { shape: WebGLVertexArrayObject; count: number; wide: boolean }
+
+/** A stretch of a flat thing's triangles, and what it is drawn with. */
+interface FlatRun { start: number; count: number; values: Values }
+
 /** Everything the painter keeps on the graphics card. */
 class Bench {
   readonly gl: WebGL2RenderingContext;
@@ -72,10 +82,10 @@ class Bench {
   private readonly frame: WebGLFramebuffer;
   /** Marks what has been drawn, for textures of the size skin is painted at. */
   private readonly marks: WebGLRenderbuffer;
-  private readonly body: WebGLVertexArrayObject;
+  private readonly body: Flat;
   private readonly nothing: WebGLVertexArrayObject;
-  private readonly cornerCount: number;
-  private readonly wide: boolean;
+  /** The garments last painted, by where they are worn: each one's stored picture and how it is cut. */
+  readonly garments = new Map<string, { id: string; picture: WebGLTexture; cut: ClothCut; flat: Flat }>();
 
   constructor(gl: WebGL2RenderingContext, kit: CharacterKit) {
     this.gl = gl;
@@ -98,8 +108,17 @@ class Bench {
       places.set(kit.basePositions.subarray(vertex * 3, vertex * 3 + 3), corner * 3);
       openness[corner] = kit.openness[vertex];
     });
-    this.body = gl.createVertexArray()!;
-    gl.bindVertexArray(this.body);
+    this.body = this.flat(uvs, places, triangles, openness);
+    gl.disable(gl.DEPTH_TEST);
+    gl.disable(gl.CULL_FACE);
+    gl.disable(gl.DITHER);
+  }
+
+  /** Lays something out flat: by corner, where it is in its picture and a place of three numbers. */
+  flat(uvs: Float32Array, places: Float32Array, triangles: Uint16Array | Uint32Array, openness?: Uint8Array): Flat {
+    const { gl } = this;
+    const shape = gl.createVertexArray()!;
+    gl.bindVertexArray(shape);
     const attribute = (at: number, data: Float32Array | Uint8Array, size: number, type: number) => {
       gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
       gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
@@ -108,15 +127,11 @@ class Bench {
     };
     attribute(0, uvs, 2, gl.FLOAT);
     attribute(1, places, 3, gl.FLOAT);
-    attribute(2, openness, 1, gl.UNSIGNED_BYTE);
+    if (openness) attribute(2, openness, 1, gl.UNSIGNED_BYTE);
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer());
     gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, triangles, gl.STATIC_DRAW);
     gl.bindVertexArray(null);
-    this.cornerCount = triangles.length;
-    this.wide = triangles instanceof Uint32Array;
-    gl.disable(gl.DEPTH_TEST);
-    gl.disable(gl.CULL_FACE);
-    gl.disable(gl.DITHER);
+    return { shape, count: triangles.length, wide: triangles instanceof Uint32Array };
   }
 
   texture(format: number, size: number, mipmaps: boolean): WebGLTexture {
@@ -162,6 +177,7 @@ class Bench {
         unit += 1;
       } else if (value instanceof Float32Array) {
         // Lists are named by how many numbers each of theirs has.
+        if (value.length === 0) continue;
         if (key === 'strokes') gl.uniform4fv(place, value);
         else gl.uniform2fv(place, value);
       } else if (typeof value === 'number') gl.uniform1f(place, value);
@@ -187,16 +203,22 @@ class Bench {
     this.gl.drawArrays(this.gl.TRIANGLES, 0, 3);
   }
 
-  /** Draws the laid-out body, then again moved a little each way where nothing is drawn yet, so each piece's edge is spread past itself. */
   drawBody(fragment: string, size: number, values: Values): void {
+    this.drawFlat(this.body, fragment, size, [{ start: 0, count: this.body.count, values }]);
+  }
+
+  /** Draws something laid out flat, then again moved a little each way where nothing is drawn yet, so each piece's edge is spread past itself. */
+  drawFlat({ shape, wide }: Flat, fragment: string, size: number, runs: readonly FlatRun[]): void {
     const { gl } = this;
-    this.use(FLAT_BODY_VERTEX, fragment, values);
-    const place = gl.getUniformLocation(this.programs.get(FLAT_BODY_VERTEX + fragment)!.handle, 'nudge');
     const draw = (x: number, y: number) => {
-      gl.uniform2f(place, (x * 2) / size, (y * 2) / size);
-      gl.drawElements(gl.TRIANGLES, this.cornerCount, this.wide ? gl.UNSIGNED_INT : gl.UNSIGNED_SHORT, 0);
+      const nudge = [(x * 2) / size, (y * 2) / size];
+      runs.forEach(({ start, count, values }, at) => {
+        // One run's values stay as they were set; several take turns.
+        this.use(FLAT_BODY_VERTEX, fragment, runs.length > 1 || (x === 0 && y === 0 && at === 0) ? { ...values, nudge } : { nudge });
+        gl.bindVertexArray(shape);
+        gl.drawElements(gl.TRIANGLES, count, wide ? gl.UNSIGNED_INT : gl.UNSIGNED_SHORT, start * (wide ? 4 : 2));
+      });
     };
-    gl.bindVertexArray(this.body);
     gl.enable(gl.STENCIL_TEST);
     gl.clearStencil(0);
     gl.clear(gl.STENCIL_BUFFER_BIT);
@@ -437,6 +459,58 @@ export class SkinPainter {
     const canvas = this.sized(bench, TUFTS_SIZE);
     bench.use(FILL_VERTEX, WHISKERS_FRAGMENT, { window: SKIN_WINDOWS.body, rows: -1, colour: linear(colour), tiles: WHISKERS, kind: HAIR_PICTURES.indexOf(picture) });
     bench.fill();
+    return canvas;
+  }
+
+  /** Loads the stored picture of something worn and cuts its cloth. One of each kind is kept. */
+  async prepareCloth(item: KitItem): Promise<void> {
+    const { texture } = item.material;
+    if (!texture) throw new Error(`${item.label} has no picture to dye.`);
+    const stored = await this.storedPicture(texture);
+    const bench = this.start();
+    const slot = item.slot ?? item.kind;
+    const before = bench.garments.get(slot);
+    if (before?.id === item.id) return;
+    const { gl } = bench;
+    if (before) {
+      gl.deleteTexture(before.picture);
+      gl.deleteVertexArray(before.flat.shape);
+    }
+    const picture = gl.createTexture()!;
+    gl.bindTexture(gl.TEXTURE_2D, picture);
+    gl.pixelStorei(gl.UNPACK_COLORSPACE_CONVERSION_WEBGL, gl.NONE);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, stored);
+    gl.generateMipmap(gl.TEXTURE_2D);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+    const cut = cutCloth(this.kit, item);
+    bench.garments.set(slot, { id: item.id, picture, cut, flat: bench.flat(item.surface.uvs, cut.cloth, cut.triangles) });
+  }
+
+  /** Paints the picture of something `prepareCloth` was called with, dyed; the canvas is the painter's own, as with `paint`. */
+  paintCloth(item: KitItem, looks: Partial<Record<ClothPart, ClothLook>>): OffscreenCanvas {
+    const bench = this.start();
+    const garment = bench.garments.get(item.slot ?? item.kind);
+    if (garment?.id !== item.id) throw new Error(`${item.label} was not made ready to dye.`);
+    const { picture, cut, flat } = garment;
+    const canvas = this.sized(bench, CLOTH_SIZE);
+    const window = SKIN_WINDOWS.body;
+    bench.use(FILL_VERTEX, COPY_FRAGMENT, { picture, share: 1, window, rows: -1 });
+    bench.fill();
+    const valuesOf = (part: GarmentPart | null): Values => {
+      const look = part && looks[part.part];
+      if (!part || !look || isUndyed(look)) return { picture, dyed: 0, outlineCount: 0, window, rows: -1 };
+      const pattern = part.plainOnly ? 0 : Math.max(0, CLOTH_PATTERNS.findIndex(({ id }) => id === look.pattern));
+      return {
+        picture, dyed: 1, before: linear(part.colour), ground: linear(look.colour ?? part.colour), second: linear(look.second ?? PLAIN_CLOTH.second), pattern,
+        printed: part.printed ? 1 : 0, keepsPale: part.keepsPale ? 1 : 0, outline: new Float32Array(part.outline?.flat() ?? []), outlineCount: part.outline?.length ?? 0, window, rows: -1,
+      };
+    };
+    // What is drawn on a piece of another part goes first: nothing is drawn over it.
+    const drawn = GARMENTS[item.id]?.parts.filter(({ outline }) => outline) ?? [];
+    bench.drawFlat(flat, CLOTH_FRAGMENT, CLOTH_SIZE, [
+      ...drawn.map((part) => ({ start: 0, count: flat.count, values: { ...valuesOf(part), outline: new Float32Array(part.outline!.flat()), outlineCount: part.outline!.length } })),
+      ...cut.runs.map(({ part, start, count }) => ({ start, count, values: valuesOf(part) })),
+    ]);
     return canvas;
   }
 

@@ -3,6 +3,7 @@ import { setShadingModel } from '../../runtime/materials/shadingModel';
 import { BodyShaper, addExpression } from './body';
 import { coveredBodyVertices, fitItem } from './fit';
 import { growBeard, placeBeard, type Beard } from './beard';
+import { clothKey } from './clothLook';
 import { BEARDS } from './detail';
 import { growHairLocks, growsInCoils, placeHairLocks, readStrandField, roomForLocks, type GrownLocks, type HairLocks, type PlacedLocks } from './hairLocks';
 import type { CharacterKit, KitItem, KitSurface } from './kit';
@@ -338,6 +339,8 @@ interface FigurePart {
   /** The locks grown on hair, once they are. */
   locks: LocksMesh | null;
   grown: HairLocks | null;
+  /** The picture of clothes in the colours they were given, and what it was last painted from: empty for the kit's own. */
+  dyed: { texture: THREE.Texture | null; key: string | null };
 }
 
 const placeLocks = ({ locks, grown, item, positions, surface }: FigurePart): void => {
@@ -353,6 +356,8 @@ const disposePart = (part: FigurePart): void => {
   (part.fringe?.material as THREE.Material | undefined)?.dispose();
   if (part.hair) disposeHairPaint(part.hair);
   part.locks?.dispose();
+  part.dyed.texture?.dispose();
+  (part.dyed.texture?.image as ImageBitmap | null | undefined)?.close();
 };
 
 /** Light laid over a surface, as strong at each vertex as it is told. */
@@ -612,6 +617,7 @@ export class CharacterFigure {
     this.lifted.visible = this.painted.size === SKIN_PICTURES.length + 1;
     for (const part of this.parts.values()) {
       part.mesh.visible = partPictures(part.item).every((name) => this.textures.settled(name))
+        && (part.dyed.key !== null || !this.recipe || !clothKey(part.item.id, this.recipe.cloth))
         && (!part.hair || (part.locks !== null && [part.hair, this.tufts].every(({ painted }) => painted.size === HAIR_PICTURES.length)));
     }
     if (this.beard) this.beard.locks.mesh.visible = this.beard.paint.painted.size === HAIR_PICTURES.length;
@@ -632,6 +638,7 @@ export class CharacterFigure {
         const look = skinLook(this.kit, this.recipe);
         const { hairColour } = this.recipe;
         const hair = this.hairToPaint(hairColour);
+        const dyeing = this.clothToDye(this.recipe);
         // What the hair's locks and the beard are made of, each in its own colour.
         const tufts = [
           ...([...this.parts.values()].some((part) => part.hair) ? [{ paint: this.tufts, colour: hairColour, kind: 'paintTufts' as const }] : []),
@@ -642,6 +649,19 @@ export class CharacterFigure {
         if (this.painted.get('eyes') !== eyesKey) {
           takePicture(this.eyes, this.painter.paintEyes(eyes));
           this.painted.set('eyes', eyesKey);
+        } else if (dyeing) {
+          const { part, key } = dyeing;
+          const { cloth } = this.recipe;
+          if (key) {
+            await this.painter.prepareCloth(part.item);
+            if (this.disposed) return;
+            // Taken off while its picture loaded.
+            if (this.parts.get(part.item.id) !== part) continue;
+            part.dyed.texture ??= paintedTexture(true);
+            takePicture(part.dyed.texture, this.painter.paintCloth(part.item, cloth));
+          }
+          part.material.map = key ? part.dyed.texture : this.textures.get(part.item.material.texture!, true);
+          part.dyed.key = key;
         } else if (hair) {
           const ready = await this.painter.prepareHair(hair.part.item);
           if (this.disposed) return;
@@ -674,6 +694,16 @@ export class CharacterFigure {
       const paint = part.hair;
       const picture = paint && unpainted(paint, colour);
       if (paint && picture) return { part, paint, picture };
+    }
+    return null;
+  }
+
+  /** Something worn whose colours are not the recipe's yet. */
+  private clothToDye({ cloth }: CharacterRecipe): { part: FigurePart; key: string } | null {
+    for (const part of this.parts.values()) {
+      if (part.item.kind !== 'clothes' || !part.item.material.texture) continue;
+      const key = clothKey(part.item.id, cloth);
+      if ((part.dyed.key ?? '') !== key) return { part, key };
     }
     return null;
   }
@@ -738,7 +768,7 @@ export class CharacterFigure {
       fringe = softEdge(mesh, material, 3 + item.depth / 1000);
     }
     this.lifted.add(mesh);
-    const part: FigurePart = { item, surface, positions: new Float32Array(item.vertexCount * 3), material, mesh, fringe, hair, locks: null, grown: null };
+    const part: FigurePart = { item, surface, positions: new Float32Array(item.vertexCount * 3), material, mesh, fringe, hair, locks: null, grown: null, dyed: { texture: null, key: null } };
     if (hair) this.attempt(this.growLocks(part));
     return part;
   }
