@@ -39,6 +39,9 @@ const MARKED_SIZE = 4096;
 /** How many texels across one of the skin's pictures is; `fine` for skin with marks on it. */
 export const skinPictureSize = (part: SkinPart, picture: SkinPicture, fine: boolean): number => (fine && part === 'body' && picture === 'colour' ? MARKED_SIZE : PICTURE_SIZES[picture]);
 const EYES_SIZE = 1024;
+/** The tables shaders look chance numbers up in (TOOLS): so many cells each way, and where they stay bound, past the pictures any shader is given. */
+const CHANCES_ACROSS = 64;
+const CHANCE_UNITS = { grainTable: 14, scatterTable: 15 } as const;
 /** The lists handed to a shader whose entries are four numbers each; every other list's are two. */
 const LISTS_OF_FOUR: ReadonlySet<string> = new Set(['strokes', 'holes', 'holeKinds', 'ageEnds', 'ageForms', 'toothWork', 'toothOwn', 'toothTint', 'gemColours', 'turns']);
 const HAIR_SIZE = 2048;
@@ -64,6 +67,31 @@ interface Flat { shape: WebGLVertexArrayObject; count: number; wide: boolean }
 
 /** A stretch of a flat thing's triangles, and what it is drawn with. */
 interface FlatRun { start: number; count: number; values: Values }
+
+/** Chance numbers, 0 to 255 and four to a cell, the same every time. */
+const chanceNumbers = (): Uint8Array => {
+  const numbers = new Uint8Array(CHANCES_ACROSS ** 3 * 4);
+  let state = 0x2f6e2b1;
+  for (let at = 0; at < numbers.length; at += 1) {
+    state = (state + 0x6d2b79f5) | 0;
+    let mixed = Math.imul(state ^ (state >>> 15), 1 | state);
+    mixed = (mixed + Math.imul(mixed ^ (mixed >>> 7), 61 | mixed)) ^ mixed;
+    numbers[at] = (mixed ^ (mixed >>> 14)) >>> 24;
+  }
+  return numbers;
+};
+
+/** With each cell's first number, those of the next cell across, the next up, and the one both across and up. */
+const withNext = (numbers: Uint8Array): Uint8Array => {
+  const [side, last] = [CHANCES_ACROSS, CHANCES_ACROSS - 1];
+  const out = new Uint8Array(numbers.length);
+  for (let z = 0; z < side; z += 1) for (let y = 0; y < side; y += 1) for (let x = 0; x < side; x += 1) {
+    for (let corner = 0; corner < 4; corner += 1) {
+      out[(x + side * (y + side * z)) * 4 + corner] = numbers[(((x + (corner & 1)) & last) + side * (((y + (corner >> 1)) & last) + side * z)) * 4];
+    }
+  }
+  return out;
+};
 
 /** Everything the painter keeps on the graphics card. */
 export class Bench {
@@ -105,9 +133,23 @@ export class Bench {
       openness[corner] = kit.openness[vertex];
     });
     this.body = this.flat(uvs, places, triangles, openness);
+    const numbers = chanceNumbers();
+    this.chances(CHANCE_UNITS.grainTable, withNext(numbers));
+    this.chances(CHANCE_UNITS.scatterTable, numbers);
     gl.disable(gl.DEPTH_TEST);
     gl.disable(gl.CULL_FACE);
     gl.disable(gl.DITHER);
+  }
+
+  private chances(unit: number, numbers: Uint8Array): void {
+    const { gl } = this;
+    gl.activeTexture(gl.TEXTURE0 + unit);
+    gl.bindTexture(gl.TEXTURE_3D, gl.createTexture());
+    gl.texStorage3D(gl.TEXTURE_3D, 1, gl.RGBA8, CHANCES_ACROSS, CHANCES_ACROSS, CHANCES_ACROSS);
+    gl.texSubImage3D(gl.TEXTURE_3D, 0, 0, 0, 0, CHANCES_ACROSS, CHANCES_ACROSS, CHANCES_ACROSS, gl.RGBA, gl.UNSIGNED_BYTE, numbers);
+    gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+    gl.activeTexture(gl.TEXTURE0);
   }
 
   /** Lays something out flat: by corner, where it is in its picture and a place of three numbers. */
@@ -196,6 +238,9 @@ export class Bench {
       if (!gl.getProgramParameter(handle, gl.LINK_STATUS) && !gl.isContextLost()) throw new Error(`The skin painter could not start: ${gl.getProgramInfoLog(handle) ?? ''}`);
       program = { handle, places: new Map() };
       this.programs.set(name, program);
+      gl.useProgram(handle);
+      for (const [table, unit] of Object.entries(CHANCE_UNITS)) gl.uniform1i(gl.getUniformLocation(handle, table), unit);
+      gl.uniform1i(gl.getUniformLocation(handle, 'cells'), 27);
     }
     gl.useProgram(program.handle);
     let unit = 0;
@@ -274,11 +319,11 @@ const layersKey = (layers: readonly [string, number][]): string => layers.map(([
 
 /** What each skin picture is painted from but for the marks on it (layersIn has those): a picture whose key has not changed is not painted again. */
 export const skinPictureKey = (look: SkinLook, picture: SkinPicture): string => {
-  const relief = `${look.scalp ? 'haired' : ''}/${layersKey(look.layers)}/${look.old.toFixed(3)}/${look.moles.toFixed(3)}/${look.arrangement}/${look.scars.join()}/${look.holes.map((value) => Math.round(value * 1e4)).join()}`;
+  const relief = `${look.scalp ? 'haired' : ''}/${layersKey(look.layers)}/${look.old.toFixed(3)}/${look.moles.toFixed(3)}/${look.arrangement}/${look.scars.join()}/${look.holes.map((value) => Math.round(value * 1e4)).join()}/${[look.nature[0], look.nature[3], look.weather[1], look.weather[2], look.worn[1], look.nails[1]].map((value) => value.toFixed(3)).join()}`;
   if (picture === 'normal') return `${relief}/${look.gloss.toFixed(3)}`;
   if (picture === 'surface') return `${relief}/${look.gloss.toFixed(3)}/${look.stubble}/${look.beard}`;
-  const { hairColour, roots, scalp, flush, freckles, eyeliner, stubble, beard, beardColour, lipstick, eyeshadow, blush } = look;
-  return JSON.stringify([relief, look.tone.toFixed(3), hairColour, roots, scalp, flush, freckles, eyeliner, stubble, beard, stubble || beard ? beardColour : '', ...[lipstick, eyeshadow, blush].map((worn) => (worn[1] ? worn : 0))]);
+  const { hairColour, roots, scalp, flush, freckles, eyeliner, stubble, beard, beardColour, lipstick, eyeshadow, blush, nails, nature, weather, worn } = look;
+  return JSON.stringify([relief, look.tone.toFixed(3), hairColour, roots, scalp, flush, freckles, eyeliner, stubble, beard, stubble || beard ? beardColour : '', nature, weather, worn, ...[lipstick, eyeshadow, blush, nails].map((made) => (made[1] ? made : 0))]);
 };
 
 /** A colour of make-up in linear light, and how much of it. */
@@ -431,6 +476,7 @@ export class SkinPainter {
       holeKinds.set(look.holes.slice(at * 8 + 4, at * 8 + 8), at * 4);
     }
     const pierced = { holes, holeKinds, holeCount: look.holes.length / 8 };
+    const natural = { nature: look.nature, weather: look.weather, worn: look.worn, polish: madeUp(look.nails) };
     const reliefKey = skinPictureKey(look, 'normal');
     const raised = picture === 'colour' && relief.key ? relief.marks : layersIn(this.kit, look.marks, part, 'surface');
     if (picture === 'colour' ? !relief.key : relief.key !== reliefKey || !sameLayers(relief.marks, raised)) {
@@ -442,14 +488,14 @@ export class SkinPainter {
         this.drawArea(bench, relief.texture, part, size, one, raised, (values) => {
           bench.use(FILL_VERTEX, SPARE_FRAGMENT, { skin: bench.mixed, plain: [0, 0.55, 0, 0], usesSkin: 0, window, rows: 1 });
           bench.fill();
-          bench.drawBody(RELIEF_FRAGMENT, size, { skin: bench.mixed, old: look.old, haired: look.scalp ? 1 : 0, gloss: look.gloss, ...marks, ...pierced, ageEnds: AGE_ENDS, ageForms: AGE_FORMS, window, rows: 1, ...values });
+          bench.drawBody(RELIEF_FRAGMENT, size, { skin: bench.mixed, old: look.old, haired: look.scalp ? 1 : 0, gloss: look.gloss, ...marks, ...pierced, ageEnds: AGE_ENDS, ageForms: AGE_FORMS, ...natural, window, rows: 1, ...values });
         });
       }
       relief.key = reliefKey;
       relief.marks = raised;
     }
     const shown = picture === 'colour' ? layersIn(this.kit, look.marks, part, picture) : NO_MARKS;
-    const size = skinPictureSize(part, picture, fine || shown.length > 0);
+    const size = skinPictureSize(part, picture, fine || shown.length > 0 || look.nature[1] > 0 || look.nails[1] > 0);
     const canvas = this.sized(bench, area?.width ?? size, area?.height ?? size);
     const plain = picture === 'normal' ? [0.5, 0.5, 1, 1] : [1, 0.55, 0, 1];
     const spare = () => {
@@ -465,9 +511,9 @@ export class SkinPainter {
       const all: Values = {
         scalpMap: scalp ?? bench.mixed, mapped: scalp ? 1 : 0,
         skin: bench.mixed, relief: relief.texture, window, rows: -1,
-        hairColour: linear(look.hairColour), roots: look.roots, tone: look.tone, flush: look.flush,
+        hairColour: linear(look.hairColour), roots: look.roots, tone: look.tone, old: look.old, flush: look.flush,
         freckles: look.freckles, ...marks, ...pierced, beardColour: linear(look.beardColour), ...growth, eyeliner: look.eyeliner,
-        lipstick: madeUp(look.lipstick), eyeshadow: madeUp(look.eyeshadow), blush: madeUp(look.blush),
+        lipstick: madeUp(look.lipstick), eyeshadow: madeUp(look.eyeshadow), blush: madeUp(look.blush), ...natural,
       };
       this.drawArea(bench, null, part, size, drawn, shown, (values) => {
         spare();

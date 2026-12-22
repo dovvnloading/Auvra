@@ -1,6 +1,7 @@
 import { AGE_PIECES } from './ageLines';
 import { MOST_STROKES } from './detail';
 import { MARKED } from './markShaders';
+import { naturalSkin } from './naturalSkin';
 import { MOST_HOLES } from './piercedSkin';
 
 /**
@@ -56,7 +57,18 @@ uniform float share;
 out vec4 result;
 void main() { result = vec4(texture(picture, vUv).rgb, share); }`;
 
+/**
+ * Goes over a cell and the 26 round it. A loop whose end is written out is unrolled when a shader is prepared, and with
+ * dozens of them that takes most of a minute: `cells`, always 27, keeps it a loop.
+ */
+export const EACH_NEIGHBOUR = 'for (int near = 0; near < cells; near++) { int x = near % 3 - 1; int y = (near / 3) % 3 - 1; int z = near / 9 - 1;';
+
+/** `grainTable`, `scatterTable` and `cells` are set by the painter for every shader that has them (skinPainter.ts). */
 export const TOOLS = /* glsl */ `
+/** Chance numbers, one to a cell and repeating every 64 cells: grainTable has a cell's and those of the next ones across and up, scatterTable three that have nothing to do with each other. */
+uniform highp sampler3D grainTable;
+uniform highp sampler3D scatterTable;
+uniform int cells;
 vec3 toLinear(vec3 c) { return mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(0.04045, c)); }
 vec3 toSrgb(vec3 c) { c = clamp(c, 0.0, 1.0); return mix(c * 12.92, 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, step(0.0031308, c)); }
 float lightOf(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
@@ -69,15 +81,18 @@ uvec3 scramble(uvec3 v) {
   return v;
 }
 vec3 chance(vec3 cell) { return vec3(scramble(uvec3(ivec3(cell) + 32768))) / 4294967295.0; }
+/** As chance, but looked up: much the quicker, and alike every 64 cells. */
+vec3 scattered(vec3 cell) { return texelFetch(scatterTable, ivec3(cell) & 63, 0).xyz; }
 
 /** Smooth noise, 0 to 1. */
 float noise(vec3 p) {
   vec3 cell = floor(p);
   vec3 t = p - cell;
   t = t * t * (3.0 - 2.0 * t);
-  float low = mix(mix(chance(cell).x, chance(cell + vec3(1, 0, 0)).x, t.x), mix(chance(cell + vec3(0, 1, 0)).x, chance(cell + vec3(1, 1, 0)).x, t.x), t.y);
-  float high = mix(mix(chance(cell + vec3(0, 0, 1)).x, chance(cell + vec3(1, 0, 1)).x, t.x), mix(chance(cell + vec3(0, 1, 1)).x, chance(cell + vec3(1)).x, t.x), t.y);
-  return mix(low, high, t.z);
+  ivec3 at = ivec3(cell) & 63;
+  vec4 corners = mix(texelFetch(grainTable, at, 0), texelFetch(grainTable, ivec3(at.xy, (at.z + 1) & 63), 0), t.z);
+  vec2 row = mix(corners.xy, corners.zw, t.y);
+  return mix(row.x, row.y, t.x);
 }
 float clouds(vec3 p) { return (noise(p) + 0.5 * noise(p * 2.03 + 7.1) + 0.25 * noise(p * 4.1 + 3.7)) / 1.75; }
 
@@ -85,9 +100,9 @@ float clouds(vec3 p) { return (noise(p) + 0.5 * noise(p * 2.03 + 7.1) + 0.25 * n
 vec3 spots(vec3 p) {
   vec3 cell = floor(p);
   vec3 found = vec3(9.0, 9.0, 0.0);
-  for (int z = -1; z <= 1; z++) for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
+  ${EACH_NEIGHBOUR}
     vec3 there = cell + vec3(x, y, z);
-    vec3 own = chance(there);
+    vec3 own = scattered(there);
     float away = length(there + 0.15 + 0.7 * own - p);
     if (away < found.x) found = vec3(away, found.x, fract(own.x * 17.0 + own.y * 5.0));
     else if (away < found.y) found.y = away;
@@ -211,7 +226,7 @@ vec2 moleAt(vec3 mm) {
   float dark = 0.0;
   vec3 at = mm / 17.0;
   vec3 cell = floor(at);
-  for (int z = -1; z <= 1; z++) for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
+  ${EACH_NEIGHBOUR}
     vec3 there = cell + vec3(x, y, z);
     vec3 own = chance(there + 90.0);
     vec3 more = chance(there + 190.0);
@@ -323,7 +338,7 @@ uniform float gloss;
 uniform vec4 ageEnds[${AGE_PIECES}];
 uniform vec4 ageForms[${AGE_PIECES}];
 out vec4 result;
-${TOOLS}${MARKS}${HOLES}${MARKED}
+${TOOLS}${MARKS}${HOLES}${MARKED}${naturalSkin(EACH_NEIGHBOUR)}
 /** What lines of age do here: how far the skin stands in or out (mm), and how deep in a line it is, 0 to 1. */
 vec2 agedAt(vec3 place, vec3 mm) {
   if (old < 0.02 || place.y < 5.2 || place.z < 0.25 || place.y > 8.0) return vec2(0.0);
@@ -404,14 +419,33 @@ void main() {
   rough += 0.09 * (clouds(mm * 0.35 + 21.0) - 0.5) + 0.14 * pit + 0.05 * old;
   rough = mix(rough, 0.2, lips * gloss);
 
+  // Veins and sinews, the crossed creases of old arms and hands, stretch marks, and nails (naturalSkin.ts).
+  vec3 at = oneSide(vPlace);
+  Limb limb = limbAt(at);
+  height += 0.95 * veinsAt(at, limb).x + 0.95 * sinewsAt(at, limb);
+  float aging = smoothstep(0.3, 1.0, old) * max(limb.arm, limb.leg);
+  if (aging > 0.0) {
+    vec3 q = mm - limb.way * dot(mm, limb.way) * 0.35;
+    height -= 0.16 * aging * (1.0 - smoothstep(0.0, 0.3, abs(noise(q * 0.42) * 2.0 - 1.0))) * shown(0.42, texel);
+    height -= 0.12 * aging * (1.0 - smoothstep(0.0, 0.3, abs(noise(q * 0.21 + 30.0) * 2.0 - 1.0)));
+  }
+  float stretched = stretchedAt(at, limb);
+  height -= 0.2 * stretched;
+  rough = mix(rough, 0.42, 0.6 * stretched);
+  vec2 nail = nailAt(at);
+  height = mix(height, 0.12 * polish.a, nail.x);
+  rough = mix(rough, mix(0.4, 0.2, polish.a), nail.x);
+
   // Moles stand up a little. A scar is a smooth groove between two low ridges, without pores or lines.
   if (moles > 0.0) height += 0.16 * moleAt(arranged(mm)).x;
   vec2 scar = scarAt(vPlace);
   height = mix(height, 0.0, 0.8 * scar.y) + 0.12 * scar.y * (1.0 - scar.x) - 0.3 * scar.x;
   rough = mix(rough, 0.4, 0.8 * scar.y);
   // What was put on the skin by hand (markShaders.ts).
+  float wet = sweatAt(at, limb);
   if (marked > 0.5) {
     vec4 flesh = markedBy(markFlesh);
+    wet = max(wet, flesh.a);
     vec4 under = markedBy(markTone);
     float coat = markedBy(markCoat).a;
     if (flesh.r > 0.0) {
@@ -433,13 +467,15 @@ void main() {
     // Paint and dirt fill the skin's lines and have no shine of their own.
     height *= 1.0 - 0.45 * coat;
     rough = mix(rough, 0.74, coat);
-    float wet = flesh.a;
-    if (wet > 0.0) {
-      float drop = dropsAt(mm, wet) * shown(0.3, texel);
-      height = mix(height, 0.5 * height, 0.7 * wet) + 0.55 * drop;
-      rough = mix(rough, 0.2, max(drop, smoothstep(0.0, 0.7, wet) * (0.82 + 0.18 * noise(mm * 0.2 + 8.0))));
-    }
   }
+  if (wet > 0.0) {
+    float drop = dropsAt(mm, wet) * shown(0.3, texel);
+    height = mix(height, 0.5 * height, 0.7 * wet) + 0.55 * drop;
+    rough = mix(rough, 0.2, max(drop, smoothstep(0.0, 0.7, wet) * (0.82 + 0.18 * noise(mm * 0.2 + 8.0))));
+  }
+  float grime = grimeAt(at, mm, limb);
+  height *= 1.0 - 0.35 * grime;
+  rough = mix(rough, 0.78, grime * (1.0 - 0.6 * wet));
   // Healed skin round a piercing is smooth, and swollen skin is drawn tight.
   Pierced pierced = piercedAt(vPlace, texel);
   height = mix(height, 0.0, 0.7 * max(pierced.healed, pierced.inside)) + pierced.height;
@@ -509,6 +545,8 @@ uniform sampler2D scalpMap;
 uniform float mapped;
 /** 0 the lightest skin, 1 the darkest. */
 uniform float tone;
+/** 0 for the young, 1 for the old. */
+uniform float old;
 uniform float flush;
 uniform float freckles;
 /** The beard's own colour, in linear light. */
@@ -519,7 +557,7 @@ uniform vec4 eyeshadow;
 uniform vec4 blush;
 uniform float eyeliner;
 out vec4 result;
-${TOOLS}${MARKS}${GROWTH}${HOLES}${MARKED}
+${TOOLS}${MARKS}${GROWTH}${HOLES}${MARKED}${naturalSkin(EACH_NEIGHBOUR)}
 /** A patch of forehead, in the picture: plain skin, to stand in for the painted scalp. */
 const vec2 FOREHEAD = vec2(0.795, 0.5176);
 
@@ -576,13 +614,33 @@ void main() {
   float patchy = clouds(mm * 0.11);
   float speckled = clouds(mm * 0.75 + 31.0);
   float skinOnly = (1.0 - covered) * (1.0 - 0.6 * lips);
-  colour *= 1.0 + skinOnly * (0.10 * (patchy - 0.5) + 0.14 * (speckled - 0.5));
+  float uneven = weather.w;
+  colour *= 1.0 + skinOnly * (mix(0.06, 0.2, uneven) * (patchy - 0.5) + mix(0.1, 0.24, uneven) * (speckled - 0.5));
+  // Broader still, some of it is yellower and some of it redder: thin skin over blood, or thick skin over none.
+  float broad = clouds(mm * 0.034 + 9.0) - 0.5;
+  colour *= mix(vec3(1.0), broad > 0.0 ? vec3(1.01, 0.78, 0.76) : vec3(0.97, 0.97, 0.78), skinOnly * uneven * min(1.0, abs(broad) * 3.2) * (1.0 - 0.45 * tone));
   float blood = clouds(mm * 0.3 + 57.0);
   float red = skinOnly * (flush * flushShare(vPlace) * (0.55 + 0.9 * blood) + 0.22 * (blood - 0.45)) * (1.0 - 0.55 * tone);
   colour *= mix(vec3(1.0), vec3(1.05, 0.80, 0.78), clamp(red, -0.5, 1.0));
   colour *= 1.0 - 0.16 * pit;
   // Less light gets out of a line than out of the skin beside it, and what does is redder.
   colour *= mix(vec3(1.0), mix(vec3(0.78, 0.63, 0.58), vec3(0.7, 0.62, 0.6), tone), 0.5 * near.y);
+
+  // Arms and legs: what the sun has reached, knuckles and elbows, veins, and the spots of age.
+  vec3 at = oneSide(vPlace);
+  Limb limb = limbAt(at);
+  if (weather.x > 0.0) colour *= mix(vec3(1.0), mix(vec3(0.73, 0.53, 0.41), vec3(0.68, 0.62, 0.6), tone), clamp(weather.x * sunnedAt(at, limb), 0.0, 1.0) * skinOnly);
+  float joint = jointsAt(at, limb) * worn.x * (0.75 + 0.5 * blood);
+  colour *= mix(vec3(1.0), mix(vec3(0.99, 0.7, 0.67), vec3(0.6, 0.55, 0.55), tone), clamp(joint, 0.0, 1.0));
+  vec2 vein = veinsAt(at, limb);
+  colour *= mix(vec3(1.0), mix(vec3(0.6, 0.82, 0.88), vec3(0.7, 0.76, 0.86), tone), 0.8 * vein.y);
+  if (old > 0.25) {
+    float where = limb.arm * smoothstep(0.9, 1.6, limb.along) * smoothstep(-0.3, 0.4, backOfArm(limb)) + 0.6 * smoothstep(6.7, 7.4, vPlace.y) * smoothstep(0.35, 0.65, at.x) * (1.0 - scalp);
+    float spotted = max(freckleAt(mm, 8.5, 210.0, where * smoothstep(0.25, 1.0, old) * 0.42), 0.8 * freckleAt(mm, 5.0, 260.0, where * smoothstep(0.25, 1.0, old) * 0.4));
+    colour *= mix(vec3(1.0), mix(vec3(0.7, 0.5, 0.37), vec3(0.55, 0.47, 0.44), tone), 0.8 * spotted * skinOnly);
+  }
+  float stretched = stretchedAt(at, limb);
+  colour = mix(colour, mix(plain * vec3(1.12, 0.94, 0.95), plain * vec3(1.45, 1.3, 1.28), tone), (0.4 + 0.25 * noise(mm * 0.9)) * stretched);
 
   // Freckles: most over the nose and cheeks, fewer on the forehead, shoulders and arms.
   if (freckles > 0.0) {
@@ -592,6 +650,8 @@ void main() {
       + 0.7 * smoothstep(3.6, 5.2, vPlace.y) * (1.0 - smoothstep(5.8, 6.2, vPlace.y)) * smoothstep(0.6, 1.6, abs(vPlace.x)) + 0.35 * smoothstep(2.4, 3.4, abs(vPlace.x)), 0.0, 1.0);
     // They come in drifts: where it is thin, only the darkest show.
     vec3 own = arranged(mm);
+    // Palms have none.
+    where *= 1.0 - limb.arm * smoothstep(1.9, 2.1, limb.along) * smoothstep(0.35, -0.05, backOfArm(limb));
     float thick = where * (0.35 + 0.9 * clouds(own * 0.12 + 71.0)) * (0.35 + 0.95 * freckles);
     float spotted = max(max(freckleAt(own, 4.4, 5.0, thick), freckleAt(own, 3.1, 60.0, thick)), 0.8 * freckleAt(own, 2.0, 130.0, thick));
     spotted *= skinOnly * (0.6 + 0.4 * freckles) * min(1.0, freckles * 4.0);
@@ -659,6 +719,23 @@ void main() {
       vec3 inked = colour * min(dye / vec3(0.78, 0.55, 0.45), vec3(1.25)) * 0.93 + mix(vec3(0.0125, 0.0128, 0.0145), vec3(0.0065, 0.006, 0.0065), tone);
       colour = mix(colour, inked, ink.a * (0.965 + 0.035 * noise(mm * 0.8)));
     }
+  }
+
+  // Hair on arms, legs and chest: single hairs, in the colour of the head's.
+  if (nature.y + nature.z > 0.0) {
+    vec3 facing = normalize(cross(dFdx(vPlace), dFdy(vPlace)) + 1e-12);
+    colour = mix(colour, mix(hairColour * 0.6, colour * 0.4, 0.25), bodyHairAt(at, limb, facing, max(length(dFdx(mm)), length(dFdy(mm)))));
+  }
+  // Nails: pink where they lie on flesh, paler at the root and past the fingertip, or whatever they are painted.
+  vec2 nail = nailAt(at);
+  if (nail.x > 0.0) {
+    vec3 bed = mix(plain * vec3(1.1, 0.78, 0.76), plain * vec3(1.65, 1.2, 1.08), tone);
+    vec3 horn = mix(vec3(0.78, 0.68, 0.58), plain * vec3(2.4, 2.3, 2.2), 0.55 * tone);
+    // The free end follows the fingertip's curve; the pale half moon lies at the root.
+    bed = mix(bed, horn, 0.8 * smoothstep(0.62, 0.7, nail.y) + 0.2 * smoothstep(-0.55, -0.72, nail.y));
+    // The skin round it is a little darker where they meet.
+    colour *= 1.0 - 0.18 * smoothstep(0.0, 0.5, nail.x) * (1.0 - nail.x);
+    colour = mix(colour, mix(bed, polish.rgb, polish.a), nail.x * mix(0.82, 1.0, polish.a));
   }
 
   // Shaved or short hair on the face: the skin over its roots is duller, and each hair that shows is a dark fleck lying downward.
@@ -740,7 +817,11 @@ void main() {
     float shade = clamp(lightOf(colour) / max(lightOf(plain), 1e-3), 0.5, 1.4);
     colour = mix(colour, laid * mix(1.0, shade, 0.35), min(1.0, coat.a * 1.02));
   }
-  colour *= 1.0 - 0.13 * flesh.a;
+  float grime = grimeAt(at, mm, limb);
+  // Dirt keeps under the ends of nails.
+  grime = max(grime, 0.8 * weather.z * nail.x * smoothstep(0.7, 0.9, nail.y));
+  colour = mix(colour, vec3(0.062, 0.043, 0.028) * (0.7 + 0.6 * noise(mm * 0.3 + 70.0)), 0.9 * grime);
+  colour *= 1.0 - 0.13 * max(flesh.a, sweatAt(at, limb));
 
   result = vec4(toSrgb(colour), 1.0);
 }`;

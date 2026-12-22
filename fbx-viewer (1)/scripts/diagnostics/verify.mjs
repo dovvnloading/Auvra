@@ -366,6 +366,7 @@ const EXEMPT = new Map(Object.entries({
   'utils/character/markReach.ts': 'pure-utility',
   'utils/character/markPainter.ts': 'pure-utility',
   'utils/character/markShaders.ts': 'pure-utility',
+  'utils/character/naturalSkin.ts': 'pure-utility',
   'utils/character/markSets.ts': 'pure-utility',
   'utils/character/designs.ts': 'pure-utility',
   'utils/character/designPictures.ts': 'pure-utility',

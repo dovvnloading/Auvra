@@ -267,7 +267,16 @@ export const rollRecipe = (kit: CharacterKit, recipe: CharacterRecipe, { part, r
     Object.assign(next.skin, { lipstick: some(0.8, 0.25, 0.8), gloss: some(0.4, 0.2, 0.7), blush: some(0.7, 0.15, 0.5), eyeshadow: some(0.65, 0.2, 0.6), eyeliner: some(0.6, 0.3, 0.8) });
     // Pale pinks look like chalk on dark skin.
     const [lipstick, eyeshadow, blush] = oneOf(next.skinTone > 0.55 ? DEEP_MAKEUP_SETS : MAKEUP_SETS);
-    next.makeup = madeUp ? { lipstick, eyeshadow, blush } : { ...MAKEUP_COLOURS };
+    next.makeup = madeUp ? { lipstick, eyeshadow, blush, nails: lipstick } : { ...MAKEUP_COLOURS };
+    // Hair on arms and legs comes with being a man and with dark hair; what the sun has done, with fair skin that has been out in it.
+    Object.assign(next.skin, {
+      nails: madeUp && random() < 0.5 ? 1 : 0,
+      uneven: share(about(PLAIN_SKIN.uneven, 0.14)),
+      veins: share(about(PLAIN_SKIN.veins + (kind === 'male' ? 0.1 : -0.12), 0.14)),
+      joints: share(about(PLAIN_SKIN.joints, 0.12)),
+      sun: random() < 0.35 ? share(between(0.15, 0.6)) : 0,
+      bodyHair: kind === 'male' && grown ? share(about(next.macros.asian > 0.5 ? 0.15 : 0.45, 0.2)) : 0,
+    });
   }
 
   if (whole || part === 'clothes') {

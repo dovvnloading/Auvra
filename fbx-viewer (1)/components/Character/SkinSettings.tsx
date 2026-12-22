@@ -14,7 +14,7 @@ import { LETTER_STYLES } from '../../utils/character/tattooLetters';
 import { ArrowDownIcon, ArrowUpIcon, CopyIcon, EyeIcon, EyeOffIcon, ImageIcon, MirrorIcon, PlusIcon, ResetIcon, TextIcon, TrashIcon } from '../UI/Icons';
 import { Button, IconButton, Section, Segmented, TextInput } from '../UI/kit';
 import { ItemPicker, SettingRow, Swatches } from './controls';
-import { ScarGroup, SkinGroup } from './LookSettings';
+import { BodySkinGroup, ScarGroup, SkinGroup, WearGroup } from './LookSettings';
 import type { HeldDesign } from './MarksByHand';
 import { layerName, type SkinTab, type SkinWork } from './useSkinWork';
 
@@ -382,7 +382,7 @@ export interface SkinSettingsProps {
 
 /** The character's skin: tattoos, what is painted on it, and what it is like all over. */
 export const SkinSettings: React.FC<SkinSettingsProps> = ({ kit, recipe, onChange, work, onLook }) => {
-  const [open, setOpen] = useState({ skin: true, scars: true });
+  const [open, setOpen] = useState({ skin: true, body: true, wear: false, scars: true });
   return (
     <>
       <div className="border-b border-line p-2">
@@ -394,10 +394,12 @@ export const SkinSettings: React.FC<SkinSettingsProps> = ({ kit, recipe, onChang
       {work.tab === 'paint' && <Section title="Ready-made"><ReadyMade kit={kit} work={work} group="marks" /></Section>}
       {work.tab === 'over' && (
         <>
-          <Section title="Tone">
+          <Section title="Colour">
             <SettingRow label="Tone" value={recipe.skinTone} min={0} max={1} shown={toneWord(recipe.skinTone)} changed={false} onChange={(skinTone) => onChange({ ...recipe, skinTone })} onReset={() => undefined} />
           </Section>
           <SkinGroup recipe={recipe} onChange={onChange} open={open.skin} onToggle={() => setOpen((now) => ({ ...now, skin: !now.skin }))} />
+          <BodySkinGroup recipe={recipe} onChange={onChange} open={open.body} onToggle={() => setOpen((now) => ({ ...now, body: !now.body }))} />
+          <WearGroup recipe={recipe} onChange={onChange} open={open.wear} onToggle={() => setOpen((now) => ({ ...now, wear: !now.wear }))} />
           <ScarGroup recipe={recipe} onChange={onChange} open={open.scars} onToggle={() => setOpen((now) => ({ ...now, scars: !now.scars }))} />
         </>
       )}
