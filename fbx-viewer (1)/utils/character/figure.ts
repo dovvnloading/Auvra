@@ -1,21 +1,21 @@
 import * as THREE from 'three';
 import { setShadingModel } from '../../runtime/materials/shadingModel';
-import { BodyShaper, addExpression } from './body';
+import { BodyShaper, addExpression, isOnFace } from './body';
 import { coveredBodyVertices, fitItem, itemSkinWeights } from './fit';
 import { growBeard, placeBeard, type Beard } from './beard';
 import { clothKey } from './clothLook';
 import { dentureOf } from './dentistry';
 import { BEARDS } from './detail';
 import { beardCoils } from './coilyHair';
-import { growHairLocks, placeHairLocks, readStrandField, roomForLocks, type GrownLocks, type HairLocks, type PlacedLocks } from './hairLocks';
+import { growHairLocks, lockSkinWeights, placeHairLocks, readStrandField, roomForLocks, type GrownLocks, type HairLocks, type PlacedLocks } from './hairLocks';
 import type { FaceMix } from './expressions';
 import type { CharacterKit, GrownHair, KitItem, KitSurface } from './kit';
 import { TONGUE_AT, jewelleryPictureKey, jewelleryPictures, pieceAt } from './jewellery';
 import { isUpperJaw, mouthLight } from './mouth';
-import { bendBones, bendPoints, type BentBones, type PoseMix } from './pose';
+import { buildOf, type Build } from './movements';
+import { bendBones, bendPoints, floorUnder, type BentBones, type PoseMix } from './pose';
 import type { CharacterRecipe } from './recipe';
 import type { BodyPoint, Carry } from './shaping';
-import { KIT_METRES } from './skeleton';
 import { spotOnBody } from './piercedSkin';
 import { PIERCING_SPOTS, areaOf, spotOf, type PiercingId, type PiercingSpot } from './piercings';
 import { BEARD_ROUGHNESS, BEARD_SPECULAR, COILS_RELIEF, EYES, HAIR_DRAWN_OUT, HAIR_SPECULAR, HAIR_UNDER_SHADE, JEWELLERY_COAT, MOUTH_SPECULAR, SPIT, TEETH_SHADE, coilsRoughness, hairHighlight, roughnessOf } from './looks';
@@ -26,12 +26,15 @@ import { HAIR_PICTURES, SkinPainter, skinPictureKey, skinPictureSize, type HairP
 import { SkinUnder } from './skinUnder';
 import { SKIN_PARTS, SKIN_PICTURES, SKIN_WINDOWS, isFaceTriangle, type SkinPart, type SkinPicture } from './skinParts';
 import { reachOf } from './skinReach';
+import { KIT_METRES, characterSkeleton, type CharacterSkeleton } from './skeleton';
+import { StageBones, bentMesh, hang, type Held } from './stageBones';
 import { cornerTangents, domeEyeNormals, vertexNormals } from './surface';
 import { TEETH, type ToothId } from './teeth';
 import { plus, type Vector } from './vectors';
 import { teethPictureKey } from './teethShaders';
 import { markOpened, stretchKey } from './stretchedLobes';
 import { clothesOver, wornItems } from './worn';
+import { drawnIn, insideLegs, movedBy } from './underClothes';
 
 /**
  * The character the creator shows: its body and the add-ons it wears as meshes that take each new
@@ -68,6 +71,8 @@ class SurfaceGeometry {
   private readonly tangent: THREE.BufferAttribute | null = null;
   private readonly eyes: boolean;
   private readonly grown: boolean;
+  /** What rays land on, as it was last bent. */
+  private solid: { mesh: THREE.Mesh; stamp: number } | null = null;
   /** The group each triangle is drawn in, where there are several. */
   private readonly groupOf: Uint8Array | null = null;
   private readonly groupCount: number;
@@ -131,8 +136,38 @@ class SurfaceGeometry {
     }
     this.position.needsUpdate = true;
     this.normal.needsUpdate = true;
-    this.geometry.computeBoundingSphere();
-    this.geometry.computeBoundingBox();
+  }
+
+  /** Has it hang on bones, four a vertex of the surface. */
+  hang(held: Held): void {
+    hang(this.geometry, held, this.surface.corners);
+  }
+
+  /** What a ray meets of it where it is seen: `positions` are its vertices as bent, and `stamp` a number of its own for each time they were. `shown` is the mesh that draws it. */
+  solidAt(positions: Float32Array, stamp: number, shown: THREE.Mesh): THREE.Mesh {
+    const { corners } = this.surface;
+    if (!this.solid) {
+      const geometry = new THREE.BufferGeometry();
+      geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(corners.length * 3), 3));
+      geometry.setIndex(this.index);
+      this.solid = { mesh: new THREE.Mesh(geometry), stamp: -1 };
+    }
+    const { mesh } = this.solid;
+    const { geometry } = mesh;
+    if (this.solid.stamp !== stamp) {
+      const placed = geometry.getAttribute('position').array as Float32Array;
+      for (let corner = 0; corner < corners.length; corner += 1) {
+        for (let axis = 0; axis < 3; axis += 1) placed[corner * 3 + axis] = positions[corners[corner] * 3 + axis];
+      }
+      geometry.boundingSphere = null;
+      geometry.boundingBox = null;
+      this.solid.stamp = stamp;
+    }
+    geometry.groups = this.geometry.groups;
+    geometry.drawRange = this.geometry.drawRange;
+    mesh.material = shown.material;
+    mesh.matrixWorld.copy(shown.matrixWorld);
+    return mesh;
   }
 
   /** Draws only the triangles with a vertex `hidden` does not mark (all of them without it). */
@@ -316,14 +351,14 @@ const hairMaterial = (roughness: number, paint: HairPaint): THREE.MeshPhysicalMa
 };
 
 /** Has a mesh of cards drawn as a solid middle, and in a second pass over it its soft edge, which is returned. */
-const softEdge = (mesh: THREE.Mesh, material: THREE.Material, order: number): THREE.Mesh => {
+const softEdge = (mesh: THREE.Mesh, material: THREE.Material, order: number, bones: StageBones): THREE.Mesh => {
   material.alphaTest = 0.5;
   const edge = material.clone();
   edge.alphaTest = 0;
   edge.transparent = true;
   edge.depthWrite = false;
   edge.forceSinglePass = true;
-  const fringe = new THREE.Mesh(mesh.geometry, edge);
+  const fringe = bentMesh(mesh.geometry, edge, bones);
   fringe.renderOrder = order;
   fringe.castShadow = false;
   mesh.add(fringe);
@@ -345,7 +380,7 @@ class LocksMesh {
   private readonly placed: PlacedLocks;
   private readonly geometry = new THREE.BufferGeometry();
 
-  constructor(name: string, locks: GrownLocks, tufts: HairPaint, roughness: number, order: number) {
+  constructor(name: string, locks: GrownLocks, held: Held, tufts: HairPaint, roughness: number, order: number, bones: StageBones) {
     this.placed = roomForLocks(locks);
     const { positions, normals, tangents } = this.placed;
     for (const [name, data, size] of [['position', positions, 3], ['normal', normals, 3], ['tangent', tangents, 4]] as const) {
@@ -354,21 +389,20 @@ class LocksMesh {
     this.geometry.setAttribute('uv', new THREE.BufferAttribute(locks.uvs, 2));
     this.geometry.setAttribute('color', new THREE.BufferAttribute(locks.tints, 3, true));
     this.geometry.setIndex(new THREE.BufferAttribute(locks.triangles, 1));
+    hang(this.geometry, held);
     const material = hairMaterial(roughness, tufts);
     material.vertexColors = true;
-    this.mesh = new THREE.Mesh(this.geometry, material);
+    this.mesh = bentMesh(this.geometry, material, bones);
     this.mesh.name = name;
     this.mesh.castShadow = true;
     this.mesh.receiveShadow = true;
-    const fringe = softEdge(this.mesh, material, order);
+    const fringe = softEdge(this.mesh, material, order, bones);
     this.materials = [material, fringe.material as THREE.MeshPhysicalMaterial];
   }
 
   place(put: (into: PlacedLocks) => void): void {
     put(this.placed);
     for (const name of ['position', 'normal', 'tangent']) this.geometry.attributes[name].needsUpdate = true;
-    this.geometry.computeBoundingSphere();
-    this.geometry.computeBoundingBox();
   }
 
   dispose(): void {
@@ -381,13 +415,18 @@ class LocksMesh {
 interface FigurePart {
   item: KitItem;
   surface: SurfaceGeometry;
-  positions: Float32Array;
+  /** Where its vertices are on the character standing as made. */
+  standing: Float32Array;
+  /** Where they are as it is bent, and when that was worked out (CharacterFigure.stance). */
+  bent: { positions: Float32Array; stance: number };
   material: THREE.MeshStandardMaterial | THREE.MeshPhysicalMaterial;
   mesh: THREE.Mesh;
   fringe: THREE.Mesh | null;
   hair: HairPaint | null;
   /** The bones it hangs on, four a vertex. */
-  held: { bones: Uint8Array; weights: Float32Array };
+  held: Held;
+  /** It hangs on skin that moves with the face. */
+  onFace: boolean;
   /** The locks grown on hair, once they are. */
   locks: LocksMesh | null;
   grown: HairLocks | null;
@@ -395,8 +434,13 @@ interface FigurePart {
   dyed: { texture: THREE.Texture | null; key: string | null };
 }
 
-const placeLocks = ({ locks, grown, item, positions, surface }: FigurePart): void => {
-  if (grown) locks?.place((into) => placeHairLocks(grown, item.surface, positions, surface.normals, into));
+/** Room for an add-on's vertices, standing and bent. */
+const roomFor = ({ vertexCount }: KitItem): Pick<FigurePart, 'standing' | 'bent'> => ({
+  standing: new Float32Array(vertexCount * 3), bent: { positions: new Float32Array(vertexCount * 3), stance: -1 },
+});
+
+const placeLocks = ({ locks, grown, item, standing, surface }: FigurePart): void => {
+  if (grown) locks?.place((into) => placeHairLocks(grown, item.surface, standing, surface.normals, into));
 };
 
 /** A beard as shown. */
@@ -419,16 +463,14 @@ class SurfaceGlow {
   private readonly geometry = new THREE.BufferGeometry();
   private readonly strength: THREE.BufferAttribute;
 
-  constructor(over: THREE.BufferGeometry, material: THREE.Material) {
+  constructor(over: THREE.BufferGeometry, material: THREE.Material, bones: StageBones) {
     this.over = over;
     const position = over.getAttribute('position');
     this.strength = new THREE.BufferAttribute(new Float32Array(position.count * 4).fill(1), 4).setUsage(THREE.DynamicDrawUsage);
-    this.geometry.setAttribute('position', position);
+    for (const name of ['position', 'skinIndex', 'skinWeight']) this.geometry.setAttribute(name, over.getAttribute(name));
     this.geometry.setAttribute('color', this.strength);
     this.geometry.setIndex(over.getIndex());
-    this.mesh = new THREE.Mesh(this.geometry, material);
-    // Its surface moves as the body is shaped, and it is small beside the body it is on.
-    this.mesh.frustumCulled = false;
+    this.mesh = bentMesh(this.geometry, material, bones);
     this.mesh.renderOrder = 1;
   }
 
@@ -447,10 +489,16 @@ class SurfaceGlow {
 /** What the character is doing: how it is held, its face's movements by kit expression id, and where its eyes look. */
 export interface Acting {
   pose: PoseMix;
+  /** How it would be held if it were not moving, for a view to be set by; as `pose` if left out. */
+  still?: PoseMix;
   face: FaceMix;
   /** Degrees the eyes are turned to its left and up. */
   gaze: readonly [number, number];
 }
+
+/** How far above the lowest place of a character standing as made its feet are looked over, in decimetres, and how many of its other vertices are passed by for each looked at. */
+const SOLE_REACH = 1.2;
+const SOLE_SAMPLES = 29;
 
 const STANDING: Acting = { pose: [], face: {}, gaze: [0, 0] };
 
@@ -541,16 +589,30 @@ export class CharacterFigure {
   private readonly textures: FigureTextures;
   private readonly parts = new Map<string, FigurePart>();
   private readonly lifted = new THREE.Group();
-  /** Kit vertex places as shown: the shaped body with its face moved, bent as its pose has it. */
-  private shown: Float32Array;
-  /** The same before it is bent. */
+  /** Kit vertex places on the shaped body with its face moved, standing as made. */
   private standing: Float32Array;
   private acting: Acting = STANDING;
+  private readonly bones: StageBones;
+  /** The skeleton of the body as it is shaped. */
+  private skeleton: CharacterSkeleton;
   private bent: BentBones | null = null;
-  private readonly bodyWeights: Float32Array;
+  /** What its movements are fitted to, worked out when it is asked for. */
+  private built: Build | null = null;
+  /** The height of the lowest place of it and what it wears, standing as made. */
+  private lowest = 0;
+  /** Counts the times anything was bent or placed again: what is worked out from that is worked out once each. */
+  private stance = 0;
+  /** The body as it is bent, worked out when it is asked for. */
+  private readonly bentBody: { positions: Float32Array; stance: number };
+  /** The body and what is worn near the floor, and a few places all over, for finding the lowest. */
+  private soles: { points: Float32Array; held: Held } = { points: new Float32Array(0), held: { bones: new Uint8Array(0), weights: new Float32Array(0) } };
+  private readonly bodyHeld: Held;
   private recipe: CharacterRecipe | null = null;
   private hiddenKey = '';
   private hidden: Uint8Array | null = null;
+  /** What lies over skin, and how far that skin is moved out of its way. */
+  private covering: readonly KitItem[] = [];
+  private drawn: Float32Array | null = null;
   private readonly bodyMesh: THREE.Mesh;
   /** What shows a part of the body is under the pointer: on the body, and on each add-on it has been under, by item id. */
   private readonly glows = new Map<string, SurfaceGlow>();
@@ -564,15 +626,18 @@ export class CharacterFigure {
     this.kit = kit;
     this.urlOf = urlOf;
     this.shaper = new BodyShaper(kit);
-    this.shown = this.shaper.positions;
     this.standing = this.shaper.positions;
-    this.bodyWeights = Float32Array.from(kit.weightValues, (value) => value / 255);
+    this.bones = new StageBones(kit.bones.length);
+    this.skeleton = characterSkeleton(kit, this.shaper.positions);
+    this.bentBody = { positions: new Float32Array(this.standing.length), stance: -1 };
+    this.bodyHeld = { bones: kit.weightBones, weights: Float32Array.from(kit.weightValues, (value) => value / 255) };
     this.textures = new FigureTextures(urlOf, () => this.changed());
     this.painter = new SkinPainter(kit, urlOf);
     this.body = new SurfaceGeometry(kit.body, kit.bodyVertexCount, {
       groups: { count: SKIN_PARTS.length, of: (a, b, c) => SKIN_PARTS.indexOf(isFaceTriangle(kit.body.uvs, a, b, c) ? 'face' : 'body') },
     });
-    const bodyMesh = new THREE.Mesh(this.body.geometry, SKIN_PARTS.map((part) => this.skins[part].material));
+    this.body.hang(this.bodyHeld);
+    const bodyMesh = bentMesh(this.body.geometry, SKIN_PARTS.map((part) => this.skins[part].material), this.bones);
     bodyMesh.name = 'Body';
     bodyMesh.castShadow = true;
     bodyMesh.receiveShadow = true;
@@ -589,7 +654,8 @@ export class CharacterFigure {
   touch(ray: THREE.Raycaster): { point: BodyPoint; place: THREE.Vector3; carry?: Carry } | null {
     if (!this.lifted.visible) return null;
     const clothes = [...this.parts.values()].filter(({ item, mesh }) => mesh.visible && (item.kind === 'clothes' || item.kind === 'eyes'));
-    const [hit] = ray.intersectObjects([this.bodyMesh, ...clothes.map(({ mesh }) => mesh)], false);
+    const solids = clothes.map((part) => this.solidOf(part));
+    const [hit] = ray.intersectObjects([this.solidBody(), ...solids], false);
     if (!hit?.face) return null;
     const corners = [hit.face.a, hit.face.b, hit.face.c];
     const mesh = hit.object as THREE.Mesh;
@@ -597,7 +663,7 @@ export class CharacterFigure {
     const [a, b, c] = corners.map((corner) => new THREE.Vector3().fromBufferAttribute(position, corner));
     const shares = THREE.Triangle.getBarycoord(mesh.worldToLocal(hit.point.clone()), a, b, c, new THREE.Vector3());
     if (!shares) return null;
-    const worn = clothes.find((part) => part.mesh === mesh);
+    const worn = clothes[solids.indexOf(mesh)];
     const total = new Map<number, number>();
     const add = (vertex: number, share: number) => { if (share > 0) total.set(vertex, (total.get(vertex) ?? 0) + share); };
     corners.forEach((corner, at) => {
@@ -622,7 +688,7 @@ export class CharacterFigure {
     vertices.forEach((vertex, at) => {
       for (let slot = vertex * 4; slot < vertex * 4 + 4; slot += 1) {
         const bone = this.kit.weightBones[slot];
-        pulls.set(bone, (pulls.get(bone) ?? 0) + weights[at] * this.bodyWeights[slot]);
+        pulls.set(bone, (pulls.get(bone) ?? 0) + weights[at] * this.bodyHeld.weights[slot]);
       }
     });
     return (own, moved) => bent.carry([...pulls], own, moved);
@@ -635,7 +701,7 @@ export class CharacterFigure {
       const shine = (id: string, mesh: THREE.Mesh, strengthOf: (corner: number) => number) => {
         let glow = this.glows.get(id);
         if (!glow) {
-          glow = new SurfaceGlow(mesh.geometry, this.glowMaterial);
+          glow = new SurfaceGlow(mesh.geometry, this.glowMaterial, this.bones);
           this.glows.set(id, glow);
           mesh.add(glow.mesh);
         }
@@ -658,16 +724,88 @@ export class CharacterFigure {
     this.onChange();
   }
 
-  /** Has the character do something else, changing only what that changes. */
+  /** Has the character do something else, changing only what that changes. Whoever has it act draws it: this asks for no picture. */
   act(acting: Acting): void {
     const before = this.acting;
     this.acting = acting;
     if (!this.recipe || this.disposed) return;
-    if (!samePose(before.pose, acting.pose) || !sameFace(before.face, acting.face)) this.place(true);
+    if (!sameFace(before.face, acting.face)) this.placeFace();
     else if (before.gaze[0] !== acting.gaze[0] || before.gaze[1] !== acting.gaze[1]) {
       for (const part of this.parts.values()) if (part.item.kind === 'eyes') this.placePart(part);
-      this.changed();
+      this.stance += 1;
+    } else if (samePose(before.pose, acting.pose)) return;
+    if (!samePose(before.still ?? before.pose, acting.still ?? acting.pose)) this.revision += 1;
+    if (!samePose(before.pose, acting.pose)) this.bend();
+  }
+
+  /** Bends everything as it is held now, and stands its lowest point on the floor, or as far off it as it is to be. */
+  private bend(): void {
+    this.bent = bendBones(this.kit, this.shaper.positions, this.acting.pose, this.skeleton);
+    this.bones.hold(this.bent?.moves ?? null);
+    this.stance += 1;
+    const { points, held: { bones, weights } } = this.soles;
+    const moves = this.bent?.moves;
+    let lowest = Infinity;
+    for (let point = 0; point * 3 < points.length; point += 1) {
+      const at = point * 3;
+      let height = moves ? 0 : points[at + 1];
+      if (moves) {
+        for (let slot = point * 4; slot < point * 4 + 4; slot += 1) {
+          if (!weights[slot]) continue;
+          const row = bones[slot] * 12 + 4;
+          height += weights[slot] * (moves[row] * points[at] + moves[row + 1] * points[at + 1] + moves[row + 2] * points[at + 2] + moves[row + 3]);
+        }
+      }
+      if (height < lowest) lowest = height;
     }
+    this.lifted.position.y = points.length ? -floorUnder(this.acting.pose, lowest) * KIT_METRES : 0;
+  }
+
+  /** The body's vertices as they are seen. */
+  private get shown(): Float32Array {
+    if (!this.bent) return this.standing;
+    if (this.bentBody.stance !== this.stance) {
+      bendPoints(this.bent.moves, this.standing, this.bodyHeld.bones, this.bodyHeld.weights, this.bentBody.positions);
+      this.bentBody.stance = this.stance;
+    }
+    return this.bentBody.positions;
+  }
+
+  /** An add-on's vertices as they are seen. */
+  private seen({ standing, bent, held }: FigurePart): Float32Array {
+    if (!this.bent) return standing;
+    if (bent.stance !== this.stance) {
+      bendPoints(this.bent.moves, standing, held.bones, held.weights, bent.positions);
+      bent.stance = this.stance;
+    }
+    return bent.positions;
+  }
+
+  /** The body as it stands or would if it were not moving, and how far it is lifted. */
+  private still(): { positions: Float32Array; lift: number } {
+    const { still } = this.acting;
+    if (!still) return { positions: this.shown, lift: this.lifted.position.y };
+    const bent = bendBones(this.kit, this.shaper.positions, still, this.skeleton);
+    const positions = new Float32Array(this.standing);
+    if (bent) bendPoints(bent.moves, this.standing, this.bodyHeld.bones, this.bodyHeld.weights, positions);
+    let lowest = Infinity;
+    for (let vertex = 0; vertex < this.kit.bodyVertexCount; vertex += 1) lowest = Math.min(lowest, positions[vertex * 3 + 1]);
+    return { positions, lift: -lowest * KIT_METRES };
+  }
+
+  /** What its movements are fitted to; null before it has been given a shape. */
+  get build(): Build | null {
+    if (!this.recipe) return null;
+    this.built ??= buildOf(this.recipe.macros, this.skeleton, this.lowest);
+    return this.built;
+  }
+
+  private solidBody(): THREE.Mesh {
+    return this.body.solidAt(this.shown, this.stance, this.bodyMesh);
+  }
+
+  private solidOf(part: FigurePart): THREE.Mesh {
+    return part.surface.solidAt(this.seen(part), this.stance, part.mesh);
   }
 
   /** Which way a place in the root's space is from between the eyes, in degrees to the character's left and up, for eyes looking ahead at 0 and 0. */
@@ -676,7 +814,7 @@ export class CharacterFigure {
     if (!eyes) return null;
     const way = place.clone();
     way.y -= this.lifted.position.y;
-    way.divideScalar(KIT_METRES).sub(new THREE.Box3().setFromArray(eyes.positions).getCenter(new THREE.Vector3()));
+    way.divideScalar(KIT_METRES).sub(new THREE.Box3().setFromArray(this.seen(eyes)).getCenter(new THREE.Vector3()));
     if (this.bent) way.applyQuaternion(this.bent.turns[this.bent.boneNamed('Head')].clone().invert());
     return [THREE.MathUtils.radToDeg(Math.atan2(way.x, way.z)), THREE.MathUtils.radToDeg(Math.atan2(way.y, Math.hypot(way.x, way.z)))];
   }
@@ -687,6 +825,7 @@ export class CharacterFigure {
     const previous = this.recipe;
     this.recipe = recipe;
     const reshaped = this.shaper.shape(recipe.macros, recipe.details, recipe.piercings);
+    if (reshaped || !previous) this.skeleton = characterSkeleton(this.kit, this.shaper.positions);
 
     // Add-ons put on and taken off.
     const worn = wornItems(this.kit, recipe, this.shaper.positions);
@@ -742,54 +881,74 @@ export class CharacterFigure {
     const grown = this.grownBeards.get(key) ?? growBeard(this.kit, style, coiled);
     this.grownBeards.set(key, grown);
     const paint = this.beard?.paint ?? newHairPaint();
-    this.beard = { key, grown, paint, locks: new LocksMesh('Beard', grown, paint, BEARD_ROUGHNESS, 3.2) };
+    const held = lockSkinWeights(grown, this.kit.body, this.kit.weightBones, this.bodyHeld.weights);
+    this.beard = { key, grown, paint, locks: new LocksMesh('Beard', grown, held, paint, BEARD_ROUGHNESS, 3.2, this.bones) };
     for (const material of this.beard.locks.materials) material.specularIntensity = BEARD_SPECULAR;
     this.lifted.add(this.beard.locks.mesh);
     return true;
   }
 
-  /** Stands the character on the floor; `refit` first places the body and fits every add-on again. */
+  /** Finds what may be lowest and bends everything; `refit` first places the body and fits every add-on again. */
   private place(refit: boolean): void {
     if (refit) {
       this.standing = this.withFace(this.acting.face);
-      this.bent = bendBones(this.kit, this.shaper.positions, this.acting.pose);
-      this.shown = this.standing;
-      if (this.bent) {
-        this.shown = new Float32Array(this.standing.length);
-        bendPoints(this.bent.moves, this.standing, this.kit.weightBones, this.bodyWeights, this.shown);
-      }
-      this.body.update(this.shown);
+      this.showBody(true);
       for (const part of this.parts.values()) this.placePart(part);
-      const { beard } = this;
-      beard?.locks.place((into) => placeBeard(beard.grown, this.kit.body, this.shown, this.body.normals, into));
+      this.placeWhiskers();
     }
-    // Stand the lowest point of the body or anything worn on the floor.
-    let lowest = Infinity;
-    for (let vertex = 0; vertex < this.kit.bodyVertexCount; vertex += 1) lowest = Math.min(lowest, this.shown[vertex * 3 + 1]);
-    for (const part of this.parts.values()) {
-      for (let at = 1; at < part.positions.length; at += 3) lowest = Math.min(lowest, part.positions[at]);
-    }
-    this.lifted.position.y = -lowest * KIT_METRES;
+    this.findSoles();
+    this.bend();
     this.revision += 1;
     this.changed();
   }
 
-  /** Fits an add-on over the body as it stands, then bends it with the body. */
-  private placePart(part: FigurePart): void {
-    fitItem(part.item, this.standing, part.positions, this.shaper.positions);
-    if (part.item.kind === 'eyes') turnEyes(part.positions, this.acting.gaze);
-    const { grown } = part.item;
-    if (grown) part.surface.normals.set(grown.normals);
-    if (this.bent) {
-      const { moves } = this.bent;
-      const tips = grown && Float32Array.from(part.positions, (value, at) => value + grown.normals[at]);
-      bendPoints(moves, part.positions, part.held.bones, part.held.weights, part.positions);
-      if (tips) {
-        bendPoints(moves, tips, part.held.bones, part.held.weights, tips);
-        tips.forEach((value, at) => { part.surface.normals[at] = value - part.positions[at]; });
+  /** Places the body with its face as it is now, and what is on the face. */
+  private placeFace(): void {
+    this.standing = this.withFace(this.acting.face);
+    this.showBody(false);
+    for (const part of this.parts.values()) if (part.onFace) this.placePart(part);
+    this.placeWhiskers();
+    this.stance += 1;
+  }
+
+  /** Places the body as it is drawn; `reshaped` where it, or what it wears, is not what it was. */
+  private showBody(reshaped: boolean): void {
+    if (reshaped) this.drawn = drawnIn(this.kit, this.covering, this.standing);
+    this.body.update(movedBy(this.standing, this.drawn));
+  }
+
+  private placeWhiskers(): void {
+    const { beard } = this;
+    beard?.locks.place((into) => placeBeard(beard.grown, this.kit.body, this.standing, this.body.normals, into));
+  }
+
+  /** Whatever is on the floor is of the feet or what is on them, but for poses that sit or lie: a place here and there of the rest will do for those. */
+  private findSoles(): void {
+    const things = [{ points: this.standing, held: this.bodyHeld, count: this.kit.bodyVertexCount }, ...[...this.parts.values()].map(({ standing, held }) => ({ points: standing, held, count: standing.length / 3 }))];
+    this.built = null;
+    let lowest = Infinity;
+    for (const { points, count } of things) for (let vertex = 0; vertex < count; vertex += 1) lowest = Math.min(lowest, points[vertex * 3 + 1]);
+    this.lowest = lowest;
+    const chosen = things.map(({ points, count }) => Array.from({ length: count }, (_, vertex) => vertex).filter((vertex) => vertex % SOLE_SAMPLES === 0 || points[vertex * 3 + 1] < lowest + SOLE_REACH));
+    const total = chosen.reduce((sum, { length }) => sum + length, 0);
+    this.soles = { points: new Float32Array(total * 3), held: { bones: new Uint8Array(total * 4), weights: new Float32Array(total * 4) } };
+    let next = 0;
+    things.forEach(({ points, held }, thing) => {
+      for (const vertex of chosen[thing]) {
+        this.soles.points.set(points.subarray(vertex * 3, vertex * 3 + 3), next * 3);
+        this.soles.held.bones.set(held.bones.subarray(vertex * 4, vertex * 4 + 4), next * 4);
+        this.soles.held.weights.set(held.weights.subarray(vertex * 4, vertex * 4 + 4), next * 4);
+        next += 1;
       }
-    }
-    part.surface.update(part.positions);
+    });
+  }
+
+  /** Fits an add-on over the body standing as made. */
+  private placePart(part: FigurePart): void {
+    fitItem(part.item, this.standing, part.standing, this.shaper.positions);
+    if (part.item.kind === 'eyes') turnEyes(part.standing, this.acting.gaze);
+    if (part.item.grown) part.surface.normals.set(part.item.grown.normals);
+    part.surface.update(part.standing);
     placeLocks(part);
   }
 
@@ -982,7 +1141,8 @@ export class CharacterFigure {
     const locks = await growing;
     if (this.disposed || this.parts.get(item.id) !== part) return;
     part.grown = locks;
-    part.locks = new LocksMesh(`${item.label} locks`, locks, this.tufts, roughnessOf(item), 3.5 + item.depth / 1000);
+    const held = lockSkinWeights(locks, item.surface, part.held.bones, part.held.weights);
+    part.locks = new LocksMesh(`${item.label} locks`, locks, held, this.tufts, roughnessOf(item), 3.5 + item.depth / 1000, this.bones);
     placeLocks(part);
     part.mesh.add(part.locks.mesh);
     if (this.recipe) this.paintMaterials(this.recipe);
@@ -1049,7 +1209,9 @@ export class CharacterFigure {
       // As the model loader does for a mesh with no tangents, whose texture positions run down from the top.
       material.normalScale.set(1, -1);
     }
-    const mesh = new THREE.Mesh(surface.geometry, material);
+    const held = itemSkinWeights(this.kit, item);
+    surface.hang(held);
+    const mesh = bentMesh(surface.geometry, material, this.bones);
     mesh.name = item.label;
     mesh.castShadow = item.kind !== 'eyelashes' && item.kind !== 'eyebrows';
     // How far teeth are in the shade of the lips is in their own tint: a cast shadow would be a second one.
@@ -1060,10 +1222,10 @@ export class CharacterFigure {
       material.depthWrite = false;
       mesh.renderOrder = 2 + item.depth / 1000;
     } else if (look.mode === 'mask') {
-      fringe = softEdge(mesh, material, 3 + item.depth / 1000);
+      fringe = softEdge(mesh, material, 3 + item.depth / 1000, this.bones);
     }
     this.lifted.add(mesh);
-    const part: FigurePart = { item, surface, positions: new Float32Array(item.vertexCount * 3), material, mesh, fringe, hair, held: itemSkinWeights(this.kit, item), locks: null, grown: null, dyed: { texture: null, key: null } };
+    const part: FigurePart = { item, surface, ...roomFor(item), onFace: isOnFace(this.kit, item), material, mesh, fringe, hair, held, locks: null, grown: null, dyed: { texture: null, key: null } };
     if (hair) this.attempt(this.growLocks(part));
     return part;
   }
@@ -1079,8 +1241,10 @@ export class CharacterFigure {
     part.surface.dispose();
     part.item = item;
     part.surface = new SurfaceGeometry(item.surface, item.vertexCount, { light: mouthLight(this.kit, item) });
-    part.positions = new Float32Array(item.vertexCount * 3);
+    Object.assign(part, roomFor(item));
+    part.onFace = isOnFace(this.kit, item);
     part.held = itemSkinWeights(this.kit, item);
+    part.surface.hang(part.held);
     part.mesh.geometry = part.surface.geometry;
   }
 
@@ -1132,7 +1296,11 @@ export class CharacterFigure {
     const hidden = coveredBodyVertices(this.kit, covering);
     markOpened(this.kit, recipe.piercings, hidden);
     this.hidden = hidden;
+    this.covering = covering;
+    const outfit = covering.find(({ slot }) => slot === 'outfit');
+    for (const { item, surface } of this.parts.values()) if (item.slot === 'shoes') surface.hide(outfit ? insideLegs(this.kit, item, outfit) : null);
     this.body.hide(hidden);
+    this.showBody(true);
   }
 
   /** The skin as a camera sees it on a picture of a size, under whatever is worn over it. */
@@ -1146,7 +1314,7 @@ export class CharacterFigure {
       shown: this.shown,
       faces: reachOf(this.kit).faces,
       hidden: this.hidden,
-      over: over.map(({ item: { surface }, positions }) => ({ positions, triangles: Uint32Array.from(surface.triangles, (corner) => surface.corners[corner]) })),
+      over: over.map((part) => ({ positions: this.seen(part), triangles: Uint32Array.from(part.item.surface.triangles, (corner) => part.item.surface.corners[corner]) })),
       view: view.elements,
       width,
       height,
@@ -1156,7 +1324,8 @@ export class CharacterFigure {
   /** A design as it lies on the character, in the root's space: its middle, and its edge as lines, each with which way the skin faces there and how far to the right and up on the design it ends. */
   designFrame(placed: Placed): { middle: THREE.Vector3; lines: { from: THREE.Vector3; to: THREE.Vector3; out: THREE.Vector3; on: readonly [number, number] }[] } {
     const { faces } = reachOf(this.kit);
-    const corner = (triangle: number, at: number) => new THREE.Vector3().fromArray(this.shown, faces[triangle][at] * 3);
+    const { shown } = this;
+    const corner = (triangle: number, at: number) => new THREE.Vector3().fromArray(shown, faces[triangle][at] * 3);
     const inRoot = ({ triangle, shares }: EdgePlace) => {
       const place = new THREE.Vector3();
       shares.forEach((share, at) => place.addScaledVector(corner(triangle, at), share));
@@ -1206,7 +1375,7 @@ export class CharacterFigure {
     const tongue = [...this.parts.values()].find((part) => part.item.kind === 'tongue');
     return PIERCING_SPOTS.flatMap((spot) => {
       if (!this.recipe || clothesOver(this.kit, this.recipe, spot.id)) return [];
-      const end = spotOnBody(this.kit, spot, this.shown) ?? (tongue ? { at: topOfTongue(tongue.positions), out: [0, 1, 0] as const } : null);
+      const end = spotOnBody(this.kit, spot, this.shown) ?? (tongue ? { at: topOfTongue(this.seen(tongue)), out: [0, 1, 0] as const } : null);
       if (!end) return [];
       const at = new THREE.Vector3(...end.at).multiplyScalar(KIT_METRES);
       at.y += this.lifted.position.y;
@@ -1229,7 +1398,7 @@ export class CharacterFigure {
       const spot = spotOf(name)!;
       const end = spotOnBody(this.kit, spot, this.shown);
       const tongue = end ? null : [...this.parts.values()].find((part) => part.item.kind === 'tongue');
-      middle.add(new THREE.Vector3(...(end?.at ?? (tongue ? topOfTongue(tongue.positions) : [0, 0, 0]))));
+      middle.add(new THREE.Vector3(...(end?.at ?? (tongue ? topOfTongue(this.seen(tongue)) : [0, 0, 0]))));
     }
     middle.multiplyScalar(KIT_METRES / about.by.length);
     middle.y += this.lifted.position.y;
@@ -1243,9 +1412,9 @@ export class CharacterFigure {
     if (!this.lifted.visible) return null;
     const jewellery = [...this.parts.values()].find((part) => part.item.kind === 'jewellery');
     const solid = [...this.parts.values()].filter(({ item, mesh }) => mesh.visible && (item.kind === 'clothes' || item.kind === 'jewellery'));
-    const [hit] = ray.intersectObjects([this.bodyMesh, ...solid.map(({ mesh }) => mesh)], false);
+    const [hit] = ray.intersectObjects([this.solidBody(), ...solid.map((part) => this.solidOf(part))], false);
     if (!hit) return null;
-    const vertex = jewellery && hit.object === jewellery.mesh && hit.face ? jewellery.item.surface.corners[hit.face.a] : null;
+    const vertex = jewellery?.mesh.visible && hit.object === this.solidOf(jewellery) && hit.face ? jewellery.item.surface.corners[hit.face.a] : null;
     return { distance: hit.distance, piercing: vertex === null ? null : pieceAt(jewellery!.item, vertex) };
   }
 
@@ -1253,8 +1422,9 @@ export class CharacterFigure {
   toothAt(ray: THREE.Raycaster): ToothId | null {
     const teeth = [...this.parts.values()].find((part) => part.item.kind === 'teeth');
     if (!teeth || !this.recipe || !this.lifted.visible) return null;
-    const [hit] = ray.intersectObjects([this.bodyMesh, teeth.mesh], false);
-    if (!hit?.face || hit.object !== teeth.mesh) return null;
+    const solid = this.solidOf(teeth);
+    const [hit] = ray.intersectObjects([this.solidBody(), solid], false);
+    if (!hit?.face || hit.object !== solid) return null;
     const tooth = dentureOf(this.kit, this.recipe.teeth).toothOf[teeth.item.surface.corners[hit.face.a]];
     return tooth < 0 ? null : TEETH[tooth].id;
   }
@@ -1268,7 +1438,7 @@ export class CharacterFigure {
       if (glow) glow.mesh.visible = false;
     } else {
       if (!glow) {
-        glow = new SurfaceGlow(teeth.mesh.geometry, this.glowMaterial);
+        glow = new SurfaceGlow(teeth.mesh.geometry, this.glowMaterial, this.bones);
         this.glows.set(teeth.item.id, glow);
         teeth.mesh.add(glow.mesh);
       }
@@ -1310,8 +1480,9 @@ export class CharacterFigure {
     // By the gums, which are there whatever teeth are gone: the front of each jaw's.
     const { toothOf } = dentureOf(this.kit, this.recipe.teeth);
     const jaws: THREE.Vector3[][] = [[], []];
+    const placed = this.seen(teeth);
     toothOf.forEach((tooth, vertex) => {
-      if (tooth < 0) jaws[isUpperJaw(this.kit, teeth.item, vertex) ? 0 : 1].push(new THREE.Vector3().fromArray(teeth.positions, vertex * 3));
+      if (tooth < 0) jaws[isUpperJaw(this.kit, teeth.item, vertex) ? 0 : 1].push(new THREE.Vector3().fromArray(placed, vertex * 3));
     });
     if (jaws.some((gum) => !gum.length)) return null;
     const [box, lower] = jaws.map((gum) => {
@@ -1333,22 +1504,22 @@ export class CharacterFigure {
 
   /** The middle of the head and the body's bounds, in the root's space, for framing the camera. */
   frame(): { head: THREE.Vector3; headSize: number; box: THREE.Box3 } {
+    const { positions, lift } = this.still();
     const head = this.kit.bones.find((bone) => bone.name === 'Head');
     const centre = new THREE.Vector3();
     const top = new THREE.Vector3();
     if (head) {
-      for (const vertex of head.head) centre.add(new THREE.Vector3().fromArray(this.shown, vertex * 3));
+      for (const vertex of head.head) centre.add(new THREE.Vector3().fromArray(positions, vertex * 3));
       centre.divideScalar(Math.max(1, head.head.length));
-      for (const vertex of head.tail) top.add(new THREE.Vector3().fromArray(this.shown, vertex * 3));
+      for (const vertex of head.tail) top.add(new THREE.Vector3().fromArray(positions, vertex * 3));
       top.divideScalar(Math.max(1, head.tail.length));
     }
-    const lift = this.lifted.position.y;
     const middle = centre.clone().lerp(top, 0.45).multiplyScalar(KIT_METRES);
     middle.y += lift;
     const box = new THREE.Box3();
     const point = new THREE.Vector3();
     for (let vertex = 0; vertex < this.kit.bodyVertexCount; vertex += 1) {
-      box.expandByPoint(point.fromArray(this.shown, vertex * 3).multiplyScalar(KIT_METRES).setY(this.shown[vertex * 3 + 1] * KIT_METRES + lift));
+      box.expandByPoint(point.fromArray(positions, vertex * 3).multiplyScalar(KIT_METRES).setY(positions[vertex * 3 + 1] * KIT_METRES + lift));
     }
     return { head: middle, headSize: centre.distanceTo(top) * KIT_METRES, box };
   }

@@ -303,6 +303,7 @@ export const CharacterStage: React.FC<CharacterStageProps> = ({ figure, view, li
   const holding = useRef(false);
   const label = useRef<HTMLDivElement>(null);
   const overlay = useRef<SVGSVGElement>(null);
+  const lines = useRef<THREE.Mesh>(null);
   // Follows the pointer, so it is moved without drawing the stage's React tree again.
   const nameBeside = (at: { name: string; x: number; y: number } | null) => {
     if (!label.current) return;
@@ -323,6 +324,7 @@ export const CharacterStage: React.FC<CharacterStageProps> = ({ figure, view, li
         {floor && (
           <>
             <Grid
+              ref={lines}
               args={[STAGE_UNIT * 24, STAGE_UNIT * 24]}
               cellSize={STAGE_UNIT / 12}
               cellThickness={0.6}
@@ -344,7 +346,7 @@ export const CharacterStage: React.FC<CharacterStageProps> = ({ figure, view, li
         <OrbitControls makeDefault enableDamping autoRotate={turntable} autoRotateSpeed={1.1} zoomToCursor={marks !== null} minDistance={NEAREST[marks ? 'close' : view]} maxDistance={40} minPolarAngle={0} maxPolarAngle={LOWEST[marks ? 'close' : view]} />
         <CameraRig figure={figure} view={view} closeTo={closeTo} frameSignal={frameSignal} holding={holding} />
         <DrawOnChange figure={figure} lighting={lighting} floor={floor} turntable={turntable} />
-        <StageActor figure={figure} {...role} />
+        <StageActor figure={figure} holding={holding} floor={lines} lines={STAGE_UNIT / 3} {...role} />
         {hand && <ShapeByHand {...hand} figure={figure} holding={holding} onHand={(at) => nameBeside(at && { ...at, name: partName(at.slider) })} />}
         {teeth && <TeethByHand {...teeth} figure={figure} onAt={(at) => nameBeside(at && { ...at, name: TEETH.find(({ id }) => id === at.id)!.label })} />}
         {piercings && <PiercingsByHand {...piercings} figure={figure} onAt={(at) => nameBeside(at && { ...at, name: spotOf(at.id)!.label })} />}
