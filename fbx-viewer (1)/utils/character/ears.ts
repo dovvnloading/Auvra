@@ -1,5 +1,6 @@
-import type { KitSurface, SparseShape } from './kit';
-import { cross, dot, minus, readAt, unit, type Vector } from './vectors';
+import { fitItem, offsetScales } from './fit';
+import type { KitFollowers, KitItem, KitSurface, SparseShape } from './kit';
+import { cross, dot, minus, plus, readAt, unit, type Vector } from './vectors';
 
 /**
  * ROUNDER EARS
@@ -365,4 +366,115 @@ export const withRoundEars = (read: BodyData): FinerKit => {
     return moved;
   };
   return { body, added, basePositions, openness, weightBones, weightValues, numbered, hidden, shape };
+};
+
+/** Hair whose sheets were laid right through the ears, and on over the cheeks. */
+const HAIR_OVER_EARS: ReadonlySet<string> = new Set(['hair-short-spiky']);
+/** The bare skin such hair leaves round an ear, seen from the side: its middle, and how far it goes up and across from there. */
+const BARE = { y: 7.08, z: 0.475, up: 0.34, across: 0.19 } as const;
+/** How low its sideburns end. */
+const SIDEBURN = 7.14;
+
+/** How far out from the middle of the bare skin a place is: 1 at its edge. Behind the ear, where flat ears lie on the hair, it has fuller corners. */
+const outOfBare = (y: number, z: number): number => {
+  const [up, forward] = [Math.abs(y - BARE.y) / BARE.up, (z - BARE.z) / BARE.across];
+  return forward > 0 ? Math.hypot(up, forward) : Math.cbrt(up ** 3 - forward ** 3);
+};
+
+/** Whether a place beside the head is bare: round the ear, and all below that and below the sideburn. */
+const isBare = (y: number, z: number): boolean =>
+  (y < SIDEBURN && z > BARE.z - BARE.across) || outOfBare(y, z) < 1;
+
+/** What of a hair's sheets follows the ears, so that it is cut round ears of any size and turn: each vertex near one, the point of the ear's rim it is beside, and how far it goes with that. */
+const besideEars = (places: Float32Array, positions: Float32Array): KitFollowers => {
+  const rims = [-1, 1].map((side) => {
+    const rim: number[] = [];
+    for (let vertex = 0; vertex * 3 < positions.length; vertex += 1) {
+      const [x, y, z] = readAt(positions, vertex * 3);
+      if (x * side > 0.7 && x * side < 0.95 && y > 6.84 && y < 7.36 && z > 0.3 && z < 0.66) rim.push(vertex);
+    }
+    return rim;
+  });
+  const follow: { vertex: number; point: number; share: number; gap: [number, number] }[] = [];
+  for (let vertex = 0; vertex * 3 < places.length; vertex += 1) {
+    const [x, y, z] = readAt(places, vertex * 3);
+    const [up, forward] = [(y - BARE.y) / BARE.up, (z - BARE.z) / BARE.across];
+    // All of it close by, and nothing below the ear, where hair hangs free.
+    const near = Math.min(1, 2.3 - outOfBare(y, z), (y - 6.88) / 0.22);
+    if (near <= 0 || Math.abs(x) < 0.4) continue;
+    const reach = (point: number) => positions[point * 3 + 1] * up + positions[point * 3 + 2] * forward;
+    const point = rims[x < 0 ? 0 : 1].reduce((most, other) => (reach(other) > reach(most) ? other : most));
+    follow.push({ vertex, point, share: near * near * (3 - 2 * near), gap: [y - positions[point * 3 + 1], z - positions[point * 3 + 2]] });
+  }
+  return {
+    vertices: Uint32Array.from(follow, ({ vertex }) => vertex),
+    points: Uint32Array.from(follow, ({ point }) => point),
+    shares: Float32Array.from(follow, ({ share }) => share),
+    gaps: Float32Array.from(follow.flatMap(({ gap }) => gap)),
+  };
+};
+
+/** An add-on whose sheets keep off the ears: hair is cut round them, and in a sideburn before them. `positions` are the kit's own body's. */
+export const withEarsClear = (item: KitItem, positions: Float32Array): KitItem => {
+  if (!HAIR_OVER_EARS.has(item.id)) return item;
+  const { surface, anchorVertices, anchorWeights, anchorOffsets } = item;
+  const places = fitItem(item, positions);
+  const vertices = Array.from(anchorVertices);
+  const weights = Array.from(anchorWeights);
+  const offsets = Array.from(anchorOffsets);
+  const corners = Array.from(surface.corners);
+  const uvs = Array.from(surface.uvs);
+  const triangles: number[] = [];
+  const bare = corners.map((vertex) => isBare(places[vertex * 3 + 1], places[vertex * 3 + 2]));
+
+  const scale = offsetScales(item, positions);
+  const newVertices = new Map<number, number>();
+  const newCorners = new Map<number, number>();
+  /** The corner made where the edge from one that stays to one that goes is cut. */
+  const cutBetween = (stays: number, goes: number): number => {
+    const known = newCorners.get(stays * 65536 + goes);
+    if (known !== undefined) return known;
+    const [from, to] = [corners[stays], corners[goes]];
+    const [first, last] = [readAt(places, from * 3), readAt(places, to * 3)];
+    let share = 0;
+    for (let step = 0.5; step > 0.001; step /= 2) {
+      const [, y, z] = plus(first, minus(last, first), share + step);
+      if (!isBare(y, z)) share += step;
+    }
+    const key = from * 65536 + to;
+    let vertex = newVertices.get(key);
+    if (vertex === undefined) {
+      vertex = vertices.length / 3;
+      newVertices.set(key, vertex);
+      // It hangs from the same points of the body as the end that stays.
+      for (let axis = 0; axis < 3; axis += 1) {
+        vertices.push(anchorVertices[from * 3 + axis]);
+        weights.push(anchorWeights[from * 3 + axis]);
+        offsets.push(anchorOffsets[from * 3 + axis] + ((last[axis] - first[axis]) * share) / scale[axis]);
+      }
+    }
+    const corner = corners.length;
+    newCorners.set(stays * 65536 + goes, corner);
+    corners.push(vertex);
+    for (let axis = 0; axis < 2; axis += 1) uvs.push(uvs[stays * 2 + axis] + (uvs[goes * 2 + axis] - uvs[stays * 2 + axis]) * share);
+    return corner;
+  };
+  for (let at = 0; at < surface.triangles.length; at += 3) {
+    const around = [surface.triangles[at], surface.triangles[at + 1], surface.triangles[at + 2]];
+    const outline = around.flatMap((corner, side) => {
+      const next = around[(side + 1) % 3];
+      if (bare[corner] === bare[next]) return bare[corner] ? [] : [corner];
+      return bare[corner] ? [cutBetween(next, corner)] : [corner, cutBetween(corner, next)];
+    });
+    for (let corner = 2; corner < outline.length; corner += 1) triangles.push(outline[0], outline[corner - 1], outline[corner]);
+  }
+  const cut: KitItem = {
+    ...item,
+    vertexCount: vertices.length / 3,
+    anchorVertices: Uint16Array.from(vertices),
+    anchorWeights: Float32Array.from(weights),
+    anchorOffsets: Float32Array.from(offsets),
+    surface: { ...surface, corners: Uint16Array.from(corners), uvs: Float32Array.from(uvs), triangles: Uint16Array.from(triangles) },
+  };
+  return { ...cut, besideEars: besideEars(fitItem(cut, positions), positions) };
 };
