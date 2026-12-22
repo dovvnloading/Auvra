@@ -34,6 +34,12 @@ const STANDARD_TEXTURES = 8;
 const PHYSICAL_TEXTURES = 4;
 /** How many pictures a forward shader needs with a physical material's maps in it: those, the world's and the lighting's. */
 const FORWARD_PHYSICAL_PICTURES = 20;
+/**
+ * The last of those maps, the highlight's direction, is read the way the colour is, so it has no sampler of its own:
+ * with the lighting's five there would be one more than the sixteen a shader may have.
+ */
+const UNUSED_SAMPLER_BINDING = (STANDARD_TEXTURES + PHYSICAL_TEXTURES) * 2;
+const withoutUnusedSampler = <Entry extends { binding: number }>(entries: Entry[]): Entry[] => entries.filter((entry) => entry.binding !== UNUSED_SAMPLER_BINDING);
 
 const PHYSICAL_MAPS_WGSL = /* wgsl */ `
 @group(2) @binding(${1 + STANDARD_TEXTURES * 2}) var clearcoatTexture: texture_2d<f32>;
@@ -43,7 +49,6 @@ const PHYSICAL_MAPS_WGSL = /* wgsl */ `
 @group(2) @binding(${5 + STANDARD_TEXTURES * 2}) var transmissionTexture: texture_2d<f32>;
 @group(2) @binding(${6 + STANDARD_TEXTURES * 2}) var transmissionSampler: sampler;
 @group(2) @binding(${7 + STANDARD_TEXTURES * 2}) var anisotropyTexture: texture_2d<f32>;
-@group(2) @binding(${8 + STANDARD_TEXTURES * 2}) var anisotropySampler: sampler;
 
 fn physicalTexels(in: SurfaceIn) -> mat3x3f {
   let uv = mapUv(in, 0u);
@@ -57,7 +62,7 @@ fn physicalTexels(in: SurfaceIn) -> mat3x3f {
 // Which way the highlight is drawn out, and how far, in the red and green and in the blue. A picture with no direction
 // in it, which a material without one has here, is along u.
 fn anisotropyTexel(in: SurfaceIn) -> vec2f {
-  let texel = textureSample(anisotropyTexture, anisotropySampler, mapUv(in, 0u)).rgb;
+  let texel = textureSample(anisotropyTexture, mapSampler, mapUv(in, 0u)).rgb;
   let direction = texel.xy * 2.0 - 1.0;
   let size = length(direction);
   return select(vec2f(1.0, 0.0), direction / max(size, 1e-4), size > 0.02) * texel.b;
@@ -157,12 +162,12 @@ const litKind = (physical: boolean, sways: boolean, maps = physical): SurfaceKin
     id: `lit${physical ? "+physical" : ""}${physical && !maps ? "-maps" : ""}${sways ? "+wind" : ""}`,
     wgsl: litWgsl(physical, maps, sways, worldBinding),
     displaces: sways,
-    layoutEntries: () => [...textureLayoutEntries(textures), ...worldLayoutEntries(worldBinding)],
+    layoutEntries: () => [...withoutUnusedSampler(textureLayoutEntries(textures)), ...worldLayoutEntries(worldBinding)],
     textures: maps ? physicalMaps : standardMaps,
     bindGroupEntries: (input) => {
       const { white, flatNormal } = input.pool;
       const fallbacks = maps ? [...standardFallbacks(input.pool), white, white, white, flatNormal] : standardFallbacks(input.pool);
-      return [...textureBindEntries(input, fallbacks), ...worldBindEntries(input.pool, worldBinding)];
+      return [...withoutUnusedSampler(textureBindEntries(input, fallbacks)), ...worldBindEntries(input.pool, worldBinding)];
     },
     pack: packLit(physical, sways),
   };

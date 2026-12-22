@@ -49,6 +49,12 @@ fn shadingTaken(shading: f32, facing: f32, viewDirection: vec3f, toLight: vec3f)
   return taken + ${number(HAIR_LIGHT.through)} * pow(saturate(-dot(viewDirection, toLight)), ${number(HAIR_LIGHT.throughPower)});
 }
 
+// How much of a light reaches a place, for how closed in it is.
+fn shadingReached(shading: f32, occlusion: f32) -> f32 {
+  if (shading > 1.5) { return 1.0; }
+  return smoothstep(${number(SKIN_LIGHT.pocket[0])}, ${number(SKIN_LIGHT.pocket[1])}, occlusion);
+}
+
 fn shadingCrease(shading: f32, occlusion: f32) -> vec3f {
   if (shading > 0.5 && shading < 1.5) { return pow(vec3f(max(occlusion, 1e-4)), ${three(SKIN_LIGHT.crease)}); }
   return vec3f(occlusion);

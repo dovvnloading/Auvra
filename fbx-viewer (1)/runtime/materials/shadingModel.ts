@@ -28,6 +28,8 @@ export const SKIN_LIGHT = {
     smooth: [0.75, 0.4, 0.2],
     /** What occlusion is raised to, by colour. */
     crease: [0.75, 0.92, 1],
+    /** Occlusion below which no light reaches skin at all, and above which all of it does: few lights cast shadows as fine as the edge of an eyelid. */
+    pocket: [0.2, 0.6],
 } as const;
 
 export const HAIR_LIGHT = {
@@ -49,6 +51,7 @@ const three = (values: readonly number[]): string => `vec3( ${values.map(number)
 
 const SKIN_FUNCTIONS = /* glsl */ `
 vec3 auvraSkinShape;
+float auvraSkinReached = 1.0;
 
 void RE_Direct_Skin( const in IncidentLight directLight, const in vec3 geometryPosition, const in vec3 geometryNormal, const in vec3 geometryViewDir, const in vec3 geometryClearcoatNormal, const in PhysicalMaterial material, inout ReflectedLight reflectedLight ) {
 	vec3 before = reflectedLight.directDiffuse;
@@ -59,8 +62,20 @@ void RE_Direct_Skin( const in IncidentLight directLight, const in vec3 geometryP
 	reflectedLight.directDiffuse = before + taken * directLight.color * BRDF_Lambert( material.diffuseColor );
 }
 
+void RE_Direct_SkinReached( const in IncidentLight directLight, const in vec3 geometryPosition, const in vec3 geometryNormal, const in vec3 geometryViewDir, const in vec3 geometryClearcoatNormal, const in PhysicalMaterial material, inout ReflectedLight reflectedLight ) {
+	IncidentLight reached = directLight;
+	reached.color *= auvraSkinReached;
+	RE_Direct_Skin( reached, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight );
+}
+
 #undef RE_Direct
-#define RE_Direct RE_Direct_Skin
+#define RE_Direct RE_Direct_SkinReached
+`;
+
+const SKIN_POCKETS = /* glsl */ `
+#ifdef USE_AOMAP
+	auvraSkinReached = smoothstep( ${number(SKIN_LIGHT.pocket[0])}, ${number(SKIN_LIGHT.pocket[1])}, texture2D( aoMap, vAoMapUv ).r );
+#endif
 `;
 
 const SKIN_CREASES = /* glsl */ `
@@ -107,10 +122,10 @@ const STAGES: Record<ShadingModel, ShaderStage> = {
         patch: (shader) => {
             shader.fragmentShader = shader.fragmentShader
                 .replace(PHYSICAL_LIGHTS, `${PHYSICAL_LIGHTS}\n${SKIN_FUNCTIONS}`)
-                .replace(AFTER_NORMAL, `auvraSkinShape = nonPerturbedNormal;\n${AFTER_NORMAL}`)
+                .replace(AFTER_NORMAL, `auvraSkinShape = nonPerturbedNormal;\n${SKIN_POCKETS}\n${AFTER_NORMAL}`)
                 .replace(OCCLUSION, `${OCCLUSION}\n${SKIN_CREASES}`);
         },
-        key: () => 'shading-skin-1',
+        key: () => 'shading-skin-2',
     },
     hair: {
         patch: (shader) => {

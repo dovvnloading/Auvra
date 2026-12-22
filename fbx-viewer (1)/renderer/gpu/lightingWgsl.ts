@@ -297,6 +297,7 @@ struct LightingMaterial {
   alpha: f32,
   dotNV: f32,
   shading: f32,
+  occlusion: f32,
 }
 
 // Facing is the cosine between the surface and the light, below zero where it faces away.
@@ -312,7 +313,7 @@ fn lightingDirect(m: LightingMaterial, toLight: vec3f, facing: f32, color: vec3f
   let d = D_GGX(m.alpha, dotNH);
   let mirrored = f * (v * d);
   if (m.shading > 0.5) {
-    return color * (shadingTaken(m.shading, facing, m.viewDirection, toLight) * m.diffuse * LIGHTING_RECIPROCAL_PI + dotNL * mirrored);
+    return color * shadingReached(m.shading, m.occlusion) * (shadingTaken(m.shading, facing, m.viewDirection, toLight) * m.diffuse * LIGHTING_RECIPROCAL_PI + dotNL * mirrored);
   }
   return dotNL * color * (m.diffuse * LIGHTING_RECIPROCAL_PI + mirrored);
 }
@@ -563,6 +564,7 @@ fn lightSurface(s: LightingInput) -> vec3f {
   m.alpha = m.roughness * m.roughness;
   m.dotNV = saturate(dot(s.normal, s.viewDirection));
   m.shading = s.shading;
+  m.occlusion = s.occlusion;
   let reach = -shadingReach(s.shading);
 
   var result = lightingIndirect(s, m);
