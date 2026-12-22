@@ -1,4 +1,4 @@
-import { beardCover, type BeardStyle } from './detail';
+import { beardCover, earFront, type BeardStyle } from './detail';
 import type { GrownLocks, PlacedLocks } from './hairLocks';
 import type { CharacterKit, KitSurface } from './kit';
 import { vertexNormals } from './surface';
@@ -214,9 +214,13 @@ export const growBeard = (kit: CharacterKit, style: BeardStyle, coiled: boolean)
       way = unit(plus(plus(way, [-x * 0.4 * Math.min(1, length * 1.5), -falls, 0]), bend, 2 / rows));
     }
     const sparse = height > 0.88 && random() < 0.6;
+    const width = typicalWidth * (0.8 + 0.4 * random()) * (lip ? 0.75 : 1);
+    // None lies back over the ear: it is moved forward whole, some further than others, so that their edge is no line.
+    const over = Math.max(...points.map((place) => (Math.abs(place[0]) > 0.5 ? earFront(place[1]) - place[2] : -1))) + width * 0.45;
+    const forward: Vector = [0, 0, over > 0 ? over + 0.06 * random() ** 2 : 0];
     locks.push({
-      triangle, s, t, points, height,
-      width: typicalWidth * (0.8 + 0.4 * random()) * (lip ? 0.75 : 1),
+      triangle, s, t, height, width,
+      points: points.map((place) => plus(place, forward)),
       tile: scattered ? SCATTERED : sparse ? SPARSE : (random() * SPARSE) | 0,
       // Turned a little about itself, so there is hair to see from the side too.
       roll: (random() - 0.5) * (scattered ? 0.3 : 1.3),

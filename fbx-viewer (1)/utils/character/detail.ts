@@ -101,6 +101,9 @@ const lipEdges = (x: number): [number, number] => {
   return [6.612 + 0.1 * bow ** 0.8 - 0.013 * Math.exp(-((x / 0.03) ** 2)), 6.612 - 0.124 * bow ** 0.62];
 };
 
+/** How far back hair may come beside the ear, at a height on the kit's body: to just before the ear's front edge, and further below its lobe. */
+export const earFront = (y: number): number => 0.56 + 0.08 * smooth(6.74, 6.88, y);
+
 /** How fully each part of a beard covers a place on the face, and none where it covers less than nothing. `beardCover` in skinShaders.ts paints by the same rule: change both. */
 export const beardCover = (parts: BeardStyle['parts'], x: number, y: number, z: number): number => {
   if (y < 5.8 || y > 7.4 || z < 0.45) return 0;
@@ -114,7 +117,9 @@ export const beardCover = (parts: BeardStyle['parts'], x: number, y: number, z: 
   const throat = smooth(under - 0.2, under + 0.02, y);
   // The line across the cheek above which nothing grows, from the sideburn to the corner of the mouth.
   const cheekLine = 6.95 - 0.21 * smooth(0.82, 1.36, z);
-  const forward = smooth(0.56, 0.7, z);
+  // Bare skin before the ear, then thicker and thicker.
+  const ear = earFront(y);
+  const forward = smooth(ear, ear + 0.1, z);
   const { moustache = 0, corners = 0, chin = 0, jaw = 0, cheeks = 0, sideburns = 0 } = parts;
   const below = 6.825 - 0.125 * (side / 0.3) ** 2;
   // The chin's upper edge: up to the lip in the middle, low beside that, and up again to the corners of the mouth.
@@ -125,7 +130,7 @@ export const beardCover = (parts: BeardStyle['parts'], x: number, y: number, z: 
     chin * smooth(0.96, 1.12, z) * (1 - smooth(chinLine - 0.07, chinLine + 0.025, y)) * (1 - smooth(0.26, 0.46, side)) * throat,
     jaw * forward * throat * (1 - smooth(under + 0.12, under + 0.3, y)),
     cheeks * forward * throat * (1 - smooth(cheekLine - 0.2, cheekLine + 0.03, y)) * smooth(0.25, 0.4, side),
-    sideburns * within(0.62, 0.8, 0.06, z) * within(under + 0.1, 7.27, 0.06, y) * smooth(0.5, 0.6, side),
+    sideburns * forward * (1 - smooth(0.78, 0.9, z)) * within(under + 0.1, 7.27, 0.06, y) * smooth(0.5, 0.6, side),
   );
 };
 

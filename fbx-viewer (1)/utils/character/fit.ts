@@ -1,4 +1,8 @@
-import type { CharacterKit, KitClearance, KitItem, KitSkinClearance } from './kit';
+import type { CharacterKit, KitClearance, KitFollowers, KitItem, KitSkinClearance } from './kit';
+
+/** What an add-on's offsets are scaled by on a body, per axis. */
+export const offsetScales = ({ scales }: Pick<KitItem, 'scales'>, positions: Float32Array): number[] =>
+  scales.map((scale, axis) => (scale && scale.length > 0 ? Math.abs(positions[scale.from * 3 + axis] - positions[scale.to * 3 + axis]) / scale.length : 1));
 
 /**
  * Places an add-on's vertices over a shaped body: each is a weighted mix of three body vertices plus
@@ -10,10 +14,7 @@ import type { CharacterKit, KitClearance, KitItem, KitSkinClearance } from './ki
  * a build that swells the skin more than the points the cloth hangs from would show the skin through it.
  */
 export const fitItem = (item: KitItem, positions: Float32Array, out: Float32Array = new Float32Array(item.vertexCount * 3), measureOn: Float32Array = positions): Float32Array => {
-  const scale = [1, 1, 1];
-  item.scales.forEach((axisScale, axis) => {
-    if (axisScale && axisScale.length > 0) scale[axis] = Math.abs(measureOn[axisScale.from * 3 + axis] - measureOn[axisScale.to * 3 + axis]) / axisScale.length;
-  });
+  const scale = offsetScales(item, measureOn);
   const { anchorVertices, anchorWeights, anchorOffsets } = item;
   for (let vertex = 0; vertex < item.vertexCount; vertex += 1) {
     const at = vertex * 3;
@@ -27,9 +28,20 @@ export const fitItem = (item: KitItem, positions: Float32Array, out: Float32Arra
       out[at + axis] = wa * positions[a + axis] + wb * positions[b + axis] + wc * positions[c + axis] + anchorOffsets[at + axis] * scale[axis];
     }
   }
+  if (item.besideEars) keepBeside(item.besideEars, positions, out);
   if (item.offSkin) keepOffSkin(item.offSkin, positions, out);
   if (item.underCloth) keepUnderCloth(item.underCloth, positions, out);
   return out;
+};
+
+/** Moves each follower beside its point, by its share, but no nearer the head or farther from it. */
+const keepBeside = ({ vertices, points, shares, gaps }: KitFollowers, positions: Float32Array, out: Float32Array): void => {
+  vertices.forEach((vertex, entry) => {
+    for (let axis = 1; axis < 3; axis += 1) {
+      const beside = positions[points[entry] * 3 + axis] + gaps[entry * 2 + axis - 1];
+      out[vertex * 3 + axis] += (beside - out[vertex * 3 + axis]) * shares[entry];
+    }
+  });
 };
 
 /** Pushes each paired add-on vertex out along its skin triangle's facing until it lies its least gap out from its place on that triangle. */

@@ -168,7 +168,8 @@ float beardCover(vec3 upper, vec3 lower, vec3 place) {
   float under = max(6.1, 6.66 - (place.z - 0.62) * 0.92);
   float throat = rises(under - 0.2, under + 0.02, place.y);
   float cheekLine = 6.95 - 0.21 * rises(0.82, 1.36, place.z);
-  float forward = rises(0.56, 0.7, place.z);
+  float ear = 0.56 + 0.08 * rises(6.74, 6.88, place.y);
+  float forward = rises(ear, ear + 0.1, place.z);
   float below = 6.825 - 0.125 * pow(side / 0.3, 2.0);
   float chinLine = 6.44 + 0.075 * exp(-pow(side / 0.07, 2.0)) + 0.16 * upper.y * rises(0.22, 0.36, side);
   float moustache = front * rises(lipTop, lipTop + 0.02, place.y) * (1.0 - rises(below - 0.05, below + 0.005, place.y)) * (1.0 - rises(0.26, 0.37, side));
@@ -176,7 +177,7 @@ float beardCover(vec3 upper, vec3 lower, vec3 place) {
   float chin = rises(0.96, 1.12, place.z) * (1.0 - rises(chinLine - 0.07, chinLine + 0.025, place.y)) * (1.0 - rises(0.26, 0.46, side)) * throat;
   float jaw = forward * throat * (1.0 - rises(under + 0.12, under + 0.3, place.y));
   float cheeks = forward * throat * (1.0 - rises(cheekLine - 0.2, cheekLine + 0.03, place.y)) * rises(0.25, 0.4, side);
-  float sideburns = within(0.62, 0.8, 0.06, place.z) * within(under + 0.1, 7.27, 0.06, place.y) * rises(0.5, 0.6, side);
+  float sideburns = forward * (1.0 - rises(0.78, 0.9, place.z)) * within(under + 0.1, 7.27, 0.06, place.y) * rises(0.5, 0.6, side);
   vec3 above = upper * vec3(moustache, corners, chin);
   vec3 beside = lower * vec3(jaw, cheeks, sideburns);
   return offLips * max(max(max(above.x, above.y), above.z), max(max(beside.x, beside.y), beside.z));

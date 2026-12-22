@@ -7,7 +7,7 @@
  * Lengths in the kit are decimetres, Y up, with the body facing +Z and its left at +X.
  */
 
-import { withRoundEars, type FinerKit } from './ears';
+import { withEarsClear, withRoundEars, type FinerKit } from './ears';
 
 const KIT_MAGIC = 'AVCK';
 const KIT_VERSION = 1;
@@ -143,6 +143,15 @@ export interface KitSkinClearance extends KitClearance {
   skin: Uint32Array;
 }
 
+/** Add-on vertices that go up and down, forward and back with a point of the body beside them, each by its share. */
+export interface KitFollowers {
+  vertices: Uint32Array;
+  points: Uint32Array;
+  shares: Float32Array;
+  /** How far above and before its point each lies (decimetres). */
+  gaps: Float32Array;
+}
+
 export interface KitItem {
   id: string;
   kind: KitItemKind;
@@ -167,6 +176,8 @@ export interface KitItem {
   offSkin: KitClearance | null;
   /** Skin vertices (kit vertices), each kept in under the add-on triangle over it (add-on vertices). */
   underCloth: KitSkinClearance | null;
+  /** The part of hair that is cut round the ears. */
+  besideEars?: KitFollowers;
   /** A small preview picture, if it has one. */
   thumbUrl: string | null;
   material: KitMaterial;
@@ -391,7 +402,7 @@ export class CharacterKit {
         }
         return pairs;
       };
-      return {
+      return withEarsClear({
         id: item.id,
         kind: item.kind,
         label: item.label,
@@ -409,7 +420,7 @@ export class CharacterKit {
         underCloth: clearance(item.underCloth, item.underClothCount, true),
         thumbUrl: item.thumb ? pictureUrl(item.thumb) : null,
         material: item.material,
-      };
+      }, this.basePositions);
     });
     this.itemsById = new Map(this.items.map((item) => [item.id, item]));
   }
