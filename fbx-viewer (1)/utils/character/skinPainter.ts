@@ -11,6 +11,7 @@ import type { CharacterKit, KitItem } from './kit';
 import { MOST_HOLES } from './piercedSkin';
 import { SCALP_SIZE, scalpPicture } from './scalp';
 import { irisColours, type EyeLook, type SkinLook } from './skin';
+import { SKIN_PICTURES, SKIN_WINDOWS, type SkinPart, type SkinPicture } from './skinParts';
 import { EYE_MIDDLES, IRIS_SIZE } from './surface';
 import { TEETH, type TeethLook } from './teeth';
 import { SWATCHES_FRAGMENT, TEETH_COLOUR_FRAGMENT, TEETH_NORMAL_FRAGMENT, TEETH_RELIEF_FRAGMENT, TEETH_SURFACE_FRAGMENT, teethValues } from './teethShaders';
@@ -28,18 +29,6 @@ import { CLOTH_FRAGMENT, COLOUR_FRAGMENT, COPY_FRAGMENT, EYES_FRAGMENT, FILL_VER
 /** Stored skins are this many texels across. */
 const STORED_SIZE = 2048;
 
-/** The two parts the body is drawn in, each with pictures of its own. */
-export type SkinPart = 'face' | 'body';
-export const SKIN_PARTS: readonly SkinPart[] = ['face', 'body'];
-export type SkinPicture = 'colour' | 'normal' | 'surface';
-export const SKIN_PICTURES: readonly SkinPicture[] = ['colour', 'normal', 'surface'];
-
-/** The part of the body's laid-out picture each part's pictures show: its left and top edge, and its size. */
-export const SKIN_WINDOWS: Readonly<Record<SkinPart, readonly [number, number, number, number]>> = {
-  face: [0.655, 0.3476, 0.34, 0.34],
-  body: [0, 0, 1, 1],
-};
-
 const PICTURE_SIZES: Readonly<Record<SkinPicture, number>> = { colour: 2048, normal: 2048, surface: 1024 };
 const EYES_SIZE = 1024;
 /** The lists handed to a shader whose entries are four numbers each; every other list's are two. */
@@ -52,19 +41,6 @@ const CLOTH_SIZE = 2048;
 export type HairPicture = 'colour' | 'normal' | 'cover';
 export const HAIR_PICTURES: readonly HairPicture[] = ['colour', 'normal', 'cover'];
 const HAIR_FRAGMENTS: Readonly<Record<HairPicture, string>> = { colour: HAIR_COLOUR_FRAGMENT, normal: HAIR_NORMAL_FRAGMENT, cover: HAIR_COVER_FRAGMENT };
-
-/** Whether a triangle of the body, by its corners' texture positions, lies wholly in the face's window. */
-export const isFaceTriangle = (uvs: Float32Array, a: number, b: number, c: number): boolean => {
-  const [left, top, width, height] = SKIN_WINDOWS.face;
-  // A little in from the edge, so filtering never reads past it.
-  const margin = 4 / 2048;
-  for (const corner of [a, b, c]) {
-    const u = (uvs[corner * 2] - left) / width;
-    const v = (uvs[corner * 2 + 1] - top) / height;
-    if (u < margin || u > 1 - margin || v < margin || v > 1 - margin) return false;
-  }
-  return true;
-};
 
 const linear = (hex: string): [number, number, number] => [1, 3, 5].map((at) => {
   const value = Number.parseInt(hex.slice(at, at + 2), 16) / 255;
