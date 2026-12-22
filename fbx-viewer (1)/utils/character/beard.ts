@@ -2,7 +2,7 @@ import { beardCover, type BeardStyle } from './detail';
 import type { GrownLocks, PlacedLocks } from './hairLocks';
 import type { CharacterKit, KitSurface } from './kit';
 import { vertexNormals } from './surface';
-import { cross, dot, minus, plus, steadyRandom, unit, type Vector } from './vectors';
+import { cross, dot, minus, plus, readAt, steadyRandom, unit, type Vector } from './vectors';
 
 /**
  * BEARDS
@@ -53,7 +53,6 @@ const smooth = (from: number, to: number, at: number): number => {
 const cornersOf = ({ corners, triangles }: KitSurface, triangle: number): [number, number, number] =>
   [corners[triangles[triangle]] * 3, corners[triangles[triangle + 1]] * 3, corners[triangles[triangle + 2]] * 3];
 
-const readAt = (values: Float32Array, at: number): Vector => [values[at], values[at + 1], values[at + 2]];
 
 /** Where a root is and how it is turned: along the skin, across that, and out from it. */
 const rootFrame = (surface: KitSurface, positions: Float32Array, normals: Float32Array, triangle: number, s: number, t: number): { from: Vector; axes: [Vector, Vector, Vector] } => {

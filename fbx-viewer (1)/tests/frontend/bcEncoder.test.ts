@@ -68,6 +68,20 @@ describe('BC block compression', () => {
 });
 
 describe('mip levels', () => {
+  it('keeps the colour of thin strands on a see-through ground at every size', () => {
+    // White strands one pixel wide, four apart; the ground is black, as a canvas gives back what has no alpha.
+    const image = new Uint8Array(64 * 64 * 4);
+    for (let y = 0; y < 64; y++) for (let x = 0; x < 64; x += 4) image.fill(240, (y * 64 + x) * 4, (y * 64 + x) * 4 + 4);
+    const before = image.slice();
+    for (const srgb of [true, false]) {
+      for (const level of compressMipChain(image, 64, 64, 'bc3', srgb)) {
+        const decoded = decodeBlocks(level.data, level.width, level.height, 'bc3');
+        for (let i = 0; i < decoded.length; i += 4) expect(decoded[i]).toBeGreaterThan(230);
+      }
+    }
+    expect(image).toEqual(before);
+  });
+
   it('averages colour textures in linear light, so a fine black-and-white pattern stays as bright', () => {
     const checker = new Uint8Array(2 * 2 * 4);
     [0, 255, 255, 0].forEach((value, pixel) => { checker.fill(value, pixel * 4, pixel * 4 + 3); checker[pixel * 4 + 3] = 255; });
