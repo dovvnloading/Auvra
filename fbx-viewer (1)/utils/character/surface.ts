@@ -33,6 +33,11 @@ export const vertexNormals = (surface: KitSurface, positions: Float32Array, vert
       out[at + 1] = 1;
     }
   }
+  for (const [vertex, to, share] of surface.leans ?? []) {
+    const lean = [0, 1, 2].map((axis) => out[vertex * 3 + axis] * (1 - share) + out[to * 3 + axis] * share);
+    const length = Math.hypot(...lean) || 1;
+    lean.forEach((value, axis) => { out[vertex * 3 + axis] = value / length; });
+  }
   return out;
 };
 

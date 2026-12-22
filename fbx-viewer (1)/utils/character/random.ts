@@ -3,6 +3,7 @@ import type { CharacterKit, KitItemKind, KitItemSlot } from './kit';
 import { GARMENTS, PLAIN_CLOTH, type ClothPattern } from './clothLook';
 import { MAKEUP_COLOURS, PLAIN_SKIN, SCARS } from './detail';
 import type { CharacterRecipe } from './recipe';
+import { GUM_COLOURS, MOST_SEED, TEETH, TOOTH_COLOURS, withCare, type TeethLook, type ToothWork } from './teeth';
 
 /**
  * RANDOM PEOPLE
@@ -13,7 +14,7 @@ import type { CharacterRecipe } from './recipe';
  */
 
 /** What a roll changes; the rest of the character stays as it is. */
-export type RollPart = 'person' | 'face' | 'body' | 'hair' | 'clothes';
+export type RollPart = 'person' | 'face' | 'body' | 'hair' | 'clothes' | 'teeth';
 
 export interface RollOptions {
   part: RollPart;
@@ -281,6 +282,42 @@ export const rollRecipe = (kit: CharacterKit, recipe: CharacterRecipe, { part, r
     if (random() < 0.3) next.cloth.socks = dye(oneOf(TOP_COLOURS));
     if (parts.has('hat') && random() < 0.6) next.cloth.hat = dye(oneOf(BOTTOM_COLOURS));
     for (const part of Object.keys(next.cloth) as (keyof typeof next.cloth)[]) if (!parts.has(part)) delete next.cloth[part];
+  }
+
+  if (whole || part === 'teeth') {
+    const years = Math.max(0, ageInYears(macros.age) - 20) / 60;
+    const amount = (middle: number, spread: number): number => {
+      const value = share(about(middle, spread * strength));
+      return value < 0.03 ? 0 : value;
+    };
+    const [bleached, natural, ivory, yellowed, tobacco] = TOOTH_COLOURS.map(({ hex }) => hex);
+    const [pale, pink, red, brown, dark] = GUM_COLOURS.map(({ hex }) => hex);
+    const teeth: TeethLook = {
+      ...next.teeth,
+      seed: Math.floor(random() * (MOST_SEED + 1)),
+      colour: pick([[bleached, 2], [natural, 7], [ivory, 4 + 3 * years], [yellowed, 5 * years * strength], [tobacco, 1.5 * years * range]]),
+      gums: pick(next.skinTone > 0.55 ? [[pink, 2], [brown, 4], [dark, 2]] : [[pale, 2], [pink, 6], [red, 1]]),
+      crooked: amount(0.16, 0.2),
+      gaps: amount(0.03, 0.12),
+      frontGap: random() < 0.12 ? share(between(0.3, 0.9)) : 0,
+      stains: amount(0.05 + 0.22 * years, 0.1),
+      worn: amount(0.5 * years, 0.14),
+      canines: amount(0, 0.16),
+    };
+    if (whole) {
+      // What dentists and the years have done, to some.
+      let mouth: TeethLook = { ...teeth, braces: null, care: {} };
+      const back = TEETH.filter(({ number }) => number >= 4 && number <= 7);
+      const done = (work: ToothWork, chance: number, among = back) => { if (random() < chance) mouth = withCare(mouth, [oneOf(among).id], { work }); };
+      if (ageInYears(macros.age) >= 18) {
+        done('filled', 0.2 + 0.4 * years);
+        done('filled', 0.3 * years);
+        done('gold', 0.05 + 0.12 * years);
+        done('missing', 0.35 * years * strength);
+        done('chipped', 0.07 * strength, TEETH.filter(({ number }) => number <= 2));
+      }
+      next.teeth = mouth;
+    } else next.teeth = teeth;
   }
   return next;
 };

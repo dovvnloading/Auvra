@@ -30,6 +30,9 @@ const JAW_MOVES = 0.01;
 const TONGUE_FLOOR = 6.3;
 const TONGUE_SETTLES = 1.45;
 
+/** The tip of a tongue keeps this far behind what the front of the lower gum hangs from, or it comes out through the gum. */
+const TONGUE_BEHIND = 0.064;
+
 /** The farthest the skin over the lining is looked for. */
 const CHEEK_REACH = 0.6;
 /** How much nearer the skin a movement may bring the lining, as a share of how far under it lies. */
@@ -182,6 +185,9 @@ const DARKEST = 0.12;
 /** The lower teeth lie in the shade of the lip and the teeth above them. */
 const LOWER_TEETH_SHADE = 0.68;
 
+/** Whether a vertex of the teeth is of the upper jaw's: it hangs from the head and not from the jaw. */
+export const isUpperJaw = (teeth: KitItem, vertex: number): boolean => UPPER_TEETH.some((anchor) => anchor === teeth.anchorVertices[vertex * 3]);
+
 /** How much light reaches each vertex of what is in the mouth, 0 to 1: it darkens towards the throat. Null for what is not. */
 export const mouthLight = (kit: CharacterKit, item: KitItem): Float32Array | null => {
   if (item.kind !== 'teeth' && item.kind !== 'tongue') return null;
@@ -190,18 +196,33 @@ export const mouthLight = (kit: CharacterKit, item: KitItem): Float32Array | nul
   return Float32Array.from({ length: item.vertexCount }, (_, vertex) => {
     const share = Math.min(1, Math.max(0, (places[vertex * 3 + 2] - dark) / (MOUTH_LIGHT - dark)));
     const light = DARKEST + (1 - DARKEST) * share * share * (3 - 2 * share);
-    const lower = item.kind === 'teeth' && !UPPER_TEETH.some((anchor) => anchor === item.anchorVertices[vertex * 3]);
+    const lower = item.kind === 'teeth' && !isUpperJaw(item, vertex);
     return lower ? light * LOWER_TEETH_SHADE : light;
   });
 };
 
-/** A face movement's shape, by its number in the kit, with the skin beside the mouth evened out and the inside of the mouth put right. Worked out once and kept. */
-export const faceShape = (kit: CharacterKit, index: number): SparseShape => {
+const mouthOf = (kit: CharacterKit) => {
   let known = mouths.get(kit);
   if (!known) {
     known = { mouth: readMouth(kit), shapes: new Map() };
     mouths.set(kit, known);
   }
+  return known;
+};
+
+/** Draws back the tongue of a body whose jaw has come too short for it: its tip the whole way, and less and less towards its root. */
+export const keepTongueIn = (kit: CharacterKit, positions: Float32Array): void => {
+  const { tongue } = mouthOf(kit).mouth;
+  const reach = tongue.map((vertex) => positions[vertex * 3 + 2]);
+  const [back, front] = [Math.min(...reach), Math.max(...reach)];
+  const over = front - (positions[JAW_FRONT * 3 + 2] - TONGUE_BEHIND);
+  if (over <= 0 || front <= back) return;
+  tongue.forEach((vertex, at) => { positions[vertex * 3 + 2] -= (over * (reach[at] - back)) / (front - back); });
+};
+
+/** A face movement's shape, by its number in the kit, with the skin beside the mouth evened out and the inside of the mouth put right. Worked out once and kept. */
+export const faceShape = (kit: CharacterKit, index: number): SparseShape => {
+  const known = mouthOf(kit);
   let shape = known.shapes.get(index);
   if (!shape) {
     shape = putRight(kit, known.mouth, evenFolds(kit, kit.shape(index)));

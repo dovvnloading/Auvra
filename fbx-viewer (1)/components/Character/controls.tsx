@@ -1,5 +1,6 @@
 import React from 'react';
 import { ChevronDownIcon, ChevronRightIcon, CrossIcon, ResetIcon } from '../UI/Icons';
+import { ColourField } from '../UI/ColourPicker';
 import { IconButton } from '../UI/kit';
 
 /**
@@ -80,6 +81,8 @@ export interface PickerChoice {
   id: string | null;
   label: string;
   picture: string | null;
+  /** Drawn in place of a picture. */
+  drawing?: React.ReactNode;
 }
 
 /** Add-ons to choose one of, by their pictures. */
@@ -91,7 +94,8 @@ export const ItemPicker: React.FC<{
   /** Names under the pictures, for add-ons whose names say what they are. */
   captions?: boolean;
   columns?: 3 | 4;
-}> = ({ label, choices, value, onChange, captions = false, columns = 3 }) => (
+  disabled?: boolean;
+}> = ({ label, choices, value, onChange, captions = false, columns = 3, disabled = false }) => (
   <div role="group" aria-label={label} className={`grid gap-1 ${columns === 4 ? 'grid-cols-4' : 'grid-cols-3'}`}>
     {choices.map((choice) => {
       const chosen = choice.id === value;
@@ -102,17 +106,49 @@ export const ItemPicker: React.FC<{
           aria-pressed={chosen}
           aria-label={choice.label}
           title={choice.label}
+          disabled={disabled}
           onClick={() => onChange(choice.id)}
-          className={`flex min-w-0 flex-col gap-1 rounded p-1 text-left transition-colors duration-75 ${chosen ? 'bg-accent/15 text-ink' : 'text-ink-2 hover:bg-white/5 hover:text-ink'}`}
+          className={`flex min-w-0 flex-col gap-1 rounded p-1 text-left transition-colors duration-75 disabled:pointer-events-none ${chosen ? 'bg-accent/15 text-ink' : 'text-ink-2 hover:bg-white/5 hover:text-ink'}`}
         >
           <span className={`flex aspect-square w-full items-center justify-center overflow-hidden rounded-sm bg-well ${chosen ? 'ring-1 ring-accent' : ''}`}>
             {choice.picture
               ? <img src={choice.picture} alt="" draggable={false} className="h-full w-full object-cover" />
-              : <CrossIcon size={16} className="text-ink-3" />}
+              : choice.drawing ?? <CrossIcon size={16} className="text-ink-3" />}
           </span>
           {captions && <span className="line-clamp-2 break-words text-2xs leading-4">{choice.label}</span>}
         </button>
       );
     })}
+  </div>
+);
+
+/** Colours to choose one of, with a box at the end for any other. */
+export const Swatches: React.FC<{
+  label: string;
+  colours: readonly { hex: string; label: string }[];
+  /** As #rrggbb, or null while none is chosen. */
+  value: string | null;
+  onChange: (hex: string) => void;
+  disabled?: boolean;
+}> = ({ label, colours, value, onChange, disabled = false }) => (
+  <div role="group" aria-label={label} className={`flex flex-wrap items-center gap-1.5 ${disabled ? 'opacity-40' : ''}`}>
+    {colours.map((colour) => {
+      const chosen = colour.hex === value;
+      return (
+        <button
+          key={colour.hex}
+          type="button"
+          aria-pressed={chosen}
+          aria-label={colour.label}
+          title={colour.label}
+          disabled={disabled}
+          onClick={() => onChange(colour.hex)}
+          style={{ background: colour.hex }}
+          className={`h-6 w-6 rounded-full transition-shadow duration-75 ${chosen ? 'ring-2 ring-accent ring-offset-1 ring-offset-panel' : 'ring-1 ring-line hover:ring-gray-600'}`}
+        />
+      );
+    })}
+    <span aria-hidden className="mx-0.5 h-4 w-px bg-line" />
+    <ColourField value={value ?? colours[0].hex} onChange={(hex) => onChange(hex.toLowerCase())} label={`${label} of your own`} disabled={disabled} />
   </div>
 );

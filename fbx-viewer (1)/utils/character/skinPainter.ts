@@ -1,12 +1,15 @@
 import { AGE_ENDS, AGE_FORMS } from './ageLines';
 import { WHISKERS } from './beard';
 import { cutCloth, type ClothCut } from './clothCut';
+import { teethToPaint } from './dentistry';
 import { CLOTH_PATTERNS, GARMENTS, PLAIN_CLOTH, isUndyed, type ClothLook, type ClothPart, type GarmentPart } from './clothLook';
 import { BEARDS, MOST_STROKES, STUBBLE_PARTS, beardParts } from './detail';
 import { TUFTS } from './hairLocks';
 import type { CharacterKit, KitItem } from './kit';
 import { irisColours, type EyeLook, type SkinLook } from './skin';
 import { EYE_MIDDLES, IRIS_SIZE } from './surface';
+import { TEETH, type TeethLook } from './teeth';
+import { SWATCHES_FRAGMENT, TEETH_COLOUR_FRAGMENT, TEETH_NORMAL_FRAGMENT, TEETH_RELIEF_FRAGMENT, TEETH_SURFACE_FRAGMENT, teethValues } from './teethShaders';
 import { CLOTH_FRAGMENT, COLOUR_FRAGMENT, COPY_FRAGMENT, EYES_FRAGMENT, FILL_VERTEX, FLAT_BODY_VERTEX, HAIR_COLOUR_FRAGMENT, HAIR_COVER_FRAGMENT, HAIR_NORMAL_FRAGMENT, NORMAL_FRAGMENT, RELIEF_FRAGMENT, SPARE_FRAGMENT, STRANDS_FRAGMENT, STRANDS_START_FRAGMENT, SURFACE_FRAGMENT, TUFTS_FRAGMENT, WHISKERS_FRAGMENT } from './skinShaders';
 
 /**
@@ -36,7 +39,7 @@ export const SKIN_WINDOWS: Readonly<Record<SkinPart, readonly [number, number, n
 const PICTURE_SIZES: Readonly<Record<SkinPicture, number>> = { colour: 2048, normal: 2048, surface: 1024 };
 const EYES_SIZE = 1024;
 /** The lists handed to a shader whose entries are four numbers each; every other list's are two. */
-const LISTS_OF_FOUR: ReadonlySet<string> = new Set(['strokes', 'ageEnds', 'ageForms']);
+const LISTS_OF_FOUR: ReadonlySet<string> = new Set(['strokes', 'ageEnds', 'ageForms', 'toothWork', 'toothOwn', 'gemColours']);
 const HAIR_SIZE = 2048;
 const TUFTS_SIZE = 1024;
 /** Larger than the stored pictures of clothes, so that a pattern printed on one is sharp. */
@@ -86,6 +89,8 @@ class Bench {
   /** Marks what has been drawn, for textures of the size skin is painted at. */
   private readonly marks: WebGLRenderbuffer;
   private readonly body: Flat;
+  /** The kit's teeth, laid out once they are first painted. */
+  teeth: { flat: Flat; gumLines: readonly number[] } | null = null;
   private readonly nothing: WebGLVertexArrayObject;
   /** The garments last painted, by where they are worn: each one's stored picture and how it is cut. */
   readonly garments = new Map<string, { id: string; picture: WebGLTexture; cut: ClothCut; flat: Flat }>();
@@ -393,6 +398,42 @@ export class SkinPainter {
       white: fresh.map((value, at) => value + (aged[at] - value) * look.old), veins: 0.45 + 0.4 * look.old,
     });
     bench.fill();
+    return canvas;
+  }
+
+  /** Paints one of the pictures of the teeth, gums and all that is on them; the canvas is the painter's own, as with `paint`. */
+  paintTeeth(look: TeethLook, picture: SkinPicture): OffscreenCanvas {
+    const bench = this.start();
+    const { gl } = bench;
+    if (!bench.teeth) {
+      const { uvs, on, triangles, tooth, gumLines } = teethToPaint(this.kit);
+      bench.teeth = { flat: bench.flat(uvs, on, triangles, tooth), gumLines };
+    }
+    const { flat, gumLines } = bench.teeth;
+    const window = SKIN_WINDOWS.body;
+    const whole = (values: Values) => [{ start: 0, count: flat.count, values: { ...teethValues(look, gumLines), seed: look.seed % 97, window, ...values } }];
+    let relief: WebGLTexture | null = null;
+    if (picture === 'normal') {
+      relief = bench.texture(gl.RGBA16F, PICTURE_SIZES.normal, false);
+      bench.into(relief, PICTURE_SIZES.normal);
+      gl.clearColor(0, 0, 0, 1);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+      bench.drawFlat(flat, TEETH_RELIEF_FRAGMENT, PICTURE_SIZES.normal, whole({ rows: 1 }));
+    }
+    const size = PICTURE_SIZES[picture];
+    const canvas = this.sized(bench, size);
+    const gems = new Float32Array(TEETH.length * 4);
+    TEETH.forEach(({ id }, at) => {
+      const gem = look.care[id]?.gem;
+      if (gem) gems.set([...linear(gem.colour), 1], at * 4);
+    });
+    const gumColour = linear(look.gums);
+    bench.use(FILL_VERTEX, SWATCHES_FRAGMENT, { kind: SKIN_PICTURES.indexOf(picture), gumColour, bandColour: linear(look.braces ?? '#808080'), gemColours: gems, window, rows: -1 });
+    bench.fill();
+    if (picture === 'colour') bench.drawFlat(flat, TEETH_COLOUR_FRAGMENT, size, whole({ rows: -1, enamelColour: linear(look.colour), gumColour, stains: look.stains }));
+    else if (relief) bench.drawFlat(flat, TEETH_NORMAL_FRAGMENT, size, whole({ rows: -1, relief }));
+    else bench.drawFlat(flat, TEETH_SURFACE_FRAGMENT, size, whole({ rows: -1 }));
+    if (relief) gl.deleteTexture(relief);
     return canvas;
   }
 

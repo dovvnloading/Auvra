@@ -11,6 +11,7 @@ import { POSES } from '../../utils/character/pose';
 import type { RollPart } from '../../utils/character/random';
 import { changedSettings, sameRecipe, startingRecipe, type CharacterRecipe } from '../../utils/character/recipe';
 import { BodyPulls } from '../../utils/character/shaping';
+import type { ToothId } from '../../utils/character/teeth';
 import { editorSession } from '../../utils/editorSession';
 import { isEditableTarget, useEditorHistory } from '../../utils/history';
 import { CrossIcon, DiceIcon, FrameIcon, GridIcon, HandIcon, PersonIcon, RedoIcon, RotateIcon, UndoIcon, UserPlusIcon, WarningIcon } from '../UI/Icons';
@@ -18,15 +19,19 @@ import { Button, IconButton, PanelEdge, PanelTitle, Popover, Segmented, Spinner,
 import type { StageLighting } from '../Tools/Retexture/RetextureStage';
 import { CharacterSettings, type SettingsPage } from './CharacterSettings';
 import { CharacterStage, type CharacterView } from './CharacterStage';
+import { DentalSettings } from './DentalSettings';
+import { MOUTH_POSES, type MouthPose } from './mouthPoses';
 import { PeopleSettings, rollAgain } from './PeopleSettings';
 import { RoleBar } from './RoleBar';
 import { StageBoundary } from './StageBoundary';
 import { groupOfSliders, partOfSlider } from './sliderWords';
+import type { PickHow } from './ToothChart';
 
 const PAGES: readonly { value: SettingsPage; label: string; hint: string }[] = [
   { value: 'people', label: 'People', hint: 'Ready-made and random people, and blending one into another' },
   { value: 'body', label: 'Body', hint: 'Build, age, height, ancestry, skin and body shape' },
   { value: 'face', label: 'Face', hint: 'Eyes, brows, lashes, face shape and face movements' },
+  { value: 'teeth', label: 'Dentistry', hint: 'Teeth: colour, crookedness, caps, fillings, stones, braces and missing ones' },
   { value: 'hair', label: 'Hair', hint: 'Hair style and colour' },
   { value: 'clothes', label: 'Clothes', hint: 'Outfit, shoes and hat' },
 ];
@@ -34,6 +39,7 @@ const PAGES: readonly { value: SettingsPage; label: string; hint: string }[] = [
 const VIEWS: readonly { value: CharacterView; label: string; hint: string }[] = [
   { value: 'body', label: 'Body', hint: 'The whole character' },
   { value: 'face', label: 'Face', hint: 'The head, close up' },
+  { value: 'mouth', label: 'Mouth', hint: 'The teeth, close up' },
 ];
 
 const LIGHTING_OPTIONS: readonly { value: StageLighting; label: string; hint: string }[] = [
@@ -42,14 +48,15 @@ const LIGHTING_OPTIONS: readonly { value: StageLighting; label: string; hint: st
   { value: 'flat', label: 'Flat', hint: 'Even light, for judging colour' },
 ];
 
-/** Each page's view: the face for what is on the head, the whole body for the rest. */
-const PAGE_VIEW: Record<SettingsPage, CharacterView> = { people: 'face', body: 'body', face: 'face', hair: 'face', clothes: 'body' };
+/** Each page's view: the face for what is on the head, the mouth for the teeth, the whole body for the rest. */
+const PAGE_VIEW: Record<SettingsPage, CharacterView> = { people: 'face', body: 'body', face: 'face', teeth: 'mouth', hair: 'face', clothes: 'body' };
 
 /** What the dice makes anew on each page. */
 const PAGE_ROLL: Record<SettingsPage, { part: RollPart; label: string }> = {
   people: { part: 'person', label: 'Someone new at random' },
   body: { part: 'body', label: 'A new body at random' },
   face: { part: 'face', label: 'A new face at random' },
+  teeth: { part: 'teeth', label: 'Other teeth at random' },
   hair: { part: 'hair', label: 'New hair at random' },
   clothes: { part: 'clothes', label: 'New clothes at random' },
 };
@@ -134,7 +141,7 @@ const NewCharacter: React.FC<{ onStart: (body: 'female' | 'male' | 'random') => 
 export const CharacterCreator: React.FC = () => {
   const { models, isLoading, importModelWithOptions, reimportModel, updateModel } = useScene();
   const left = usePanelWidth('character.list', 216, 170, 360);
-  const right = usePanelWidth('character.settings', 300, 260, 460);
+  const right = usePanelWidth('character.settings', 348, 344, 480);
 
   const [kit, setKit] = useState<CharacterKit | null>(null);
   const [kitProblem, setKitProblem] = useState<string | null>(null);
@@ -191,7 +198,8 @@ export const CharacterCreator: React.FC = () => {
     keptByHand = !keptByHand;
     setByHand(keptByHand);
   }, []);
-  const pulls = useMemo(() => (kit && byHand ? new BodyPulls(kit) : null), [kit, byHand]);
+  const onTeeth = page === 'teeth';
+  const pulls = useMemo(() => (kit && byHand && !onTeeth ? new BodyPulls(kit) : null), [kit, byHand, onTeeth]);
   const [handHint, setHandHint] = useState(!handUsed);
   const noteHandUsed = () => {
     handUsed = true;
@@ -207,6 +215,21 @@ export const CharacterCreator: React.FC = () => {
     setPage(found.page);
     setReveal({ group: found.id });
   };
+
+  // The teeth being worked on, and the one pointed at on the chart or the character.
+  const [pickedTeeth, setPickedTeeth] = useState<ReadonlySet<ToothId>>(new Set());
+  const [toothOver, setToothOver] = useState<ToothId | null>(null);
+  const [mouth, setMouth] = useState<MouthPose>('teeth');
+  useEffect(() => { if (!onTeeth) setToothOver(null); }, [onTeeth]);
+  const pickTeeth = useCallback((ids: readonly ToothId[], how: PickHow) => setPickedTeeth((before) => {
+    if (how === 'only') return new Set(ids);
+    const next = new Set(before);
+    for (const id of ids) {
+      if (how === 'toggle' && before.has(id)) next.delete(id);
+      else next.add(id);
+    }
+    return next;
+  }), []);
 
   const roll = (part: RollPart) => {
     if (kit) changeRecipe(rollAgain(kit, draft.recipe, part));
@@ -250,11 +273,12 @@ export const CharacterCreator: React.FC = () => {
   const [pose, setPose] = useState(POSES[0]);
   const [expression, setExpression] = useState(EXPRESSIONS[0]);
   const [lively, setLively] = useState(true);
-  // One movement of the face is shown by itself.
+  // One movement of the face is shown by itself, and the mouth is held open for work on the teeth.
   const role = useMemo(() => {
-    const face: FaceMix = movement ? { [movement]: movementAmount } : expression.moves;
+    const teethShown = MOUTH_POSES.find(({ value }) => value === mouth)!.face;
+    const face: FaceMix = onTeeth ? teethShown : movement ? { [movement]: movementAmount } : expression.moves;
     return { pose, face, lively };
-  }, [expression, lively, movement, movementAmount, pose]);
+  }, [expression, lively, mouth, movement, movementAmount, onTeeth, pose]);
 
   const characters = useMemo(
     () => models.filter((model) => model.category !== 'Animation' && isCharacterModel(model.object)).sort((a, b) => a.name.localeCompare(b.name)),
@@ -435,14 +459,19 @@ export const CharacterCreator: React.FC = () => {
                   onEnd: () => undefined,
                   onPick: pickPart,
                 }}
+                teeth={onTeeth ? { over: toothOver, onOver: setToothOver, onPick: (id, add) => pickTeeth([id], add ? 'toggle' : 'only') } : null}
               />
               <div role="toolbar" aria-label="Change the character" className="absolute left-2 top-2 flex items-center gap-0.5 rounded bg-ground/80 p-0.5">
-                <IconButton label="Shape by hand: pull a part of the character, or click it for its settings" shortcut="H" active={byHand} onClick={toggleByHand}><HandIcon size={14} /></IconButton>
-                <span className="mx-0.5 h-4 w-px bg-line" />
+                {!onTeeth && (
+                  <>
+                    <IconButton label="Shape by hand: pull a part of the character, or click it for its settings" shortcut="H" active={byHand} onClick={toggleByHand}><HandIcon size={14} /></IconButton>
+                    <span className="mx-0.5 h-4 w-px bg-line" />
+                  </>
+                )}
                 <IconButton label="Undo" shortcut="Ctrl+Z" disabled={!history.canUndo} onClick={history.undo}><UndoIcon size={14} /></IconButton>
                 <IconButton label="Redo" shortcut="Ctrl+Y" disabled={!history.canRedo} onClick={history.redo}><RedoIcon size={14} /></IconButton>
               </div>
-              {byHand && handHint && (
+              {byHand && handHint && !onTeeth && (
                 <p className="pointer-events-none absolute bottom-12 left-1/2 -translate-x-1/2 whitespace-nowrap rounded bg-ground/80 px-2.5 py-1 text-2xs text-ink-2">
                   Pull any part of the character to shape it, or click it for its settings. Drag beside it to turn the view.
                 </p>
@@ -452,13 +481,15 @@ export const CharacterCreator: React.FC = () => {
                 onPose={(next) => {
                   setPose(next);
                   // Hardly anything of a pose shows with the view on the face.
-                  if (view === 'face') setView('body');
+                  if (view !== 'body') setView('body');
                 }}
                 expression={expression}
                 onExpression={(next) => {
                   setMovement(null);
                   setExpression(next);
                 }}
+                mouth={onTeeth ? mouth : null}
+                onMouth={setMouth}
                 lively={lively}
                 onLively={() => setLively((value) => !value)}
               />
@@ -539,7 +570,10 @@ export const CharacterCreator: React.FC = () => {
               }))}
             />
           )}
-          {kit && page !== 'people' && (
+          {kit && page === 'teeth' && (
+            <DentalSettings recipe={draft.recipe} onChange={changeRecipe} picked={pickedTeeth} onPick={pickTeeth} over={toothOver} onOver={setToothOver} />
+          )}
+          {kit && page !== 'people' && page !== 'teeth' && (
             <CharacterSettings
               kit={kit}
               recipe={draft.recipe}
