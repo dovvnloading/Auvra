@@ -1,4 +1,5 @@
 import { fitItem } from './fit';
+import { evenFolds } from './folds';
 import type { CharacterKit, KitItem, SparseShape } from './kit';
 import { vertexNormals } from './surface';
 import { cross, dot, minus, readAt, type Vector } from './vectors';
@@ -194,7 +195,7 @@ export const mouthLight = (kit: CharacterKit, item: KitItem): Float32Array | nul
   });
 };
 
-/** A face movement's shape, by its number in the kit, with the inside of the mouth put right. Worked out once and kept. */
+/** A face movement's shape, by its number in the kit, with the skin beside the mouth evened out and the inside of the mouth put right. Worked out once and kept. */
 export const faceShape = (kit: CharacterKit, index: number): SparseShape => {
   let known = mouths.get(kit);
   if (!known) {
@@ -203,7 +204,7 @@ export const faceShape = (kit: CharacterKit, index: number): SparseShape => {
   }
   let shape = known.shapes.get(index);
   if (!shape) {
-    shape = putRight(kit, known.mouth, kit.shape(index));
+    shape = putRight(kit, known.mouth, evenFolds(kit, kit.shape(index)));
     known.shapes.set(index, shape);
   }
   return shape;

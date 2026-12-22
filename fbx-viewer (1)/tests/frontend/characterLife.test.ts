@@ -2,8 +2,10 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { gunzipSync } from 'node:zlib';
 import { beforeAll, describe, expect, it } from 'vitest';
+import { AGE_ENDS, AGE_FORMS, AGE_PIECES } from '../../utils/character/ageLines';
 import { DEFAULT_MACROS, addExpression } from '../../utils/character/body';
 import { EXPRESSIONS } from '../../utils/character/expressions';
+import { evenFolds } from '../../utils/character/folds';
 import { CharacterKit } from '../../utils/character/kit';
 import { POSES, bendBones, bendPoints, poseNamed } from '../../utils/character/pose';
 import { readRecipe } from '../../utils/character/recipe';
@@ -49,6 +51,33 @@ describe('expressions', () => {
     };
     for (const moves of [{ 'mouth-open': 1 }, { 'mouth-open': 1, 'neck-platysma': 0.8 }, ...EXPRESSIONS.map((expression) => expression.moves)]) {
       expect(Math.min(...gaps(moves))).toBeGreaterThan(0);
+    }
+  });
+
+  it('move the skin beside the mouth without pinching it, and the lips as made', () => {
+    const { body, basePositions: places } = kit;
+    const sides: (readonly [number, number])[] = [];
+    for (let at = 0; at < body.triangles.length; at += 3) {
+      const [a, b, c] = [0, 1, 2].map((corner) => body.corners[body.triangles[at + corner]]);
+      for (const [from, to] of [[a, b], [b, c], [c, a]] as const) {
+        const [x, y, z] = [Math.abs(places[from * 3]), places[from * 3 + 1], places[from * 3 + 2]];
+        if (x > 0.36 && x < 0.6 && y > 6.4 && y < 6.95 && z > 0.95) sides.push([from, to]);
+      }
+    }
+    expect(sides.length).toBeGreaterThan(100);
+    const lip = Array.from({ length: kit.bodyVertexCount }, (_, vertex) => vertex)
+      .filter((vertex) => Math.abs(places[vertex * 3]) < 0.15 && Math.abs(places[vertex * 3 + 1] - 6.6) < 0.05 && places[vertex * 3 + 2] > 1.45);
+    expect(lip.length).toBeGreaterThan(10);
+    for (const { id, caucasian } of kit.expressions.filter((expression) => expression.id.startsWith('mouth-'))) {
+      const [made, evened] = [kit.shape(caucasian), evenFolds(kit, kit.shape(caucasian))].map((shape) => {
+        const moves = new Float32Array(places.length);
+        shape.vertices.forEach((vertex, at) => moves.set(shape.offsets.slice(at * 3, at * 3 + 3), vertex * 3));
+        return moves;
+      });
+      const apart = (moves: Float32Array, a: number, b: number) => Math.hypot(...[0, 1, 2].map((axis) => moves[a * 3 + axis] - moves[b * 3 + axis]));
+      const strain = Math.max(...sides.map(([a, b]) => apart(evened, a, b) / Math.max(0.01, apart(places, a, b))));
+      expect(strain, id).toBeLessThan(1);
+      for (const vertex of lip) for (let axis = 0; axis < 3; axis += 1) expect(evened[vertex * 3 + axis]).toBeCloseTo(made[vertex * 3 + axis], 5);
     }
   });
 
@@ -108,6 +137,20 @@ describe('poses', () => {
     bendPoints(bent.moves, posed, [bone, 0, 0, 0], Float32Array.from([1, 0, 0, 0]), posed);
     const moved = bent.carry([[bone, 1]], larger(point), (vertices) => larger(middle(kit.basePositions, vertices)));
     moved.forEach((value, axis) => expect(value).toBeCloseTo(posed[axis] * 0.1, 3));
+  });
+});
+
+describe('lines of age', () => {
+  it('reach the painter whole: every line ends, and each piece starts where the one before it stopped', () => {
+    expect([AGE_ENDS.length, AGE_FORMS.length]).toEqual([AGE_PIECES * 4, AGE_PIECES * 4]);
+    for (let piece = 0; piece < AGE_PIECES; piece += 1) {
+      const [startDeep, endDeep, wide, from] = AGE_FORMS.subarray(piece * 4, piece * 4 + 4);
+      expect(Math.min(startDeep, endDeep, from)).toBeGreaterThanOrEqual(0);
+      expect(from).toBeLessThan(1);
+      if (wide < 0) expect(endDeep).toBe(0);
+      else expect([...AGE_ENDS.subarray(piece * 4 + 2, piece * 4 + 4)]).toEqual([...AGE_ENDS.subarray(piece * 4 + 4, piece * 4 + 6)]);
+    }
+    expect(AGE_FORMS[(AGE_PIECES - 1) * 4 + 2]).toBeLessThan(0);
   });
 });
 

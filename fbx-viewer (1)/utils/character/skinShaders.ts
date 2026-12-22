@@ -1,3 +1,4 @@
+import { AGE_PIECES } from './ageLines';
 import { MOST_STROKES } from './detail';
 
 /**
@@ -234,7 +235,7 @@ vec2 scarAt(vec3 place) {
 
 /**
  * What the skin is like up close: red is how far it stands out (millimetres), green how rough it is, blue how deep in a
- * pore it is. Later steps read this.
+ * pore it is, alpha how deep in a line of age. Later steps read this.
  */
 export const RELIEF_FRAGMENT = /* glsl */ `${HEAD}
 in vec2 vUv;
@@ -246,8 +247,40 @@ uniform vec4 window;
 uniform float old;
 /** How wet the lips are. */
 uniform float gloss;
+/** The lines age draws (ageLines.ts): each piece's ends, then how deep at either end, how wide (below 0 for the last of its line) and from what age. */
+uniform vec4 ageEnds[${AGE_PIECES}];
+uniform vec4 ageForms[${AGE_PIECES}];
 out vec4 result;
 ${TOOLS}${MARKS}
+/** What lines of age do here: how far the skin stands in or out (mm), and how deep in a line it is, 0 to 1. */
+vec2 agedAt(vec3 place, vec3 mm) {
+  if (old < 0.02 || place.y < 5.2 || place.z < 0.25 || place.y > 8.0) return vec2(0.0);
+  // No line is drawn with a ruler, nor the same on both sides.
+  vec2 at = place.xy + 0.036 * (vec2(noise(place * 2.7), noise(place * 2.7 + 40.0)) - 0.5) + 0.008 * (vec2(noise(place * 13.0 + 3.0), noise(place * 13.0 + 9.0)) - 0.5);
+  at.x = abs(at.x);
+  float height = 0.0;
+  float within = 0.0;
+  float nearest = 9.0;
+  float deep = 0.0;
+  for (int piece = 0; piece < ${AGE_PIECES}; piece++) {
+    vec4 ends = ageEnds[piece];
+    vec4 form = ageForms[piece];
+    vec2 way = ends.zw - ends.xy;
+    float along = clamp(dot(at - ends.xy, way) / dot(way, way), 0.0, 1.0);
+    float away = length(at - ends.xy - way * along);
+    if (away < nearest) { nearest = away; deep = mix(form.x, form.y, along); }
+    if (form.z > 0.0) continue;
+    // Every line comes in slowly, and is deeper here and shallower there along its way.
+    float uneven = noise(mm * 0.085 + float(piece) * 7.0);
+    float depth = deep * smoothstep(form.w, form.w + 0.6, old) * mix(0.3, 1.15, smoothstep(0.15, 0.7, uneven));
+    float off = nearest / (-form.z * mix(0.75, 1.2, uneven));
+    float groove = exp(-off * off);
+    height += depth * (0.42 * exp(-pow((off - 2.3) / 1.3, 2.0)) - groove);
+    within = max(within, groove * smoothstep(0.0, 0.42, depth));
+    nearest = 9.0;
+  }
+  return vec2(height, within);
+}
 /** How much of a pattern repeating \`perMillimetre\` times this picture can show: none of what would only flicker. */
 float shown(float perMillimetre, float texel) { return 1.0 - smoothstep(0.22, 0.5, perMillimetre * texel); }
 void main() {
@@ -282,7 +315,12 @@ void main() {
   // Lines, folds, nails and knuckles as the skin's own picture shows them: darker than round about means deeper.
   float here = lightOf(texture(skin, vUv).rgb);
   float around = lightOf(textureLod(skin, vUv, 3.5).rgb);
-  height += (here - around) * mix(2.2, 5.5, old) * (1.0 - scalp) * (1.0 - lips * 0.8);
+  height += (here - around) * mix(2.2, 1.9, old) * (1.0 - scalp) * (1.0 - lips * 0.8);
+  vec2 aged = agedAt(vPlace, mm) * (1.0 - scalp) * (1.0 - lips);
+  height += aged.x;
+  // Old lips crease the skin round them too.
+  float rim = smoothstep(-0.085, -0.02, lipDepth(vPlace)) * (1.0 - lips) * step(1.2, vPlace.z) * smoothstep(0.4, 1.0, old);
+  height -= 0.17 * rim * (1.0 - smoothstep(0.0, 0.34, abs(noise(vec3(mm.x * 0.62, mm.y * 0.09, 3.0)) * 2.0 - 1.0)));
   // Short hair roots.
   height += 0.05 * (noise(mm * vec3(1.6)) - 0.5) * scalp * shown(1.6, texel);
 
@@ -299,7 +337,7 @@ void main() {
   vec2 scar = scarAt(vPlace);
   height = mix(height, 0.0, 0.8 * scar.y) + 0.12 * scar.y * (1.0 - scar.x) - 0.3 * scar.x;
   rough = mix(rough, 0.4, 0.8 * scar.y);
-  result = vec4(height, clamp(rough, 0.2, 0.95), pit, 1.0);
+  result = vec4(height, clamp(rough, 0.2, 0.95), pit, aged.y);
 }`;
 
 /** The skin's normal picture, from its relief: right and up are positive, as glTF has them. */
@@ -341,7 +379,7 @@ void main() {
   // Skin under hair is in its shade, and does not shine.
   float bearded = beardCover(beardUpper, beardLower, vPlace);
   float hairy = max(bearded, 0.7 * beardCover(stubbleUpper, stubbleLower, vPlace));
-  result = vec4(open * (1.0 - 0.35 * here.b) * (1.0 - 0.5 * bearded), mix(here.g, 0.95, hairy), 0.0, 1.0);
+  result = vec4(open * (1.0 - 0.35 * here.b) * (1.0 - 0.3 * here.a) * (1.0 - 0.5 * bearded), mix(here.g, 0.95, hairy), 0.0, 1.0);
 }`;
 
 /** The skin's colour. */
@@ -392,7 +430,8 @@ vec3 eyeAt(vec3 place) {
 void main() {
   vec3 mm = vPlace * 100.0;
   vec3 colour = toLinear(texture(skin, vUv).rgb);
-  float pit = texture(relief, (vUv - window.xy) / window.zw).b;
+  vec2 near = texture(relief, (vUv - window.xy) / window.zw).ba;
+  float pit = near.x;
   float lips = lipShare(vPlace);
 
   // The scalp: the stored pictures have stubble of one colour painted on. Its light and dark is kept, in the hair's colour.
@@ -415,6 +454,8 @@ void main() {
   float red = skinOnly * (flush * flushShare(vPlace) * (0.55 + 0.9 * blood) + 0.22 * (blood - 0.45)) * (1.0 - 0.55 * tone);
   colour *= mix(vec3(1.0), vec3(1.05, 0.80, 0.78), clamp(red, -0.5, 1.0));
   colour *= 1.0 - 0.16 * pit;
+  // Less light gets out of a line than out of the skin beside it, and what does is redder.
+  colour *= mix(vec3(1.0), mix(vec3(0.78, 0.63, 0.58), vec3(0.7, 0.62, 0.6), tone), 0.5 * near.y);
 
   // Freckles: most over the nose and cheeks, fewer on the forehead, shoulders and arms.
   if (freckles > 0.0) {
