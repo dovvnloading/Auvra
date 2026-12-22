@@ -9,14 +9,28 @@ import { StageLight, type StageLighting } from '../Tools/Retexture/RetextureStag
 import type { CharacterFigure } from '../../utils/character/figure';
 import type { KitSlider } from '../../utils/character/kit';
 import { spotOf, type PiercingId } from '../../utils/character/piercings';
+import type { Vector } from '../../utils/character/vectors';
 import { TEETH } from '../../utils/character/teeth';
+import { MarksByHand, MarksOverlay, type MarksByHandProps } from './MarksByHand';
 import { PiercingsByHand, type PiercingsByHandProps } from './PiercingsByHand';
 import { ShapeByHand, type ShapeByHandProps } from './ShapeByHand';
 import { StageActor, type Role } from './StageActor';
 import { TeethByHand, type TeethByHandProps } from './TeethByHand';
 
-/** `close` is on the place that is being pierced. */
+/** `close` is on the place that is being pierced, or on a mark on the skin. */
 export type CharacterView = 'body' | 'face' | 'mouth' | 'close';
+
+/** What the close view is on: a place to pierce, or one on the skin and how much round it to see, in metres. */
+export type CloseUp = PiercingId | { place: Vector; span: number };
+const closeFrame = (figure: CharacterFigure, on: CloseUp) => (typeof on === 'string' ? figure.piercingFrame(on) : figure.placeFrame(on.place, on.span));
+
+/** What a close-up shows. One view shows several places to pierce: going from one to another there leaves it be. */
+const shownIn = (on: CloseUp): string => {
+  if (typeof on !== 'string') return `skin ${on.place.join()} ${on.span}`;
+  const { site: { region }, side } = spotOf(on)!;
+  if (region === 'ear') return `ear ${side}`;
+  return ['nose', 'brow', 'mouth'].includes(region) ? 'face' : region;
+};
 
 /** Where each view looks from: the body from a little to the side and above, the face and the mouth nearly straight on. */
 const VIEW_FROM: Record<Exclude<CharacterView, 'close'>, THREE.Vector3> = {
@@ -110,19 +124,19 @@ const PortraitSurround: React.FC<{ lighting: StageLighting }> = ({ lighting }) =
 interface CameraGoal { target: THREE.Vector3; position: THREE.Vector3 }
 
 /** The point a view keeps in sight: the middle of the head, of the body, between the rows of teeth, or of what is about the place `at`. */
-const focusOf = (figure: CharacterFigure, view: CharacterView, at: PiercingId): THREE.Vector3 => {
-  if (view === 'close') return figure.piercingFrame(at).middle;
+const focusOf = (figure: CharacterFigure, view: CharacterView, at: CloseUp): THREE.Vector3 => {
+  if (view === 'close') return closeFrame(figure, at).middle;
   const { head, box } = figure.frame();
   if (view === 'mouth') return figure.mouthFrame()?.middle ?? head;
   return view === 'face' ? head : box.getCenter(new THREE.Vector3());
 };
 
 /** The camera place and the point it looks at that frame `view` of the character. */
-const goalFor = (figure: CharacterFigure, view: CharacterView, at: PiercingId, fov: number, aspect: number): CameraGoal => {
+const goalFor = (figure: CharacterFigure, view: CharacterView, at: CloseUp, fov: number, aspect: number): CameraGoal => {
   const { head, headSize, box } = figure.frame();
   const halfTan = Math.tan(THREE.MathUtils.degToRad(fov) / 2);
   if (view === 'close') {
-    const { middle, way, span } = figure.piercingFrame(at);
+    const { middle, way, span } = closeFrame(figure, at);
     return { target: middle, position: middle.clone().addScaledVector(way, span / 2 / halfTan / Math.min(1, aspect)) };
   }
   const mouth = view === 'mouth' ? figure.mouthFrame() : null;
@@ -146,13 +160,19 @@ const goalFor = (figure: CharacterFigure, view: CharacterView, at: PiercingId, f
   return { target: centre, position: centre.clone().addScaledVector(VIEW_FROM.body, distance) };
 };
 
+/** Copies one texture over part of another. The renderer takes these in another order from r165 on, and its types already do. */
+const copyInto = (gl: THREE.WebGLRenderer, piece: THREE.Texture, texture: THREE.Texture, at: THREE.Vector2): void => {
+  if (Number.parseInt(THREE.REVISION, 10) >= 165) gl.copyTextureToTexture(piece, texture, null, at);
+  else (gl.copyTextureToTexture as unknown as (at: THREE.Vector2, piece: THREE.Texture, texture: THREE.Texture) => void)(at, piece, texture);
+};
+
 type Controls = THREE.EventDispatcher<{ start: object }> & { target: THREE.Vector3; update: () => void };
 
 /**
  * Moves the camera to frame the view asked for, on a new view and whenever `frameSignal` changes, and
  * keeps what it looks at in sight as the character changes shape, at the angle and distance it was left.
  */
-const CameraRig: React.FC<{ figure: CharacterFigure; view: CharacterView; closeTo: PiercingId; frameSignal: number; holding: React.MutableRefObject<boolean> }> = ({ figure, view, closeTo, frameSignal, holding }) => {
+const CameraRig: React.FC<{ figure: CharacterFigure; view: CharacterView; closeTo: CloseUp; frameSignal: number; holding: React.MutableRefObject<boolean> }> = ({ figure, view, closeTo, frameSignal, holding }) => {
   const camera = useThree((state) => state.camera) as THREE.PerspectiveCamera;
   const controls = useThree((state) => state.controls) as unknown as Controls | null;
   const invalidate = useThree((state) => state.invalidate);
@@ -166,8 +186,7 @@ const CameraRig: React.FC<{ figure: CharacterFigure; view: CharacterView; closeT
   viewNow.current = view;
   const closeNow = useRef(closeTo);
   closeNow.current = closeTo;
-  // One view shows several places: going from one to another there leaves it be.
-  const shows = view === 'close' ? spotOf(closeTo)!.site.region === 'ear' ? `ear ${spotOf(closeTo)!.side}` : ['nose', 'brow', 'mouth'].includes(spotOf(closeTo)!.site.region) ? 'face' : spotOf(closeTo)!.site.region : view;
+  const shows = view === 'close' ? shownIn(closeTo) : view;
   const framedOnce = useRef(false);
 
   useEffect(() => {
@@ -231,12 +250,24 @@ const CameraRig: React.FC<{ figure: CharacterFigure; view: CharacterView; closeT
  * (a new shape, a picture arrived), and so does each stage setting.
  */
 const DrawOnChange: React.FC<{ figure: CharacterFigure; lighting: StageLighting; floor: boolean; turntable: boolean }> = ({ figure, lighting, floor, turntable }) => {
+  const gl = useThree((state) => state.gl);
   const invalidate = useThree((state) => state.invalidate);
   useEffect(() => {
     figure.onChange = () => invalidate();
     invalidate();
     return () => { figure.onChange = () => undefined; };
   }, [figure, invalidate]);
+  useEffect(() => {
+    // Skin that is painted on is written to the card where it changed, not all of it again.
+    figure.setPatcher((texture, picture, x, y) => {
+      if (isGpuRenderer(gl)) return gl.textures.patch(texture, picture, x, y);
+      const piece = new THREE.Texture(picture);
+      copyInto(gl, piece, texture, new THREE.Vector2(x, y));
+      piece.dispose();
+      return true;
+    });
+    return () => figure.setPatcher(null);
+  }, [figure, gl]);
   // The environment light's strength is set outside React's own updates, so a new lighting asks for a picture itself.
   useEffect(() => { invalidate(); }, [invalidate, lighting, floor, turntable]);
   // The turntable eases in from a standstill, too little at first to count as the view changing, so while it is on every frame asks for the next.
@@ -258,17 +289,20 @@ export interface CharacterStageProps {
   teeth: Omit<TeethByHandProps, 'figure' | 'onAt'> | null;
   /** Picking places to pierce, while that is what the pointer does. */
   piercings: Omit<PiercingsByHandProps, 'figure' | 'onAt'> | null;
+  /** Painting on the skin and putting designs on it, while that is what the pointer does. */
+  marks: Omit<MarksByHandProps, 'figure' | 'onAt' | 'overlay'> | null;
   /** The place the close view is on. */
-  closeTo: PiercingId;
+  closeTo: CloseUp;
   /** The name of the part of the body a slider shapes. */
   partName: (slider: KitSlider) => string;
 }
 
 /** The character on a lit stage with a floor. */
-export const CharacterStage: React.FC<CharacterStageProps> = ({ figure, view, lighting, floor, turntable, frameSignal, role, hand, teeth, piercings, closeTo, partName }) => {
+export const CharacterStage: React.FC<CharacterStageProps> = ({ figure, view, lighting, floor, turntable, frameSignal, role, hand, teeth, piercings, marks, closeTo, partName }) => {
   const rig = PORTRAIT[lighting];
   const holding = useRef(false);
   const label = useRef<HTMLDivElement>(null);
+  const overlay = useRef<SVGSVGElement>(null);
   // Follows the pointer, so it is moved without drawing the stage's React tree again.
   const nameBeside = (at: { name: string; x: number; y: number } | null) => {
     if (!label.current) return;
@@ -307,14 +341,16 @@ export const CharacterStage: React.FC<CharacterStageProps> = ({ figure, view, li
           </>
         )}
 
-        <OrbitControls makeDefault enableDamping autoRotate={turntable} autoRotateSpeed={1.1} minDistance={NEAREST[view]} maxDistance={40} minPolarAngle={0} maxPolarAngle={LOWEST[view]} />
+        <OrbitControls makeDefault enableDamping autoRotate={turntable} autoRotateSpeed={1.1} zoomToCursor={marks !== null} minDistance={NEAREST[marks ? 'close' : view]} maxDistance={40} minPolarAngle={0} maxPolarAngle={LOWEST[marks ? 'close' : view]} />
         <CameraRig figure={figure} view={view} closeTo={closeTo} frameSignal={frameSignal} holding={holding} />
         <DrawOnChange figure={figure} lighting={lighting} floor={floor} turntable={turntable} />
         <StageActor figure={figure} {...role} />
         {hand && <ShapeByHand {...hand} figure={figure} holding={holding} onHand={(at) => nameBeside(at && { ...at, name: partName(at.slider) })} />}
         {teeth && <TeethByHand {...teeth} figure={figure} onAt={(at) => nameBeside(at && { ...at, name: TEETH.find(({ id }) => id === at.id)!.label })} />}
         {piercings && <PiercingsByHand {...piercings} figure={figure} onAt={(at) => nameBeside(at && { ...at, name: spotOf(at.id)!.label })} />}
+        {marks && <MarksByHand {...marks} figure={figure} onAt={nameBeside} overlay={overlay} />}
       </AuvraCanvas>
+      <MarksOverlay ref={overlay} />
       <div ref={label} aria-hidden style={{ opacity: 0 }} className="pointer-events-none absolute left-0 top-0 whitespace-nowrap rounded bg-ground/90 px-1.5 py-0.5 text-2xs text-ink" />
     </div>
   );

@@ -50,6 +50,8 @@ export const blendRecipes = (kit: CharacterKit, from: CharacterRecipe, to: Chara
     else delete next.details[slider.id];
   }
   const over = share >= 0.5;
+  // What is on the skin is on all of it, face and body alike.
+  if (over && part === 'person') next.marks = to.marks;
   if (part !== 'body') {
     next.skinTone = between(from.skinTone, to.skinTone, share);
     if (over) {

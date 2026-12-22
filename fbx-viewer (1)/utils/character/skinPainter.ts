@@ -8,9 +8,14 @@ import { CLOTH_PATTERNS, GARMENTS, isUndyed, type ClothLook, type ClothPart, typ
 import { BEARDS, MOST_STROKES, STUBBLE_PARTS, beardParts } from './detail';
 import { TUFTS } from './hairLocks';
 import type { CharacterKit, KitItem } from './kit';
+import { MARKS_ACROSS, MARKS_ROUND, MarkPainter } from './markPainter';
+import { changedAreas, layersIn, sameLayers, type Area } from './markReach';
 import { MOST_HOLES } from './piercedSkin';
 import { SCALP_SIZE, scalpPicture } from './scalp';
 import { irisColours, type EyeLook, type SkinLook } from './skin';
+import { NO_MARKS, type MarkLayer } from './skinMarks';
+import { SKIN_PICTURES, SKIN_WINDOWS, type SkinPart, type SkinPicture } from './skinParts';
+import { reachOf } from './skinReach';
 import { EYE_MIDDLES, IRIS_SIZE } from './surface';
 import { TEETH, type TeethLook } from './teeth';
 import { SWATCHES_FRAGMENT, TEETH_COLOUR_FRAGMENT, TEETH_NORMAL_FRAGMENT, TEETH_RELIEF_FRAGMENT, TEETH_SURFACE_FRAGMENT, teethValues } from './teethShaders';
@@ -28,22 +33,14 @@ import { CLOTH_FRAGMENT, COLOUR_FRAGMENT, COPY_FRAGMENT, EYES_FRAGMENT, FILL_VER
 /** Stored skins are this many texels across. */
 const STORED_SIZE = 2048;
 
-/** The two parts the body is drawn in, each with pictures of its own. */
-export type SkinPart = 'face' | 'body';
-export const SKIN_PARTS: readonly SkinPart[] = ['face', 'body'];
-export type SkinPicture = 'colour' | 'normal' | 'surface';
-export const SKIN_PICTURES: readonly SkinPicture[] = ['colour', 'normal', 'surface'];
-
-/** The part of the body's laid-out picture each part's pictures show: its left and top edge, and its size. */
-export const SKIN_WINDOWS: Readonly<Record<SkinPart, readonly [number, number, number, number]>> = {
-  face: [0.655, 0.3476, 0.34, 0.34],
-  body: [0, 0, 1, 1],
-};
-
 const PICTURE_SIZES: Readonly<Record<SkinPicture, number>> = { colour: 2048, normal: 2048, surface: 1024 };
+/** With anything put on it by hand the body's colour is painted this large: the fine lines of a tattoo need it. The face's shows a ninth as much in as many texels. */
+const MARKED_SIZE = 4096;
+/** How many texels across one of the skin's pictures is; `fine` for skin with marks on it. */
+export const skinPictureSize = (part: SkinPart, picture: SkinPicture, fine: boolean): number => (fine && part === 'body' && picture === 'colour' ? MARKED_SIZE : PICTURE_SIZES[picture]);
 const EYES_SIZE = 1024;
 /** The lists handed to a shader whose entries are four numbers each; every other list's are two. */
-const LISTS_OF_FOUR: ReadonlySet<string> = new Set(['strokes', 'holes', 'holeKinds', 'ageEnds', 'ageForms', 'toothWork', 'toothOwn', 'toothTint', 'gemColours']);
+const LISTS_OF_FOUR: ReadonlySet<string> = new Set(['strokes', 'holes', 'holeKinds', 'ageEnds', 'ageForms', 'toothWork', 'toothOwn', 'toothTint', 'gemColours', 'turns']);
 const HAIR_SIZE = 2048;
 const TUFTS_SIZE = 1024;
 /** Larger than the stored pictures of clothes, so that a pattern printed on one is sharp. */
@@ -52,19 +49,6 @@ const CLOTH_SIZE = 2048;
 export type HairPicture = 'colour' | 'normal' | 'cover';
 export const HAIR_PICTURES: readonly HairPicture[] = ['colour', 'normal', 'cover'];
 const HAIR_FRAGMENTS: Readonly<Record<HairPicture, string>> = { colour: HAIR_COLOUR_FRAGMENT, normal: HAIR_NORMAL_FRAGMENT, cover: HAIR_COVER_FRAGMENT };
-
-/** Whether a triangle of the body, by its corners' texture positions, lies wholly in the face's window. */
-export const isFaceTriangle = (uvs: Float32Array, a: number, b: number, c: number): boolean => {
-  const [left, top, width, height] = SKIN_WINDOWS.face;
-  // A little in from the edge, so filtering never reads past it.
-  const margin = 4 / 2048;
-  for (const corner of [a, b, c]) {
-    const u = (uvs[corner * 2] - left) / width;
-    const v = (uvs[corner * 2 + 1] - top) / height;
-    if (u < margin || u > 1 - margin || v < margin || v > 1 - margin) return false;
-  }
-  return true;
-};
 
 const linear = (hex: string): [number, number, number] => [1, 3, 5].map((at) => {
   const value = Number.parseInt(hex.slice(at, at + 2), 16) / 255;
@@ -82,16 +66,16 @@ interface Flat { shape: WebGLVertexArrayObject; count: number; wide: boolean }
 interface FlatRun { start: number; count: number; values: Values }
 
 /** Everything the painter keeps on the graphics card. */
-class Bench {
+export class Bench {
   readonly gl: WebGL2RenderingContext;
   readonly mixed: WebGLTexture;
-  readonly relief: Record<SkinPart, { texture: WebGLTexture; key: string }>;
+  readonly relief: Record<SkinPart, { texture: WebGLTexture; key: string; marks: readonly MarkLayer[] }>;
   /** The hair style last made ready: its stored pictures and the strands grown for it. */
   hair: { id: string; shade: WebGLTexture; across: WebGLTexture; cover: WebGLTexture; strands: WebGLTexture } | null = null;
   private readonly programs = new Map<string, Program>();
   private readonly frame: WebGLFramebuffer;
-  /** Marks what has been drawn, for textures of the size skin is painted at. */
-  private readonly marks: WebGLRenderbuffer;
+  /** What marks where something has been drawn already, by the size of the textures it is for: it has to be of their size. */
+  private readonly drawn = new Map<number, WebGLRenderbuffer>();
   private readonly body: Flat;
   /** The kit's teeth, laid out once they are first painted. */
   teeth: { flat: Flat; gumLines: readonly number[] } | null = null;
@@ -106,14 +90,11 @@ class Bench {
     this.gl = gl;
     if (!gl.getExtension('EXT_color_buffer_float') && !gl.getExtension('EXT_color_buffer_half_float')) throw new Error('This computer\'s graphics card cannot paint skin.');
     this.frame = gl.createFramebuffer()!;
-    this.marks = gl.createRenderbuffer()!;
-    gl.bindRenderbuffer(gl.RENDERBUFFER, this.marks);
-    gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH24_STENCIL8, STORED_SIZE, STORED_SIZE);
     this.nothing = gl.createVertexArray()!;
     this.mixed = this.texture(gl.RGBA8, STORED_SIZE, true);
     this.relief = {
-      face: { texture: this.texture(gl.RGBA16F, PICTURE_SIZES.normal, false), key: '' },
-      body: { texture: this.texture(gl.RGBA16F, PICTURE_SIZES.normal, false), key: '' },
+      face: { texture: this.texture(gl.RGBA16F, PICTURE_SIZES.normal, false), key: '', marks: NO_MARKS },
+      body: { texture: this.texture(gl.RGBA16F, PICTURE_SIZES.normal, false), key: '', marks: NO_MARKS },
     };
 
     const { corners, uvs, triangles } = kit.body;
@@ -210,7 +191,7 @@ class Bench {
         gl.attachShader(handle, shader);
         if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS) && !gl.isContextLost()) throw new Error(`The skin painter could not start: ${gl.getShaderInfoLog(shader) ?? ''}`);
       }
-      for (const [at, attributes] of [['uv'], ['place', 'strand'], ['openness', 'edges'], ['leaning']].entries()) for (const attribute of attributes) gl.bindAttribLocation(handle, at, attribute);
+      for (const [at, attributes] of [['uv'], ['place', 'strand'], ['openness', 'edges'], ['leaning', 'facing']].entries()) for (const attribute of attributes) gl.bindAttribLocation(handle, at, attribute);
       gl.linkProgram(handle);
       if (!gl.getProgramParameter(handle, gl.LINK_STATUS) && !gl.isContextLost()) throw new Error(`The skin painter could not start: ${gl.getProgramInfoLog(handle) ?? ''}`);
       program = { handle, places: new Map() };
@@ -242,8 +223,15 @@ class Bench {
     const { gl } = this;
     gl.bindFramebuffer(gl.FRAMEBUFFER, texture ? this.frame : null);
     if (texture) {
+      let drawn = this.drawn.get(size);
+      if (!drawn) {
+        drawn = gl.createRenderbuffer()!;
+        gl.bindRenderbuffer(gl.RENDERBUFFER, drawn);
+        gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH24_STENCIL8, size, size);
+        this.drawn.set(size, drawn);
+      }
       gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, texture, 0);
-      gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_STENCIL_ATTACHMENT, gl.RENDERBUFFER, this.marks);
+      gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_STENCIL_ATTACHMENT, gl.RENDERBUFFER, drawn);
     }
     gl.viewport(0, 0, size, size);
   }
@@ -284,7 +272,7 @@ class Bench {
 
 const layersKey = (layers: readonly [string, number][]): string => layers.map(([name, weight]) => `${name}:${weight.toFixed(4)}`).join('|');
 
-/** What each skin picture is painted from: a picture whose key has not changed is not painted again. */
+/** What each skin picture is painted from but for the marks on it (layersIn has those): a picture whose key has not changed is not painted again. */
 export const skinPictureKey = (look: SkinLook, picture: SkinPicture): string => {
   const relief = `${look.scalp ? 'haired' : ''}/${layersKey(look.layers)}/${look.old.toFixed(3)}/${look.moles.toFixed(3)}/${look.arrangement}/${look.scars.join()}/${look.holes.map((value) => Math.round(value * 1e4)).join()}`;
   if (picture === 'normal') return `${relief}/${look.gloss.toFixed(3)}`;
@@ -302,6 +290,8 @@ export class SkinPainter {
   private readonly stored = new Map<string, Promise<ImageBitmap>>();
   private canvas: OffscreenCanvas | null = null;
   private bench: Bench | null = null;
+  /** Draws what is put on the skin by hand, once there is any. */
+  private marker: MarkPainter | null = null;
   private mixedKey = '';
   private latest = 0;
   private latestHair = 0;
@@ -333,16 +323,22 @@ export class SkinPainter {
     const gl = this.canvas.getContext('webgl2', { alpha: false, antialias: false, depth: false, stencil: true, powerPreference: 'high-performance' });
     if (!gl) throw new Error('The skin could not be painted: this computer offers no WebGL.');
     this.mixedKey = '';
+    this.marker = null;
     this.bench = new Bench(gl, this.kit);
     return this.bench;
   }
 
-  /** Loads the stored skins a look mixes and mixes them. False if a later call took over meanwhile. */
+  /** Loads the stored skins a look mixes and mixes them, and makes the designs on it ready. False if a later call took over meanwhile. */
   async prepare(look: SkinLook): Promise<boolean> {
     const ticket = ++this.latest;
     const pictures = await Promise.all(look.layers.map(([name]) => this.storedPicture(name)));
     if (ticket !== this.latest) return false;
     const bench = this.start();
+    if (look.marks.length) {
+      this.marker ??= new MarkPainter(bench, reachOf(this.kit));
+      await this.marker.prepare(look.marks);
+      if (ticket !== this.latest) return false;
+    }
     const key = layersKey(look.layers);
     if (key === this.mixedKey) return true;
     const { gl } = bench;
@@ -370,24 +366,55 @@ export class SkinPainter {
   }
 
   /** The canvas at a size, ready to be drawn on. */
-  private sized(bench: Bench, size: number): OffscreenCanvas {
+  private sized(bench: Bench, width: number, height = width): OffscreenCanvas {
     const canvas = this.canvas!;
-    if (canvas.width !== size) {
-      canvas.width = size;
-      canvas.height = size;
+    if (canvas.width !== width || canvas.height !== height) {
+      canvas.width = width;
+      canvas.height = height;
     }
-    bench.into(null, size);
+    bench.into(null, width);
     return canvas;
   }
 
   /**
-   * Paints one of the skin's pictures, as the look `prepare` was last called with has it. The canvas returned is the
-   * painter's own and holds the picture until the next one: copy it or take its image at once.
+   * Draws `area` of a part's picture of `size` texels with the marks there. Into a texture, which holds all of the
+   * picture, or with null into a canvas of the area's own size.
+   */
+  private drawArea(bench: Bench, into: WebGLTexture | null, part: SkinPart, size: number, area: Area, marks: readonly MarkLayer[], draw: (values: Values) => void): void {
+    const { gl } = bench;
+    const bottom = area.y + area.height;
+    const step = marks.length ? MARKS_ACROSS : size;
+    for (let top = area.y; top < bottom; top += step) {
+      for (let left = area.x; left < area.x + area.width; left += step) {
+        const [width, height] = [Math.min(step, area.x + area.width - left), Math.min(step, bottom - top)];
+        let values: Values = { marked: 0, markInk: bench.mixed, markCoat: bench.mixed, markFlesh: bench.mixed, markTone: bench.mixed };
+        if (marks.length) {
+          const round: Area = { x: left - MARKS_ROUND, y: top - MARKS_ROUND, width: width + 2 * MARKS_ROUND, height: height + 2 * MARKS_ROUND };
+          const markFrom = into ? [round.x, round.y] : [round.x - area.x, bottom - round.y - round.height];
+          values = { marked: 1, ...this.marker!.draw(marks, part, size, round, into ? 1 : -1), markFrom, drawnSize: size };
+        }
+        bench.into(into, size);
+        gl.enable(gl.SCISSOR_TEST);
+        if (into) gl.scissor(left, top, width, height);
+        else {
+          gl.viewport(-area.x, bottom - size, size, size);
+          gl.scissor(left - area.x, bottom - top - height, width, height);
+        }
+        draw(values);
+        gl.disable(gl.SCISSOR_TEST);
+      }
+    }
+  }
+
+  /**
+   * Paints one of the skin's pictures, as the look `prepare` was last called with has it, or an area of it. The canvas
+   * returned is the painter's own and holds the picture until the next one: copy it or take its image at once. `fine`
+   * paints it as large as one with marks on it though it has none.
    *
    * The colour asks only where pores are, which is the same on every skin, so it does without up-to-date relief: that is
    * worked out again for the pictures that show it. Dragging a skin tone then paints one picture, not three.
    */
-  paint(look: SkinLook, part: SkinPart, picture: SkinPicture): OffscreenCanvas {
+  paint(look: SkinLook, part: SkinPart, picture: SkinPicture, { fine = false, area }: { fine?: boolean; area?: Area } = {}): OffscreenCanvas {
     const bench = this.start();
     const window = SKIN_WINDOWS[part];
     const relief = bench.relief[part];
@@ -405,33 +432,52 @@ export class SkinPainter {
     }
     const pierced = { holes, holeKinds, holeCount: look.holes.length / 8 };
     const reliefKey = skinPictureKey(look, 'normal');
-    if (picture === 'colour' ? !relief.key : relief.key !== reliefKey) {
+    const raised = picture === 'colour' && relief.key ? relief.marks : layersIn(this.kit, look.marks, part, 'surface');
+    if (picture === 'colour' ? !relief.key : relief.key !== reliefKey || !sameLayers(relief.marks, raised)) {
       const size = PICTURE_SIZES.normal;
-      bench.into(relief.texture, size);
-      bench.use(FILL_VERTEX, SPARE_FRAGMENT, { skin: bench.mixed, plain: [0, 0.55, 0, 0], usesSkin: 0, window, rows: 1 });
-      bench.fill();
-      bench.drawBody(RELIEF_FRAGMENT, size, { skin: bench.mixed, old: look.old, haired: look.scalp ? 1 : 0, gloss: look.gloss, ...marks, ...pierced, ageEnds: AGE_ENDS, ageForms: AGE_FORMS, window, rows: 1 });
+      const whole: Area = { x: 0, y: 0, width: size, height: size };
+      // Where only marks are new, only the skin they are on is worked out again.
+      const areas = relief.key === reliefKey ? changedAreas(reachOf(this.kit), relief.marks, raised, part, size) ?? [whole] : [whole];
+      for (const one of areas) {
+        this.drawArea(bench, relief.texture, part, size, one, raised, (values) => {
+          bench.use(FILL_VERTEX, SPARE_FRAGMENT, { skin: bench.mixed, plain: [0, 0.55, 0, 0], usesSkin: 0, window, rows: 1 });
+          bench.fill();
+          bench.drawBody(RELIEF_FRAGMENT, size, { skin: bench.mixed, old: look.old, haired: look.scalp ? 1 : 0, gloss: look.gloss, ...marks, ...pierced, ageEnds: AGE_ENDS, ageForms: AGE_FORMS, window, rows: 1, ...values });
+        });
+      }
       relief.key = reliefKey;
+      relief.marks = raised;
     }
-    const size = PICTURE_SIZES[picture];
-    const canvas = this.sized(bench, size);
+    const shown = picture === 'colour' ? layersIn(this.kit, look.marks, part, picture) : NO_MARKS;
+    const size = skinPictureSize(part, picture, fine || shown.length > 0);
+    const canvas = this.sized(bench, area?.width ?? size, area?.height ?? size);
     const plain = picture === 'normal' ? [0.5, 0.5, 1, 1] : [1, 0.55, 0, 1];
-    bench.use(FILL_VERTEX, SPARE_FRAGMENT, { skin: bench.mixed, plain, usesSkin: picture === 'colour' ? 1 : 0, window, rows: -1 });
-    bench.fill();
+    const spare = () => {
+      bench.use(FILL_VERTEX, SPARE_FRAGMENT, { skin: bench.mixed, plain, usesSkin: picture === 'colour' ? 1 : 0, window, rows: -1 });
+      bench.fill();
+    };
+    const drawn = area ?? { x: 0, y: 0, width: size, height: size };
     const stubble = beardParts(STUBBLE_PARTS, look.stubble);
     const beard = beardParts(BEARDS.find(({ id }) => id === look.beard)?.parts ?? {});
     const growth = { stubbleUpper: stubble.upper, stubbleLower: stubble.lower, beardUpper: beard.upper, beardLower: beard.lower };
     if (picture === 'colour') {
       const scalp = look.scalp ? bench.scalp(look.scalp, this.kit) : null;
-      bench.drawBody(COLOUR_FRAGMENT, size, {
+      const all: Values = {
         scalpMap: scalp ?? bench.mixed, mapped: scalp ? 1 : 0,
         skin: bench.mixed, relief: relief.texture, window, rows: -1,
         hairColour: linear(look.hairColour), roots: look.roots, tone: look.tone, flush: look.flush,
         freckles: look.freckles, ...marks, ...pierced, beardColour: linear(look.beardColour), ...growth, eyeliner: look.eyeliner,
         lipstick: madeUp(look.lipstick), eyeshadow: madeUp(look.eyeshadow), blush: madeUp(look.blush),
+      };
+      this.drawArea(bench, null, part, size, drawn, shown, (values) => {
+        spare();
+        bench.drawBody(COLOUR_FRAGMENT, size, { ...all, ...values });
       });
     } else {
-      bench.drawBody(picture === 'normal' ? NORMAL_FRAGMENT : SURFACE_FRAGMENT, size, { relief: relief.texture, window, rows: -1, ...(picture === 'surface' ? { ...growth, ...pierced } : {}) });
+      this.drawArea(bench, null, part, size, drawn, NO_MARKS, () => {
+        spare();
+        bench.drawBody(picture === 'normal' ? NORMAL_FRAGMENT : SURFACE_FRAGMENT, size, { relief: relief.texture, window, rows: -1, ...(picture === 'surface' ? { ...growth, ...pierced } : {}) });
+      });
     }
     return canvas;
   }
@@ -649,6 +695,7 @@ export class SkinPainter {
     this.stored.clear();
     this.bench?.gl.getExtension('WEBGL_lose_context')?.loseContext();
     this.bench = null;
+    this.marker = null;
     this.canvas = null;
   }
 }

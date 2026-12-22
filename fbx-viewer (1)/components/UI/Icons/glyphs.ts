@@ -411,6 +411,8 @@ export const GLYPHS = {
     m: [...body(rect(2, 2, 4, 4, 1.5)), ...body('M1 11a3 3 0 0 1 6 0'), 'M9 3v4M7 5h4'],
     s: [...body(circle(4, 4, 1)), ...body('M2 10a2 2 0 0 1 4 0'), 'M8 3v4M6 5h4'],
   },
+  shirt: { m: body('M4 1 1 3v3h2v5h6V6h2V3L8 1c0 1.2-.8 2-2 2s-2-.8-2-2Z'), s: body('M4 2 2 4v2h2v4h4V6h2V4L8 2c0 1-.8 1.5-2 1.5S4 3 4 2Z') },
+  hair: { m: ['M2 11V6a4 4 0 0 1 8 0v5M4 11V7M8 11V7', tone('M2 11V6a4 4 0 0 1 8 0v5H8V7c-1.6 0-3-.7-4-2v6Z'), 'M8 7C6.4 7 5 6.3 4 5'], s: ['M3 10V6a3 3 0 0 1 6 0v4', tone('M3 10V6a3 3 0 0 1 6 0v4H8V7C6.6 7 5.5 6.5 4.5 5.5V10Z')] },
   person: { m: [solid(circle(6, 2, 1.3)), 'M2 5h8M6 5v3M3 11l3-3 3 3'], s: [solid(circle(6, 3, 1.1)), 'M3 5h6M6 5v2M4 9l2-2 2 2'] },
   footprints: {
     m: [solid(rect(1.5, 6.5, 3, 4, 1.3)), dot(2, 5), dot(4, 5), solid(rect(7.5, 2.5, 3, 4, 1.3)), dot(8, 1), dot(10, 1)],

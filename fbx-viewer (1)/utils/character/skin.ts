@@ -3,6 +3,7 @@ import { scarStrokes } from './detail';
 import type { CharacterKit } from './kit';
 import { holesInSkin } from './piercedSkin';
 import type { CharacterRecipe } from './recipe';
+import type { MarkLayer } from './skinMarks';
 
 /**
  * What the painter (skinPainter.ts) is told about a character: the stored skins to mix, and what is
@@ -40,6 +41,8 @@ export interface SkinLook {
   scars: number[];
   /** Where the skin is pierced, as holesInSkin gives it. */
   holes: number[];
+  /** What was put on it by hand. */
+  marks: readonly MarkLayer[];
 }
 
 export interface EyeLook {
@@ -99,6 +102,7 @@ export const skinLook = (kit: CharacterKit, recipe: CharacterRecipe, positions: 
   blush: [recipe.makeup.blush, recipe.skin.blush],
   scars: scarStrokes(recipe.scars),
   holes: holesInSkin(kit, recipe.piercings, positions),
+  marks: recipe.marks,
 });
 
 export const eyeLook = (recipe: CharacterRecipe): EyeLook => ({ eyeColour: recipe.eyeColour, old: oldShare(recipe) });

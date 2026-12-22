@@ -19,10 +19,16 @@ import { KIT_METRES } from './skeleton';
 import { spotOnBody } from './piercedSkin';
 import { PIERCING_SPOTS, areaOf, spotOf, type PiercingId, type PiercingSpot } from './piercings';
 import { BEARD_ROUGHNESS, BEARD_SPECULAR, COILS_RELIEF, EYES, HAIR_DRAWN_OUT, HAIR_SPECULAR, HAIR_UNDER_SHADE, JEWELLERY_COAT, MOUTH_SPECULAR, SPIT, TEETH_SHADE, coilsRoughness, hairHighlight, roughnessOf } from './looks';
-import { eyeLook, skinLook } from './skin';
-import { HAIR_PICTURES, SKIN_PARTS, SKIN_PICTURES, SKIN_WINDOWS, SkinPainter, isFaceTriangle, skinPictureKey, type HairPicture, type SkinPart, type SkinPicture } from './skinPainter';
+import { eyeLook, skinLook, type SkinLook } from './skin';
+import { changedAreas, designEdge, designUnder, layersIn, sameLayers, type EdgePlace } from './markReach';
+import type { MarkLayer, Placed } from './skinMarks';
+import { HAIR_PICTURES, SkinPainter, skinPictureKey, skinPictureSize, type HairPicture } from './skinPainter';
+import { SkinUnder } from './skinUnder';
+import { SKIN_PARTS, SKIN_PICTURES, SKIN_WINDOWS, isFaceTriangle, type SkinPart, type SkinPicture } from './skinParts';
+import { reachOf } from './skinReach';
 import { cornerTangents, domeEyeNormals, vertexNormals } from './surface';
 import { TEETH, type ToothId } from './teeth';
+import { plus, type Vector } from './vectors';
 import { teethPictureKey } from './teethShaders';
 import { markOpened, stretchKey } from './stretchedLobes';
 import { clothesOver, wornItems } from './worn';
@@ -181,9 +187,17 @@ const squaresTexture = (colour: boolean): THREE.DataTexture => {
 const takePicture = (texture: THREE.Texture, canvas: OffscreenCanvas): void => {
   const before = texture.image as ImageBitmap | null;
   texture.image = canvas.transferToImageBitmap();
+  // A picture of another size needs a new place on the graphics card.
+  if (before && before.width !== canvas.width) texture.dispose();
   texture.needsUpdate = true;
   before?.close();
 };
+
+/** Of what a character wears, what is not shown for now. */
+export interface Aside { hair: boolean; clothes: boolean }
+
+/** Writes a picture over part of a texture that is on the graphics card already, from `x`, `y` down and to the right. False where it is not there. */
+export type Patcher = (texture: THREE.Texture, picture: ImageBitmap, x: number, y: number) => boolean;
 
 /** The skin of one part of the body, which has pictures of its own. */
 class PartSkin {
@@ -500,13 +514,21 @@ export class CharacterFigure {
   private readonly eyes = paintedTexture(true);
   /** What each painted picture was last painted from. */
   private readonly painted = new Map<SkinPicture | 'eyes', string>();
+  /** The marks each of the skin's pictures was last painted with, by part and picture, and those since painted on in places. */
+  private readonly marked = new Map<string, readonly MarkLayer[]>();
+  private readonly patched = new Set<string>();
+  private patcher: Patcher | null = null;
+  /** Marks being made, shown in place of the recipe's. */
+  private sketch: readonly MarkLayer[] | null = null;
+  /** The skin is about to be marked: its pictures are made as large as that needs beforehand. */
+  private fine = false;
   private readonly teeth: Readonly<Record<SkinPicture, THREE.Texture>> = { colour: paintedTexture(true), normal: paintedTexture(false), surface: paintedTexture(false) };
   private readonly paintedTeeth = new Map<SkinPicture, string>();
   private painting = false;
   /** What jewellery is made of: its colours, and how rough and how much of a metal each is. */
   private readonly jewels = { colour: squaresTexture(true), surface: squaresTexture(false), key: null as string | null };
-  /** Hair and hats are put aside while something under them is worked on. */
-  private bareHead = false;
+  /** What is put aside while something under it is worked on: hair and hats, and clothes. */
+  private aside: Aside = { hair: false, clothes: false };
   /** The picture every lock of hair wears, whatever the style. */
   private readonly tufts = newHairPaint();
   /** What coily hair is made of. */
@@ -528,6 +550,7 @@ export class CharacterFigure {
   private readonly bodyWeights: Float32Array;
   private recipe: CharacterRecipe | null = null;
   private hiddenKey = '';
+  private hidden: Uint8Array | null = null;
   private readonly bodyMesh: THREE.Mesh;
   /** What shows a part of the body is under the pointer: on the body, and on each add-on it has been under, by item id. */
   private readonly glows = new Map<string, SurfaceGlow>();
@@ -695,15 +718,9 @@ export class CharacterFigure {
     if (!refit) for (const part of remade) this.placePart(part);
     if (changed || added || bearded) this.place(refit);
 
-    // The body under clothes is not drawn, nor what a stretched lobe is open to.
-    const covering = worn.filter((item) => item.hiddenRuns);
-    const hiddenKey = [...covering.map(({ id }) => id), stretchKey(recipe.piercings)].join('|');
-    if (hiddenKey !== this.hiddenKey) {
-      this.hiddenKey = hiddenKey;
-      const hidden = coveredBodyVertices(this.kit, covering);
-      markOpened(this.kit, recipe.piercings, hidden);
-      this.body.hide(hidden);
-    }
+    this.coverBody(recipe);
+    // What was being made is in the recipe now.
+    if (recipe.marks !== previous?.marks) this.sketch = null;
     this.paintMaterials(recipe);
   }
 
@@ -781,7 +798,7 @@ export class CharacterFigure {
     // Until its skin and eyes are painted the character is not shown at all, rather than shown black.
     this.lifted.visible = this.painted.size === SKIN_PICTURES.length + 1;
     for (const part of this.parts.values()) {
-      part.mesh.visible = !(this.bareHead && (part.item.kind === 'hair' || part.item.slot === 'hat'))
+      part.mesh.visible = !this.isAside(part.item)
         && partPictures(part.item).every((name) => this.textures.settled(name))
         && (part.item.kind !== 'teeth' || this.paintedTeeth.size === SKIN_PICTURES.length)
         && (part.dyed.key !== null || !this.recipe || !clothKey(part.item.id, this.recipe.cloth))
@@ -803,7 +820,7 @@ export class CharacterFigure {
       while (!this.disposed && this.recipe) {
         const eyes = eyeLook(this.recipe);
         const eyesKey = JSON.stringify(eyes);
-        const look = skinLook(this.kit, this.recipe, this.shaper.positions);
+        const look = this.look(this.recipe);
         const { hairColour, teeth } = this.recipe;
         const teethPicture = SKIN_PICTURES.find((candidate) => this.paintedTeeth.get(candidate) !== teethPictureKey(teeth, candidate));
         const hair = this.hairToPaint(hairColour);
@@ -850,8 +867,13 @@ export class CharacterFigure {
         } else if (picture) {
           await this.painter.prepare(look);
           if (this.disposed) return;
-          for (const part of SKIN_PARTS) takePicture(this.skins[part].pictures[picture], this.painter.paint(look, part, picture));
+          for (const part of SKIN_PARTS) this.paintSkin(look, part, picture);
           this.painted.set(picture, skinPictureKey(look, picture));
+        } else if (this.staleMarks(look).length) {
+          await this.painter.prepare(look);
+          if (this.disposed) return;
+          // All at once, so that what is painted by hand is seen as it will be.
+          for (const { part, picture: stale } of this.staleMarks(look)) this.paintMarks(look, part, stale);
         } else break;
         this.changed();
         await new Promise((resolve) => { requestAnimationFrame(resolve); });
@@ -859,6 +881,74 @@ export class CharacterFigure {
     } finally {
       this.painting = false;
     }
+  }
+
+  /** What the skin is painted from now. */
+  private look(recipe: CharacterRecipe): SkinLook {
+    const look = skinLook(this.kit, recipe, this.shaper.positions);
+    if (this.sketch) look.marks = this.sketch;
+    return look;
+  }
+
+  private paintSkin(look: SkinLook, part: SkinPart, picture: SkinPicture): void {
+    takePicture(this.skins[part].pictures[picture], this.painter.paint(look, part, picture, { fine: this.fine }));
+    this.marked.set(`${part} ${picture}`, layersIn(this.kit, look.marks, part, picture));
+    this.patched.delete(`${part} ${picture}`);
+  }
+
+  /** The skin's pictures that show other marks than they should, or are not yet as large as marks need. */
+  private staleMarks(look: SkinLook): { part: SkinPart; picture: SkinPicture }[] {
+    return SKIN_PARTS.flatMap((part) => SKIN_PICTURES.flatMap((picture) => {
+      const shown = this.marked.get(`${part} ${picture}`);
+      const small = this.fine && (this.skins[part].pictures[picture].image as ImageBitmap).width < skinPictureSize(part, picture, true);
+      return small || !shown || !sameLayers(shown, layersIn(this.kit, look.marks, part, picture)) ? [{ part, picture }] : [];
+    }));
+  }
+
+  /** Paints the places where one of the skin's pictures shows other marks than before, or all of it. */
+  private paintMarks(look: SkinLook, part: SkinPart, picture: SkinPicture): void {
+    const name = `${part} ${picture}`;
+    const texture = this.skins[part].pictures[picture];
+    const layers = layersIn(this.kit, look.marks, part, picture);
+    const { width } = texture.image as ImageBitmap;
+    const fine = width === skinPictureSize(part, picture, true);
+    const areas = this.patcher && fine ? changedAreas(reachOf(this.kit), this.marked.get(name) ?? [], layers, part, width) : null;
+    const done = areas?.every((area) => {
+      const piece = this.painter.paint(look, part, picture, { fine: true, area }).transferToImageBitmap();
+      const taken = this.patcher!(texture, piece, area.x, area.y);
+      piece.close();
+      return taken;
+    });
+    if (!done) {
+      this.paintSkin(look, part, picture);
+      return;
+    }
+    if (areas!.length) this.patched.add(name);
+    this.marked.set(name, layers);
+  }
+
+  /** What writes over part of a picture on the graphics card, given by the view the character is on; null when that goes. */
+  setPatcher(patcher: Patcher | null): void {
+    this.patcher = patcher;
+    // A new view makes its pictures from those kept here, which lack what was only written on the card.
+    if (!patcher || !this.patched.size) return;
+    for (const name of this.patched) this.marked.delete(name);
+    this.patched.clear();
+    this.attempt(this.paint());
+  }
+
+  /** Shows marks being made in place of the recipe's, or with null the recipe's again. */
+  sketchMarks(marks: readonly MarkLayer[] | null): void {
+    if (marks === this.sketch) return;
+    this.sketch = marks;
+    this.attempt(this.paint());
+  }
+
+  /** Makes the skin ready to be marked by hand. */
+  setFine(fine: boolean): void {
+    if (fine === this.fine) return;
+    this.fine = fine;
+    this.attempt(this.paint());
   }
 
   /** A picture of the hair worn that is yet to be painted, or was in another colour. */
@@ -1009,11 +1099,106 @@ export class CharacterFigure {
     this.jewels.key = key;
   }
 
-  /** Puts hair and hats aside, or back, without the character's recipe changing. */
-  setBareHead(bare: boolean): void {
-    if (bare === this.bareHead) return;
-    this.bareHead = bare;
+  /** The topmost of some marks that is a design and has a place on it, by number, or null. */
+  designAt(marks: readonly MarkLayer[], place: Vector): number | null {
+    return designUnder(this.kit, marks, place);
+  }
+
+  /** The place on the unshaped body's skin nearest to another, and which way is to the right and up along it there. */
+  spotNear(place: Vector): { at: Vector; right: Vector; up: Vector } {
+    return reachOf(this.kit).spot(place);
+  }
+
+  /** Puts hair and hats, or clothes, aside or back without the character's recipe changing. */
+  setAside(aside: Aside): void {
+    if (aside.hair === this.aside.hair && aside.clothes === this.aside.clothes) return;
+    this.aside = aside;
+    if (this.recipe) this.coverBody(this.recipe);
+    this.revision += 1;
     this.changed();
+    this.attempt(this.paint());
+  }
+
+  private isAside({ kind, slot }: KitItem): boolean {
+    return (this.aside.hair && (kind === 'hair' || slot === 'hat')) || (this.aside.clothes && kind === 'clothes');
+  }
+
+  /** Leaves out the body under clothes, and what a stretched lobe is open to. */
+  private coverBody(recipe: CharacterRecipe): void {
+    const covering = [...this.parts.values()].map(({ item }) => item).filter((item) => item.hiddenRuns && !this.isAside(item));
+    const hiddenKey = [...covering.map(({ id }) => id), stretchKey(recipe.piercings)].join('|');
+    if (hiddenKey === this.hiddenKey) return;
+    this.hiddenKey = hiddenKey;
+    const hidden = coveredBodyVertices(this.kit, covering);
+    markOpened(this.kit, recipe.piercings, hidden);
+    this.hidden = hidden;
+    this.body.hide(hidden);
+  }
+
+  /** The skin as a camera sees it on a picture of a size, under whatever is worn over it. */
+  skinUnder(camera: THREE.Camera, width: number, height: number): SkinUnder {
+    this.lifted.updateWorldMatrix(true, false);
+    camera.updateMatrixWorld();
+    const view = new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse).multiply(this.lifted.matrixWorld);
+    const over = [...this.parts.values()].filter(({ item, mesh }) => mesh.visible && (item.kind === 'clothes' || item.kind === 'jewellery' || item.kind === 'eyes'));
+    return new SkinUnder({
+      base: this.kit.basePositions,
+      shown: this.shown,
+      faces: reachOf(this.kit).faces,
+      hidden: this.hidden,
+      over: over.map(({ item: { surface }, positions }) => ({ positions, triangles: Uint32Array.from(surface.triangles, (corner) => surface.corners[corner]) })),
+      view: view.elements,
+      width,
+      height,
+    });
+  }
+
+  /** A design as it lies on the character, in the root's space: its middle, and its edge as lines, each with which way the skin faces there and how far to the right and up on the design it ends. */
+  designFrame(placed: Placed): { middle: THREE.Vector3; lines: { from: THREE.Vector3; to: THREE.Vector3; out: THREE.Vector3; on: readonly [number, number] }[] } {
+    const { faces } = reachOf(this.kit);
+    const corner = (triangle: number, at: number) => new THREE.Vector3().fromArray(this.shown, faces[triangle][at] * 3);
+    const inRoot = ({ triangle, shares }: EdgePlace) => {
+      const place = new THREE.Vector3();
+      shares.forEach((share, at) => place.addScaledVector(corner(triangle, at), share));
+      return place.multiplyScalar(KIT_METRES).setY(place.y + this.lifted.position.y);
+    };
+    const edge = designEdge(this.kit, placed, 1.04);
+    const lines = Array.from({ length: edge.length / 2 }, (_, at) => {
+      const [from, to] = [edge[at * 2], edge[at * 2 + 1]];
+      const [a, b, c] = [0, 1, 2].map((one) => corner(from.triangle, one));
+      return { from: inRoot(from), to: inRoot(to), out: b.sub(a).cross(c.sub(a)), on: to.on };
+    });
+    return { middle: this.whereShown(placed.at as Vector), lines };
+  }
+
+  /** What to look at, from which way and how much of it to see, for a place on the skin, in the root's space. */
+  placeFrame(place: Vector, span: number): { middle: THREE.Vector3; way: THREE.Vector3; span: number } {
+    const { middle, right, up } = this.skinFrame(place);
+    const way = right.cross(up).normalize();
+    // From straight above or below there is no telling which way is up.
+    way.y = Math.max(-0.6, Math.min(0.6, way.y));
+    return { middle, way: way.normalize(), span };
+  }
+
+  /** Round a place on the skin, in the root's space: that place, and from there a decimetre to the right and up along the skin. */
+  skinFrame(place: Vector): { middle: THREE.Vector3; right: THREE.Vector3; up: THREE.Vector3 } {
+    const { right, up } = reachOf(this.kit).spot(place);
+    const middle = this.whereShown(place);
+    const way = (toward: Vector) => this.whereShown(plus(place, toward, 0.06)).sub(this.whereShown(plus(place, toward, -0.06))).divideScalar(0.12);
+    return { middle, right: way(right), up: way(up) };
+  }
+
+  /** Where a place on the unshaped body's skin is on the character as it stands, in the root's space. */
+  whereShown(place: Vector): THREE.Vector3 {
+    const reach = reachOf(this.kit);
+    const { triangle, at } = reach.nearest(place);
+    const [a, b, c] = reach.faces[triangle].map((vertex) => new THREE.Vector3().fromArray(this.kit.basePositions, vertex * 3));
+    const shares = THREE.Triangle.getBarycoord(new THREE.Vector3(...at), a, b, c, new THREE.Vector3()) ?? new THREE.Vector3(1, 0, 0);
+    const out = new THREE.Vector3();
+    reach.faces[triangle].forEach((vertex, corner) => out.addScaledVector(new THREE.Vector3().fromArray(this.shown, vertex * 3), shares.getComponent(corner)));
+    out.multiplyScalar(KIT_METRES);
+    out.y += this.lifted.position.y;
+    return out;
   }
 
   /** Every place that can be pierced as the character stands, but for those under clothes: where it is and which way the skin faces, in the root's space. */
