@@ -831,12 +831,29 @@ export const COILY_STYLES: readonly CoilyStyle[] = [
       const low = (root: Rooted) => ({ out: outward(root), long: 0.15, edge: insideHairline('soft', root.place) });
       core(into, low, 0.6);
       fluff(into, into.head.spread(800, 29, ({ place }) => (insideHairline('soft', place) > 0.02 ? smooth(7.3, 8, place[1]) : 0)).map((root) => ({ place: root.place, hold: into.hold(root), ...low(root) })), { size: 0.1, tufts: 0.15 });
-      const hangings = [...roots, ...over].map((root, at): Hanging => ({
-        root, thick: 0.085, length: at < roots.length ? (1.3 + 0.8 * smooth(7, 8.3, root.place[1])) * (0.8 + 0.3 * random()) : 0.45 + 0.4 * random(),
-        start: unit(plus(leaving(root, at < roots.length ? 1.5 : 2.4), around(random), at < roots.length ? 0.3 : 0.9)),
-      }));
-      hang(into, hangings, { stiff: 0.3, droop: 2.4, gap: 0.12, passes: 40 }).forEach((path, at) => {
-        const { root, thick } = hangings[at];
+      // Over the forehead they are short and spring up and out: long ones would lie across it on their way to a side, and leave the scalp bare between them.
+      const atFront = ({ place }: Rooted) => place[2] > 0.75 && insideHairline('soft', place) < 0.34;
+      const front = into.head.spread(150, 23, (root) => (atFront(root) && insideHairline('soft', root.place) > 0.015 ? 1 : 0));
+      const tresses = roots.filter((root) => !atFront(root));
+      const hangings = [...tresses, ...over.filter((root) => !atFront(root))].map((root, at): Hanging => {
+        const long = at < tresses.length;
+        return {
+          root, thick: 0.085, length: long ? (1.3 + 0.8 * smooth(7, 8.3, root.place[1])) * (0.8 + 0.3 * random()) : 0.45 + 0.4 * random(),
+          start: unit(plus(leaving(root, long ? 1.5 : 2.4), around(random), long ? 0.3 : 0.9)),
+        };
+      });
+      const springs = front.map((root) => {
+        const [way, long] = [unit(plus(plus(root.out, UP, 0.7), around(random), 0.8)), 0.34 + 0.36 * smooth(0, 0.3, insideHairline('soft', root.place)) + 0.18 * random()];
+        const path = [plus(root.place, root.out, 0.02)];
+        let ahead = way;
+        while (path.length * 0.06 < long) {
+          path.push(plus(path[path.length - 1], ahead, 0.06));
+          ahead = unit(plus(ahead, [root.out[0] * 0.3, -1, root.out[2] * 0.3], 0.24));
+        }
+        return { root, thick: 0.078, path };
+      });
+      const hung = hang(into, hangings, { stiff: 0.3, droop: 2.4, gap: 0.12, passes: 40 }).map((path, at) => ({ ...hangings[at], path }));
+      [...hung, ...springs].forEach(({ root, thick, path }) => {
         // Each is a spring of its own, wound one way or the other.
         const axis = finer(path, 0.024);
         const [wide, ribbon, pitch, uneven] = [thick * (0.5 + 0.6 * random()), 0.018 + 0.018 * random(), 0.13 + 0.09 * random(), random() * 90];
