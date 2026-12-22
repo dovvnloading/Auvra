@@ -46,6 +46,7 @@ const HAIR = [
   ['braid01', 'long-braid', 'Long braid'],
 ];
 // Logos printed on a shirt are covered with the same shirt's plain fabric from `from` texels away (one or a list);
+// `across` says how wide the picture those are measured on is, if not as wide as the source's own;
 // `previewLogo` is where the logo shows in the outfit's preview picture (256 pixels square), painted over too.
 const CLOTHES = [
   { source: 'male_casualsuit01', id: 'denim-shirt-jeans', label: 'Denim shirt and jeans', slot: 'outfit', fits: 'male' },
@@ -68,7 +69,7 @@ const CLOTHES = [
   { source: 'shoes04', id: 'black-dress-shoes', label: 'Black dress shoes', slot: 'shoes' },
   { source: 'shoes03', id: 'black-boots', label: 'Black boots', slot: 'shoes' },
   { source: 'shoes05', id: 'white-trainers', label: 'White trainers', slot: 'shoes' },
-  { source: 'shoes06', id: 'blue-trainers', label: 'Blue trainers', slot: 'shoes' },
+  { source: 'shoes06', id: 'blue-trainers', label: 'Blue trainers', slot: 'shoes', logo: { x: 504, y: 829, radius: 36, from: [0, 30], across: 1024 } },
   { source: 'shoes02', id: 'camouflage-trainers', label: 'Camouflage trainers', slot: 'shoes' },
   { source: 'fedora01', id: 'fedora', label: 'Fedora', slot: 'hat' },
   { source: 'fedora_cocked', id: 'fedora-tipped', label: 'Fedora, tipped', slot: 'hat' },
@@ -1057,7 +1058,10 @@ for (const item of itemSources) {
     // where it was copied, out of line with the folds around it.
     let picture = readPicture(diffuseFile);
     for (const logo of [item.logo ?? []].flat()) {
-      const { picture: cleaned, covered } = coverLogo(picture, logo);
+      const larger = logo.across ? picture.width / logo.across : 1;
+      const { picture: cleaned, covered } = coverLogo(picture, {
+        x: Math.round(logo.x * larger), y: Math.round(logo.y * larger), radius: Math.round(logo.radius * larger), from: logo.from.map((by) => Math.round(by * larger)),
+      });
       picture = cleaned;
       report.push(`${item.id}: covered ${covered} logo texels`);
     }
