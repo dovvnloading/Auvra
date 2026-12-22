@@ -15,6 +15,7 @@ import { AttachmentController, type AttachmentPlacement } from '../Scene/Attachm
 import { CharacterIK, type HeldWeaponGrip } from '../Sandbox/CharacterIK';
 import { SocketController, resolveSocketFlashTextureUrl } from '../Scene/SocketController';
 import { LocalEnvironment } from '../Scene/LocalEnvironment';
+import { ModelSwinging } from '../../runtime/useModelSwing';
 import { clone as cloneSkeleton } from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { flattenStateMachines } from './utils/stateMachines';
 import { clonePreviewResources, disposePreviewResources, restorePreviewPose, type PreviewResources } from '../../utils/previewResources';
@@ -771,6 +772,10 @@ export const GraphPreview: React.FC<GraphPreviewProps> = ({
                     onStart={handleSessionStart}
                     onActiveStateChange={handleRuntimeStateChange}
                 />
+
+                <PreviewTimeScope clock={clock}>
+                    <ModelSwinging model={displayObject} />
+                </PreviewTimeScope>
 
                 <PreviewCamera targetObject={displayObject} follow={follow} />
             </AuvraCanvas>

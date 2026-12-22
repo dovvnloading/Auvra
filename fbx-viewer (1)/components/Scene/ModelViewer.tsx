@@ -14,6 +14,7 @@ import { RigPreview } from './RigPreview';
 import { previewHeldWeapon, weaponMoveClips, weaponPlacements } from '../../runtime/weapons';
 import { weaponLocomotionGraph } from '../AnimationGraph/utils/clipMatching';
 import { CharacterIK, heldWeaponGrip } from '../Sandbox/CharacterIK';
+import { useModelSwing } from '../../runtime/useModelSwing';
 import { clipLoops } from '../../utils/clipRanges';
 
 /** How long a clip that does not loop holds its last pose before it plays again here. */
@@ -184,6 +185,8 @@ export const ModelViewer: React.FC<ModelViewerProps> = ({
     }
     if (action) clipPlace.time = action.time;
   });
+  // Right after the clip above has posed it.
+  useModelSwing(data.object, 0);
 
   const finalScale = useMemo(() => {
       const base = data.initialScale || [1, 1, 1];

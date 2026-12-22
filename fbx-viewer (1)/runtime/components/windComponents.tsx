@@ -7,6 +7,7 @@ import { combat } from '../destructibles';
 import { useGameContent } from '../GameContentContext';
 import { usePhysicsQueries } from '../physicsQueries';
 import { DEFAULT_SPRING_BONES, SpringBones, springBoneMatcher } from '../springBones';
+import { swingingBones } from '../swing';
 import { windAt, windTime, windZones, type WindZoneShape } from '../wind';
 import { ComponentHostContext } from './builtins';
 import { findDecalTexture } from './decalComponent';
@@ -348,7 +349,11 @@ const SpringBonesRender: React.FC<ComponentRenderProps> = ({ component }) => {
         // The model may load after the component: look for its bones now and then until found.
         if (!chains.current || chains.current.bones !== settings.bones) {
             if (search.current++ % 30 !== 0) return;
-            const springs = new SpringBones(owner, springBoneMatcher(settings.bones));
+            // Bones a model swings by itself are left to it.
+            const swinging = new Set<string>();
+            owner.traverse(node => swingingBones(node).forEach(name => swinging.add(name)));
+            const matches = springBoneMatcher(settings.bones);
+            const springs = new SpringBones(owner, name => matches(name) && !swinging.has(name));
             if (springs.count === 0) return;
             chains.current?.springs.restore();
             chains.current = { springs, root: owner, bones: settings.bones };

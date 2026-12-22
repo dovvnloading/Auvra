@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { setShadingModel } from '../../runtime/materials/shadingModel';
 import { BodyShaper, addExpression, isOnFace } from './body';
-import { coveredBodyVertices, fitItem, itemSkinWeights } from './fit';
+import { coveredBodyVertices, fitItem } from './fit';
 import { growBeard, placeBeard, type Beard } from './beard';
 import { clothKey } from './clothLook';
 import { dentureOf } from './dentistry';
@@ -22,6 +22,7 @@ import { BEARD_ROUGHNESS, BEARD_SPECULAR, COILS_RELIEF, EYES, HAIR_DRAWN_OUT, HA
 import { eyeLook, skinLook, type SkinLook } from './skin';
 import { changedAreas, designEdge, designUnder, layersIn, sameLayers, type EdgePlace } from './markReach';
 import type { MarkLayer, Placed } from './skinMarks';
+import { MOST_SOFT_BONES, SoftSwing, heldOf, softParts, softPlan } from './softParts';
 import { HAIR_PICTURES, SkinPainter, skinPictureKey, skinPictureSize, type HairPicture } from './skinPainter';
 import { SkinUnder } from './skinUnder';
 import { SKIN_PARTS, SKIN_PICTURES, SKIN_WINDOWS, isFaceTriangle, type SkinPart, type SkinPicture } from './skinParts';
@@ -494,6 +495,8 @@ export interface Acting {
   face: FaceMix;
   /** Degrees the eyes are turned to its left and up. */
   gaze: readonly [number, number];
+  /** How long, in seconds, since it was last told what to do, and how fast it goes ahead, in metres a second: what is loose on it swings on. Left out, that hangs at rest. */
+  passed?: { seconds: number; pace: number };
 }
 
 /** How far above the lowest place of a character standing as made its feet are looked over, in decimetres, and how many of its other vertices are passed by for each looked at. */
@@ -501,6 +504,8 @@ const SOLE_REACH = 1.2;
 const SOLE_SAMPLES = 29;
 
 const STANDING: Acting = { pose: [], face: {}, gaze: [0, 0] };
+/** The move of a bone that is where it was made. */
+const UNMOVED = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0];
 
 const sameFace = (a: FaceMix, b: FaceMix): boolean => a === b || [...new Set([...Object.keys(a), ...Object.keys(b)])].every((id) => (a[id] ?? 0) === (b[id] ?? 0));
 
@@ -596,6 +601,10 @@ export class CharacterFigure {
   /** The skeleton of the body as it is shaped. */
   private skeleton: CharacterSkeleton;
   private bent: BentBones | null = null;
+  /** The move of every bone there is, those of the kit and then those of what is loose. */
+  private readonly moves: Float32Array;
+  /** What is loose on it, as it swings. */
+  private soft: SoftSwing | null = null;
   /** What its movements are fitted to, worked out when it is asked for. */
   private built: Build | null = null;
   /** The height of the lowest place of it and what it wears, standing as made. */
@@ -627,7 +636,8 @@ export class CharacterFigure {
     this.urlOf = urlOf;
     this.shaper = new BodyShaper(kit);
     this.standing = this.shaper.positions;
-    this.bones = new StageBones(kit.bones.length);
+    this.bones = new StageBones(kit.bones.length + MOST_SOFT_BONES);
+    this.moves = new Float32Array((kit.bones.length + MOST_SOFT_BONES) * 12);
     this.skeleton = characterSkeleton(kit, this.shaper.positions);
     this.bentBody = { positions: new Float32Array(this.standing.length), stance: -1 };
     this.bodyHeld = { bones: kit.weightBones, weights: Float32Array.from(kit.weightValues, (value) => value / 255) };
@@ -733,16 +743,22 @@ export class CharacterFigure {
     else if (before.gaze[0] !== acting.gaze[0] || before.gaze[1] !== acting.gaze[1]) {
       for (const part of this.parts.values()) if (part.item.kind === 'eyes') this.placePart(part);
       this.stance += 1;
-    } else if (samePose(before.pose, acting.pose)) return;
+    }
     if (!samePose(before.still ?? before.pose, acting.still ?? acting.pose)) this.revision += 1;
     if (!samePose(before.pose, acting.pose)) this.bend();
+    else if (this.soft && acting.passed) this.swingOn();
+  }
+
+  /** Whether something loose on it is still swinging. */
+  get swings(): boolean {
+    return this.soft?.swing.swings ?? false;
   }
 
   /** Bends everything as it is held now, and stands its lowest point on the floor, or as far off it as it is to be. */
   private bend(): void {
     this.bent = bendBones(this.kit, this.shaper.positions, this.acting.pose, this.skeleton);
-    this.bones.hold(this.bent?.moves ?? null);
-    this.stance += 1;
+    if (this.bent) this.moves.set(this.bent.moves);
+    else for (let bone = 0; bone < this.kit.bones.length; bone += 1) this.moves.set(UNMOVED, bone * 12);
     const { points, held: { bones, weights } } = this.soles;
     const moves = this.bent?.moves;
     let lowest = Infinity;
@@ -759,6 +775,20 @@ export class CharacterFigure {
       if (height < lowest) lowest = height;
     }
     this.lifted.position.y = points.length ? -floorUnder(this.acting.pose, lowest) * KIT_METRES : 0;
+    this.swingOn();
+  }
+
+  /** Finds what is loose of what it wears now, as it is shaped. */
+  private loosen(): void {
+    const parts = softParts(this.kit, [...this.parts.values()].map(({ item, standing }) => ({ item, positions: standing })), this.shaper.positions, this.skeleton, this.recipe?.sway);
+    this.soft = parts && new SoftSwing(this.kit, this.skeleton, parts);
+  }
+
+  /** Swings what is loose on by the time that has passed, or lets it hang if none has, and hands every bone's move over. */
+  private swingOn(): void {
+    this.stance += 1;
+    this.soft?.go(this.moves, this.bent?.jointTurns ?? null, this.lifted.position.y, this.acting.passed);
+    this.bones.hold(this.bent || this.soft ? this.moves : null);
   }
 
   /** The body's vertices as they are seen. */
@@ -773,9 +803,9 @@ export class CharacterFigure {
 
   /** An add-on's vertices as they are seen. */
   private seen({ standing, bent, held }: FigurePart): Float32Array {
-    if (!this.bent) return standing;
+    if (!this.bent && !this.soft) return standing;
     if (bent.stance !== this.stance) {
-      bendPoints(this.bent.moves, standing, held.bones, held.weights, bent.positions);
+      bendPoints(this.moves, standing, held.bones, held.weights, bent.positions);
       bent.stance = this.stance;
     }
     return bent.positions;
@@ -856,6 +886,10 @@ export class CharacterFigure {
     const refit = reshaped || added || bearded || !previous;
     if (!refit) for (const part of remade) this.placePart(part);
     if (changed || added || bearded) this.place(refit);
+    else if (recipe.sway !== previous?.sway || remade.some(({ item }) => softPlan(this.kit, item))) {
+      this.loosen();
+      this.bend();
+    }
 
     this.coverBody(recipe);
     // What was being made is in the recipe now.
@@ -897,6 +931,7 @@ export class CharacterFigure {
       this.placeWhiskers();
     }
     this.findSoles();
+    this.loosen();
     this.bend();
     this.revision += 1;
     this.changed();
@@ -929,7 +964,9 @@ export class CharacterFigure {
     let lowest = Infinity;
     for (const { points, count } of things) for (let vertex = 0; vertex < count; vertex += 1) lowest = Math.min(lowest, points[vertex * 3 + 1]);
     this.lowest = lowest;
-    const chosen = things.map(({ points, count }) => Array.from({ length: count }, (_, vertex) => vertex).filter((vertex) => vertex % SOLE_SAMPLES === 0 || points[vertex * 3 + 1] < lowest + SOLE_REACH));
+    // What is loose is not stood on.
+    const chosen = things.map(({ points, held: { bones }, count }) => Array.from({ length: count }, (_, vertex) => vertex)
+      .filter((vertex) => (vertex % SOLE_SAMPLES === 0 || points[vertex * 3 + 1] < lowest + SOLE_REACH) && Math.max(...bones.subarray(vertex * 4, vertex * 4 + 4)) < this.kit.bones.length));
     const total = chosen.reduce((sum, { length }) => sum + length, 0);
     this.soles = { points: new Float32Array(total * 3), held: { bones: new Uint8Array(total * 4), weights: new Float32Array(total * 4) } };
     let next = 0;
@@ -1209,7 +1246,7 @@ export class CharacterFigure {
       // As the model loader does for a mesh with no tangents, whose texture positions run down from the top.
       material.normalScale.set(1, -1);
     }
-    const held = itemSkinWeights(this.kit, item);
+    const held = heldOf(this.kit, item);
     surface.hang(held);
     const mesh = bentMesh(surface.geometry, material, this.bones);
     mesh.name = item.label;
@@ -1243,7 +1280,7 @@ export class CharacterFigure {
     part.surface = new SurfaceGeometry(item.surface, item.vertexCount, { light: mouthLight(this.kit, item) });
     Object.assign(part, roomFor(item));
     part.onFace = isOnFace(this.kit, item);
-    part.held = itemSkinWeights(this.kit, item);
+    part.held = heldOf(this.kit, item);
     part.surface.hang(part.held);
     part.mesh.geometry = part.surface.geometry;
   }

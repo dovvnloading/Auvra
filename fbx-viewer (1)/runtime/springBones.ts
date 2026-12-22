@@ -25,12 +25,13 @@ export interface SpringSettings {
     wind: number;
 }
 
-/** Whether a bone's name is one of the comma-separated words (any case, anywhere in the name). */
+/** Whether a bone's name holds one of the comma-separated words (any case), at the start or the end of a word of its own: "Ear_L" and "ponytail" have an ear and a tail, "LeftForeArm" has no ear. */
 export const springBoneMatcher = (words: string): ((name: string) => boolean) => {
     const parts = words.split(',').map(word => word.trim().toLowerCase()).filter(Boolean);
     return name => {
         const lower = name.toLowerCase();
-        return parts.some(part => lower.includes(part));
+        const own = name.replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase().split(/[^a-z]+/);
+        return parts.some(part => (/^[a-z]+$/.test(part) ? own.some(word => word.startsWith(part) || word.endsWith(part)) : lower.includes(part)));
     };
 };
 

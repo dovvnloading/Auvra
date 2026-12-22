@@ -23,6 +23,8 @@ export interface CharacterRecipe {
   /** As #rrggbb. Brows and lashes take it too. */
   hairColour: string;
   hair: string | null;
+  /** How much the hair swings: 0 hardly, 0.5 as such hair does, 1 twice that. */
+  sway: number;
   brows: string | null;
   lashes: string | null;
   outfit: string | null;
@@ -50,6 +52,9 @@ export interface CharacterRecipe {
 }
 
 export const RECIPE_VERSION = 1;
+
+/** Hair that swings as such hair does. */
+export const NATURAL_SWAY = 0.5;
 
 /** The add-ons a recipe chooses, by what they are. */
 export type RecipeItemKey = 'hair' | 'brows' | 'lashes' | 'outfit' | 'shoes' | 'hat';
@@ -85,6 +90,7 @@ export const startingRecipe = (body: 'female' | 'male'): CharacterRecipe => ({
   eyeColour: 'brown',
   hairColour: body === 'female' ? '#4a3123' : '#2e2119',
   hair: body === 'female' ? 'hair-long-straight' : 'hair-short-tousled',
+  sway: NATURAL_SWAY,
   brows: body === 'female' ? 'brows-5' : 'brows-1',
   lashes: body === 'female' ? 'lashes-2' : 'lashes-1',
   outfit: body === 'female' ? 'clothes-fitted-tee-jeans' : 'clothes-white-tee-jeans',
@@ -157,6 +163,7 @@ export const readRecipe = (kit: CharacterKit, stored: unknown): CharacterRecipe 
     eyeColour,
     hairColour: colourOr(source.hairColour, fallback.hairColour),
     hair: itemOf('hair'),
+    sway: clamp(source.sway, 0, 1, NATURAL_SWAY),
     brows: itemOf('brows'),
     lashes: itemOf('lashes'),
     outfit: itemOf('outfit'),
@@ -188,7 +195,7 @@ const sameCloth = (a: ClothLook = PLAIN_CLOTH, b: ClothLook = PLAIN_CLOTH): bool
 export const changedSettings = (a: CharacterRecipe, b: CharacterRecipe): string[] => [
   ...(Object.keys(DEFAULT_MACROS) as (keyof BodyMacros)[]).filter((key) => a.macros[key] !== b.macros[key]),
   ...[...new Set([...Object.keys(a.details), ...Object.keys(b.details)])].filter((id) => (a.details[id] ?? 0) !== (b.details[id] ?? 0)).sort(),
-  ...(['skinTone', 'eyeColour', 'hairColour', 'beard', 'beardColour', 'browColour', ...Object.keys(RECIPE_ITEM_KINDS) as RecipeItemKey[]] as const).filter((key) => a[key] !== b[key]),
+  ...(['skinTone', 'eyeColour', 'hairColour', 'sway', 'beard', 'beardColour', 'browColour', ...Object.keys(RECIPE_ITEM_KINDS) as RecipeItemKey[]] as const).filter((key) => a[key] !== b[key]),
   ...(Object.keys(PLAIN_SKIN) as (keyof SkinDetails)[]).filter((key) => a.skin[key] !== b.skin[key]).map((key) => `skin ${key}`),
   ...(Object.keys(MAKEUP_COLOURS) as (keyof MakeupColours)[]).filter((key) => a.makeup[key] !== b.makeup[key]).map((key) => `makeup ${key}`),
   ...(a.scars.join() === b.scars.join() ? [] : ['scars']),

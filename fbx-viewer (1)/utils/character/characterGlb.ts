@@ -4,7 +4,8 @@ import { writeGlb } from '../gltfContainer';
 import { BodyShaper, addExpression } from './body';
 import { SHADING_KEY, type ShadingModel } from '../../runtime/materials/shadingModel';
 import { faceMovementName } from './faceMovements';
-import { coveredBodyVertices, fitItem, itemSkinWeights } from './fit';
+import { SWING_KEY } from '../../runtime/swing';
+import { coveredBodyVertices, fitItem } from './fit';
 import { growBeard, placeBeard } from './beard';
 import { clothKey } from './clothLook';
 import { BEARDS } from './detail';
@@ -20,9 +21,11 @@ import { readRecipe, type CharacterRecipe } from './recipe';
 import { KIT_METRES, characterSkeleton } from './skeleton';
 import { eyeLook, skinLook } from './skin';
 import { SkinPainter, type HairPicture } from './skinPainter';
+import { heldOf, softParts, swingRig } from './softParts';
 import { SKIN_PARTS, SKIN_PICTURES, SKIN_WINDOWS, isFaceTriangle, type SkinPart, type SkinPicture } from './skinParts';
 import { cornerTangents, domeEyeNormals, vertexNormals } from './surface';
 import { markOpened } from './stretchedLobes';
+import type { Vector } from './vectors';
 import { wornItems } from './worn';
 import { drawnIn, insideLegs, movedBy } from './underClothes';
 
@@ -288,6 +291,9 @@ const writeClip = (chunk: Chunk, { name, times, turns, hips: moved, face }: Move
   return { name, samplers, channels };
 };
 
+/** What a loose bone is called: loaders put up with letters, numbers, lines and dashes. */
+const softBoneName = (chain: string, bone: number): string => `${chain.replaceAll(' ', '_')}_${bone + 1}`;
+
 interface GltfNode {
   name: string;
   mesh?: number;
@@ -416,8 +422,21 @@ export const buildCharacterGlb = async (kit: CharacterKit, recipe: CharacterReci
   const lift = -lowest * KIT_METRES;
 
   const skeleton = characterSkeleton(kit, positions);
-  const clips = movementClips(kit, positions, skeleton, buildOf(recipe.macros, skeleton, lowest));
-  const { joints, jointOfBone } = skeleton;
+  const soft = softParts(kit, items.map((item, index) => ({ item, positions: fitted[index] })), positions, skeleton, recipe.sway);
+  const clips = movementClips(kit, positions, skeleton, buildOf(recipe.macros, skeleton, lowest), soft);
+  const { joints } = skeleton;
+  // The bones of what is loose come after the joints.
+  const jointOfBone = [...skeleton.jointOfBone];
+  const softBones: { name: string; at: readonly number[]; turn: readonly number[]; parent: number; place: Vector }[] = [];
+  soft?.chains.forEach(({ name, on, first, places }, chain) => soft.loose[chain].bones.forEach(({ at, turn }, bone) => {
+    const index = joints.length + softBones.length;
+    jointOfBone[first + bone] = index;
+    const [x, y, z] = places[bone];
+    softBones.push({
+      name: softBoneName(name, bone), at, turn, parent: bone ? index - 1 : joints.findIndex((joint) => joint.name === on),
+      place: [x * KIT_METRES, y * KIT_METRES + lift, z * KIT_METRES],
+    });
+  }));
   for (const joint of joints) joint.position = [joint.position[0], joint.position[1] + lift, joint.position[2]];
 
   // Each face movement, made on the body and on what it carries along (lashes, brows, teeth, tongue).
@@ -618,7 +637,7 @@ export const buildCharacterGlb = async (kit: CharacterKit, recipe: CharacterReci
       ...(Object.keys(extensions).length ? { extensions } : {}),
       ...(item.kind === 'hair' ? shadedAs('hair') : {}),
     });
-    const { bones, weights } = itemSkinWeights(kit, item);
+    const { bones, weights } = heldOf(kit, item);
     const light = mouthLight(kit, item);
     const tintOf = light ? (at: number) => light[at >> 2] * 255 : item.grown ? (at: number) => item.grown!.tints[(at >> 2) * 3 + (at % 4)] : null;
     meshSources.push({
@@ -666,25 +685,28 @@ export const buildCharacterGlb = async (kit: CharacterKit, recipe: CharacterReci
       nodes.push({ name: joint.name, translation: worldPlaces[index].toArray(), rotation: worldTurns[index].toArray() });
     }
   });
+  for (const { name, at, turn } of softBones) nodes.push({ name, translation: [...at], rotation: [...turn] });
   const sceneNodes = meshes.map((_, index) => index);
-  joints.forEach((joint, index) => {
+  [...joints, ...softBones].forEach((joint, index) => {
     if (joint.parent >= 0) (nodes[jointStart + joint.parent].children ??= []).push(jointStart + index);
     else sceneNodes.push(jointStart + index);
   });
-  const inverseBinds = new Float32Array(joints.length * 16);
+  const inverseBinds = new Float32Array((joints.length + softBones.length) * 16);
   const bind = new THREE.Matrix4();
   const one = new THREE.Vector3(1, 1, 1);
   joints.forEach((_, index) => bind.compose(worldPlaces[index], worldTurns[index], one).invert().toArray(inverseBinds, index * 16));
+  // Loose bones are made upright.
+  softBones.forEach(({ place: [x, y, z] }, index) => bind.makeTranslation(-x, -y, -z).toArray(inverseBinds, (joints.length + index) * 16));
   const hips = joints.findIndex((joint) => joint.parent < 0);
   const animations = clips.map((clip) => writeClip(chunk, clip, { meshes, jointStart, hips, hipsAt: worldPlaces[hips].toArray() }));
 
   const json = {
     asset: { version: '2.0', generator: 'Auvra character creator' },
     scene: 0,
-    scenes: [{ name: 'Character', nodes: sceneNodes, extras: { [RECIPE_KEY]: recipe } }],
+    scenes: [{ name: 'Character', nodes: sceneNodes, extras: { [RECIPE_KEY]: recipe, ...(soft && { [SWING_KEY]: swingRig(soft, (chain, bone) => softBoneName(soft.chains[chain].name, bone)) }) } }],
     nodes,
     meshes,
-    skins: [{ name: 'Armature', joints: joints.map((_, index) => jointStart + index), inverseBindMatrices: chunk.accessor(inverseBinds, FLOAT, 'MAT4'), skeleton: jointStart + Math.max(0, hips) }],
+    skins: [{ name: 'Armature', joints: [...joints, ...softBones].map((_, index) => jointStart + index), inverseBindMatrices: chunk.accessor(inverseBinds, FLOAT, 'MAT4'), skeleton: jointStart + Math.max(0, hips) }],
     animations,
     materials,
     extensionsUsed: [...new Set(materials.flatMap((material) => Object.keys((material.extensions as object | undefined) ?? {})))],

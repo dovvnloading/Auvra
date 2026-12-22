@@ -10,6 +10,7 @@ import type { LevelObject, LoadedModelData } from '../../types';
 const terrain = vi.hoisted(() => ({ onClick: null as ((event: { stopPropagation: () => void }) => void) | null }));
 
 vi.mock('@react-three/fiber', () => ({
+  useFrame: () => undefined,
   useThree: () => ({ camera: {}, controls: null, raycaster: {}, pointer: {} }),
 }));
 vi.mock('@react-three/drei', () => ({
