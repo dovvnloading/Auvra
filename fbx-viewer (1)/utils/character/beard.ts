@@ -164,7 +164,7 @@ export const growBeard = (kit: CharacterKit, style: BeardStyle, coiled: boolean)
   let again = false;
   for (let at = 0; at < order.length; at += again ? 0 : 1) {
     const pick = order[at] + (again ? (random() - 0.5) * whole * 0.002 : 0);
-    const second = again;
+    const second: boolean = again;
     again = false;
     low = Math.max(0, low - 3);
     while (low < upTo.length - 1 && upTo[low] < pick) low += 1;
@@ -182,7 +182,7 @@ export const growBeard = (kit: CharacterKit, style: BeardStyle, coiled: boolean)
     const height = random();
     // It thins out at its edges, into fewer and shorter hairs.
     const edge = 1 - smooth(0.2, 0.9, fullness);
-    const scattered = cropped || second || random() < edge * 1.15;
+    const scattered: boolean = cropped || second || random() < edge * 1.15;
     again = scattered && !cropped && !second;
     const full = style.length * (1 + (style.chinLength - 1) * chin) * (1 - 0.5 * edge);
     // Scattered hairs are a third as long as their card.
