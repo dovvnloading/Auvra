@@ -1,6 +1,6 @@
 import type { CharacterKit, KitItem } from './kit';
 import { fitItem } from './fit';
-import { FINISHES, hasStone, sizesOf, spotOf, type FinishId, type Piercing, type PiercingId, type PiercingSizes, type Piercings } from './piercings';
+import { FINISHES, hasStone, sizesOf, spotOf, type FinishId, type Piercing, type PiercingId, type PiercingSizes, type PiercingSpot, type Piercings } from './piercings';
 import { piercedPlace, type PiercedEnd, type PiercedPlace } from './piercedSkin';
 import { CUT_OUTLINES, Fittings, onSeat, setStone, type Flat2, type Seat } from './stones';
 import { cross, dot, minus, plus, readAt, unit, type Vector } from './vectors';
@@ -277,12 +277,15 @@ export const pieceAt = (item: KitItem, vertex: number): PiercingId | null => {
 
 const made = new WeakMap<CharacterKit, { key: string; item: KitItem | null }>();
 
+/** Something worn: where in the skin it is, or on a tongue where its two ends are. */
+interface Worked { spot: PiercingSpot; piercing: Piercing; place: PiercedPlace | null; ends: readonly (PiercedEnd & { hold: Hold })[] | null }
+
 /**
  * What a character is pierced with as an add-on, on a body whose kit vertices are at `positions`; null for nothing.
  * Pieces whose skin `covered` marks as under clothes are left out. The same one is given again while nothing about it changes.
  */
 export const jewelleryOf = (kit: CharacterKit, worn: Piercings, positions: Float32Array, covered: Uint8Array | null): KitItem | null => {
-  const worked = Object.keys(worn).flatMap((id) => {
+  const worked = Object.keys(worn).flatMap((id): Worked[] => {
     const spot = spotOf(id);
     if (!spot || worn[id].jewel === 'empty') return [];
     if (spot.site.region === 'tongue') {
