@@ -103,7 +103,7 @@ interface StageActorProps extends Role {
   /** Whether a part of the character is being held, by which it is shaped: it keeps still. */
   holding: React.MutableRefObject<boolean>;
   /** The floor, which goes by under a character that walks, and how far apart its lines are. */
-  floor: React.RefObject<THREE.Object3D>;
+  floor: React.RefObject<THREE.Object3D | null>;
   lines: number;
 }
 
