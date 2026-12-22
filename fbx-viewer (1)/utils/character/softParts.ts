@@ -10,8 +10,9 @@ import { dot, minus, plus, readAt, unit, type Vector } from './vectors';
 
 /**
  * Finds what hangs loose on a character, long hair, coils that stand out and earrings, and hangs it on bones of its own,
- * which swing as runtime/swing.ts has them: here on the stage, and in the saved model wherever it is shown. Which bones hold what is worked out once for each add-on, on the kit's plain body; where they are follows
- * from the vertices they hold, on any body.
+ * which swing as runtime/swing.ts has them: here on the stage, and in the saved model wherever it is shown. Which bones
+ * hold what is worked out once for each add-on, on the kit's plain body; where they are follows from the vertices they
+ * hold, on any body.
  *
  * Lengths are the kit's decimetres. Angles go round an upright line, from behind (0) over its left.
  */

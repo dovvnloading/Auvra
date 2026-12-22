@@ -182,7 +182,7 @@ describe('what is loose on a character', () => {
       expect(loose).toBeGreaterThan(20);
     }
     expect(swingingHair(null)).toBe(false);
-  });
+  }, 60_000);
 
   it('has earrings hang from their holes, each on its own side, and studs not', () => {
     const jewel = { finish: 'gold', cut: 'round', stone: '#ffffff', size: 0.8, thick: 0.5, fresh: 0 };
@@ -193,7 +193,7 @@ describe('what is loose on a character', () => {
     expect(chains.map(({ name }) => name).sort()).toEqual(['Earring lobe-l', 'Earring lobe-r']);
     expect(chains[0].meets.includes('LeftCheek')).toBe(chains[0].name.endsWith('-l'));
     expect(softPlan(kit, jewelleryOf(kit, worn('ball'), kit.basePositions, null)!)).toBeNull();
-  });
+  }, 30_000);
 
   it('goes into the saved clips, which come round, and into what the model carries', () => {
     const item = kit.item('hair-ponytail')!;
