@@ -5,6 +5,10 @@ import type { KitItem } from './kit';
 /** How rough each kind of surface is, where the kit does not say. */
 const ROUGHNESS: Readonly<Record<string, number>> = { hair: 0.4, eyebrows: 0.7, eyelashes: 0.6, clothes: 0.85 };
 
+/** Hair on the face is coarser than on the head: it hardly shines. */
+export const BEARD_ROUGHNESS = 0.62;
+export const BEARD_SPECULAR = 0.5;
+
 export const roughnessOf = (item: KitItem): number => (item.kind === 'eyes' ? EYES.roughness : item.material.roughness ?? ROUGHNESS[item.kind] ?? 0.6);
 
 /** Eyes: a soft white and iris under a clear, wet coat. */

@@ -1,5 +1,6 @@
 import type { BodyMacros } from './body';
 import type { CharacterKit, KitSlider } from './kit';
+import type { MakeupColours, SkinDetails } from './detail';
 import type { CharacterRecipe } from './recipe';
 
 /** What of a person is blended into another: everything, or the face or the body alone. */
@@ -54,7 +55,15 @@ export const blendRecipes = (kit: CharacterKit, from: CharacterRecipe, to: Chara
       next.eyeColour = to.eyeColour;
       next.brows = to.brows;
       next.lashes = to.lashes;
+      next.browColour = to.browColour;
+      next.scars = to.scars;
+      next.beard = to.beard;
+      next.beardColour = to.beardColour;
     }
+    next.skin = { ...from.skin };
+    for (const key of Object.keys(from.skin) as (keyof SkinDetails)[]) next.skin[key] = between(from.skin[key], to.skin[key], share);
+    next.makeup = { ...from.makeup };
+    for (const key of Object.keys(from.makeup) as (keyof MakeupColours)[]) next.makeup[key] = mixedColour(from.makeup[key], to.makeup[key], share);
   }
   if (part === 'person') {
     next.hairColour = mixedColour(from.hairColour, to.hairColour, share);
@@ -63,6 +72,7 @@ export const blendRecipes = (kit: CharacterKit, from: CharacterRecipe, to: Chara
       next.outfit = to.outfit;
       next.shoes = to.shoes;
       next.hat = to.hat;
+      next.cloth = to.cloth;
     }
   }
   return next;

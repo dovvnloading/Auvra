@@ -1,4 +1,5 @@
 import type { KitItem, KitSurface } from './kit';
+import { cross, dot, minus, steadyRandom, unit, type Vector } from './vectors';
 
 /**
  * LOCKS OF HAIR
@@ -14,8 +15,8 @@ import type { KitItem, KitSurface } from './kit';
 
 /** The tufts in the picture locks wear: thick ones first, then thin ones, and stray hairs last. */
 export const TUFTS = 8;
-const THIN_TUFT = 5;
-const STRAY_TUFT = 7;
+export const THIN_TUFT = 5;
+export const STRAY_TUFT = 7;
 
 /** How a style's hair lies. Lengths are decimetres. */
 interface LockStyle {
@@ -66,9 +67,17 @@ const BESIDE_PARTING = 0.05;
 /** How far down the tufts' picture most of their strands have started. */
 const ROOTED = 0.16;
 
-/** A style's locks: where each of their points holds on to the style's sheets, and what it looks like there. */
-export interface HairLocks {
+/** Locks, however they are held: how many points they have and what those look like. */
+export interface GrownLocks {
   count: number;
+  uvs: Float32Array;
+  /** Red, green and blue its colour is times, 255 being 1. */
+  tints: Uint8Array;
+  triangles: Uint16Array;
+}
+
+/** A style's locks: where each of their points holds on to the style's sheets. */
+export interface HairLocks extends GrownLocks {
   /** The sheet triangle each point is on, by its first corner. */
   on: Uint32Array;
   /** Where in it: how far along its first two edges. */
@@ -79,10 +88,6 @@ export interface HairLocks {
   across: Int8Array;
   /** How far off the sheet. */
   lift: Float32Array;
-  uvs: Float32Array;
-  /** Red, green and blue its colour is times, 255 being 1. */
-  tints: Uint8Array;
-  triangles: Uint16Array;
 }
 
 /** The pictures locks are grown by, four bytes to a texel: which way strands run, and how much hair there is thereabouts. */
@@ -111,23 +116,6 @@ export const readStrandField = async (item: KitItem, urlOf: (name: string) => st
     return context.getImageData(0, 0, size, size).data;
   }));
   return { strands: first, cover: second };
-};
-
-/** The same numbers each time, so a style's locks are always the same. */
-const steadyRandom = (seed: number) => () => {
-  seed = (seed + 0x6d2b79f5) | 0;
-  let mixed = Math.imul(seed ^ (seed >>> 15), 1 | seed);
-  mixed = (mixed + Math.imul(mixed ^ (mixed >>> 7), 61 | mixed)) ^ mixed;
-  return ((mixed ^ (mixed >>> 14)) >>> 0) / 4294967296;
-};
-
-type Vector = [number, number, number];
-const dot = (a: Vector, b: Vector): number => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-const minus = (a: Vector, b: Vector): Vector => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
-const cross = (a: Vector, b: Vector): Vector => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
-const unit = (a: Vector): Vector => {
-  const length = Math.hypot(...a) || 1;
-  return [a[0] / length, a[1] / length, a[2] / length];
 };
 
 /** A place on the sheets: a triangle, how far along its first two edges, and the way hair runs there. */
@@ -424,7 +412,7 @@ const ROUNDED = 0.5;
 
 export interface PlacedLocks { positions: Float32Array; normals: Float32Array; tangents: Float32Array }
 
-export const roomForLocks = ({ count }: HairLocks): PlacedLocks => ({
+export const roomForLocks = ({ count }: GrownLocks): PlacedLocks => ({
   positions: new Float32Array(count * 3), normals: new Float32Array(count * 3), tangents: new Float32Array(count * 4),
 });
 
@@ -467,8 +455,11 @@ export const placeHairLocks = (locks: HairLocks, surface: KitSurface, positions:
   }
 };
 
-/** How strongly each bone moves each point of the locks, from how it moves the sheets: the strongest four of those of the triangle a point is on. */
-export const lockSkinWeights = (locks: HairLocks, surface: KitSurface, bones: Uint8Array, weights: Float32Array): { bones: Uint8Array; weights: Float32Array } => {
+/** Whether a style of hair grows in coils: a beard then does too. */
+export const growsInCoils = (id: string | null): boolean => Boolean(id && STYLES[id]?.coiled);
+
+/** How strongly each bone moves each point of locks, from how it moves what they grow on: the strongest four of those of the triangle a point is on. */
+export const lockSkinWeights = (locks: Pick<HairLocks, 'count' | 'on' | 'at'>, surface: KitSurface, bones: Uint8Array, weights: Float32Array): { bones: Uint8Array; weights: Float32Array } => {
   const out = { bones: new Uint8Array(locks.count * 4), weights: new Float32Array(locks.count * 4) };
   const sums = new Map<number, number>();
   for (let point = 0; point < locks.count; point += 1) {

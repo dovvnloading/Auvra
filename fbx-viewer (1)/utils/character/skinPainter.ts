@@ -1,8 +1,10 @@
+import { WHISKERS } from './beard';
+import { BEARDS, MOST_STROKES, STUBBLE_PARTS, beardParts } from './detail';
 import { TUFTS } from './hairLocks';
 import type { CharacterKit, KitItem } from './kit';
 import { irisColours, type EyeLook, type SkinLook } from './skin';
 import { EYE_MIDDLES, IRIS_SIZE } from './surface';
-import { COLOUR_FRAGMENT, COPY_FRAGMENT, EYES_FRAGMENT, FILL_VERTEX, FLAT_BODY_VERTEX, HAIR_COLOUR_FRAGMENT, HAIR_COVER_FRAGMENT, HAIR_NORMAL_FRAGMENT, NORMAL_FRAGMENT, RELIEF_FRAGMENT, SPARE_FRAGMENT, STRANDS_FRAGMENT, STRANDS_START_FRAGMENT, SURFACE_FRAGMENT, TUFTS_FRAGMENT } from './skinShaders';
+import { COLOUR_FRAGMENT, COPY_FRAGMENT, EYES_FRAGMENT, FILL_VERTEX, FLAT_BODY_VERTEX, HAIR_COLOUR_FRAGMENT, HAIR_COVER_FRAGMENT, HAIR_NORMAL_FRAGMENT, NORMAL_FRAGMENT, RELIEF_FRAGMENT, SPARE_FRAGMENT, STRANDS_FRAGMENT, STRANDS_START_FRAGMENT, SURFACE_FRAGMENT, TUFTS_FRAGMENT, WHISKERS_FRAGMENT } from './skinShaders';
 
 /**
  * THE SKIN AND EYE PAINTER
@@ -54,6 +56,8 @@ const linear = (hex: string): [number, number, number] => [1, 3, 5].map((at) => 
   const value = Number.parseInt(hex.slice(at, at + 2), 16) / 255;
   return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
 }) as [number, number, number];
+
+type Values = Record<string, number | readonly number[] | Float32Array | WebGLTexture>;
 
 interface Program { handle: WebGLProgram; places: Map<string, WebGLUniformLocation | null> }
 
@@ -127,7 +131,7 @@ class Bench {
   }
 
   /** Makes a program current, building it the first time. */
-  use(vertex: string, fragment: string, values: Record<string, number | readonly number[] | WebGLTexture>): void {
+  use(vertex: string, fragment: string, values: Values): void {
     const { gl } = this;
     const name = vertex + fragment;
     let program = this.programs.get(name);
@@ -156,6 +160,10 @@ class Bench {
         gl.bindTexture(gl.TEXTURE_2D, value);
         gl.uniform1i(place, unit);
         unit += 1;
+      } else if (value instanceof Float32Array) {
+        // Lists are named by how many numbers each of theirs has.
+        if (key === 'strokes') gl.uniform4fv(place, value);
+        else gl.uniform2fv(place, value);
       } else if (typeof value === 'number') gl.uniform1f(place, value);
       else if (value.length === 2) gl.uniform2f(place, value[0], value[1]);
       else if (value.length === 3) gl.uniform3f(place, value[0], value[1], value[2]);
@@ -180,7 +188,7 @@ class Bench {
   }
 
   /** Draws the laid-out body, then again moved a little each way where nothing is drawn yet, so each piece's edge is spread past itself. */
-  drawBody(fragment: string, size: number, values: Record<string, number | readonly number[] | WebGLTexture>): void {
+  drawBody(fragment: string, size: number, values: Values): void {
     const { gl } = this;
     this.use(FLAT_BODY_VERTEX, fragment, values);
     const place = gl.getUniformLocation(this.programs.get(FLAT_BODY_VERTEX + fragment)!.handle, 'nudge');
@@ -206,9 +214,15 @@ const layersKey = (layers: readonly [string, number][]): string => layers.map(([
 
 /** What each skin picture is painted from: a picture whose key has not changed is not painted again. */
 export const skinPictureKey = (look: SkinLook, picture: SkinPicture): string => {
-  const relief = `${layersKey(look.layers)}/${look.old.toFixed(3)}`;
-  return picture === 'colour' ? `${relief}/${look.tone.toFixed(3)}/${look.hairColour}/${look.roots}/${look.flush.toFixed(3)}` : relief;
+  const relief = `${layersKey(look.layers)}/${look.old.toFixed(3)}/${look.moles.toFixed(3)}/${look.scars.join()}`;
+  if (picture === 'normal') return `${relief}/${look.gloss.toFixed(3)}`;
+  if (picture === 'surface') return `${relief}/${look.gloss.toFixed(3)}/${look.stubble}/${look.beard}`;
+  const { hairColour, roots, flush, freckles, eyeliner, stubble, beard, beardColour, lipstick, eyeshadow, blush } = look;
+  return JSON.stringify([relief, look.tone.toFixed(3), hairColour, roots, flush, freckles, eyeliner, stubble, beard, stubble || beard ? beardColour : '', ...[lipstick, eyeshadow, blush].map((worn) => (worn[1] ? worn : 0))]);
 };
+
+/** A colour of make-up in linear light, and how much of it. */
+const madeUp = ([colour, amount]: readonly [string, number]): number[] => [...linear(colour), amount];
 
 export class SkinPainter {
   private readonly kit: CharacterKit;
@@ -305,13 +319,20 @@ export class SkinPainter {
     const bench = this.start();
     const window = SKIN_WINDOWS[part];
     const relief = bench.relief[part];
+    const strokes = new Float32Array(MOST_STROKES * 4);
+    const widths = new Float32Array(MOST_STROKES * 2);
+    for (let at = 0; at * 6 < look.scars.length; at += 1) {
+      strokes.set(look.scars.slice(at * 6, at * 6 + 4), at * 4);
+      widths.set(look.scars.slice(at * 6 + 4, at * 6 + 6), at * 2);
+    }
+    const marks = { moles: look.moles, strokes, widths, strokeCount: look.scars.length / 6 };
     const reliefKey = skinPictureKey(look, 'normal');
     if (picture === 'colour' ? !relief.key : relief.key !== reliefKey) {
       const size = PICTURE_SIZES.normal;
       bench.into(relief.texture, size);
       bench.use(FILL_VERTEX, SPARE_FRAGMENT, { skin: bench.mixed, plain: [0, 0.55, 0, 1], usesSkin: 0, window, rows: 1 });
       bench.fill();
-      bench.drawBody(RELIEF_FRAGMENT, size, { skin: bench.mixed, old: look.old, window, rows: 1 });
+      bench.drawBody(RELIEF_FRAGMENT, size, { skin: bench.mixed, old: look.old, gloss: look.gloss, ...marks, window, rows: 1 });
       relief.key = reliefKey;
     }
     const size = PICTURE_SIZES[picture];
@@ -319,13 +340,18 @@ export class SkinPainter {
     const plain = picture === 'normal' ? [0.5, 0.5, 1, 1] : [1, 0.55, 0, 1];
     bench.use(FILL_VERTEX, SPARE_FRAGMENT, { skin: bench.mixed, plain, usesSkin: picture === 'colour' ? 1 : 0, window, rows: -1 });
     bench.fill();
+    const stubble = beardParts(STUBBLE_PARTS, look.stubble);
+    const beard = beardParts(BEARDS.find(({ id }) => id === look.beard)?.parts ?? {});
+    const growth = { stubbleUpper: stubble.upper, stubbleLower: stubble.lower, beardUpper: beard.upper, beardLower: beard.lower };
     if (picture === 'colour') {
       bench.drawBody(COLOUR_FRAGMENT, size, {
         skin: bench.mixed, relief: relief.texture, window, rows: -1,
         hairColour: linear(look.hairColour), roots: look.roots, tone: look.tone, flush: look.flush,
+        freckles: look.freckles, ...marks, beardColour: linear(look.beardColour), ...growth, eyeliner: look.eyeliner,
+        lipstick: madeUp(look.lipstick), eyeshadow: madeUp(look.eyeshadow), blush: madeUp(look.blush),
       });
     } else {
-      bench.drawBody(picture === 'normal' ? NORMAL_FRAGMENT : SURFACE_FRAGMENT, size, { relief: relief.texture, window, rows: -1 });
+      bench.drawBody(picture === 'normal' ? NORMAL_FRAGMENT : SURFACE_FRAGMENT, size, { relief: relief.texture, window, rows: -1, ...(picture === 'surface' ? growth : {}) });
     }
     return canvas;
   }
@@ -401,6 +427,15 @@ export class SkinPainter {
     const bench = this.start();
     const canvas = this.sized(bench, TUFTS_SIZE);
     bench.use(FILL_VERTEX, TUFTS_FRAGMENT, { window: SKIN_WINDOWS.body, rows: -1, colour: linear(colour), tufts: TUFTS, kind: HAIR_PICTURES.indexOf(picture) });
+    bench.fill();
+    return canvas;
+  }
+
+  /** Paints one of the pictures of the hairs beards are made of; the canvas is the painter's own, as with `paint`. */
+  paintWhiskers(picture: HairPicture, colour: string): OffscreenCanvas {
+    const bench = this.start();
+    const canvas = this.sized(bench, TUFTS_SIZE);
+    bench.use(FILL_VERTEX, WHISKERS_FRAGMENT, { window: SKIN_WINDOWS.body, rows: -1, colour: linear(colour), tiles: WHISKERS, kind: HAIR_PICTURES.indexOf(picture) });
     bench.fill();
     return canvas;
   }
