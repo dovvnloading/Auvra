@@ -28,7 +28,7 @@ export interface MarksByHandProps {
   onHeld: (held: HeldDesign | null) => void;
   /** A few words beside the pointer. */
   onAt: (at: { name: string; x: number; y: number } | null) => void;
-  overlay: React.RefObject<SVGSVGElement>;
+  overlay: React.RefObject<SVGSVGElement | null>;
 }
 
 interface Controls { enabled: boolean; target: THREE.Vector3; mouseButtons: { LEFT?: number; MIDDLE?: number; RIGHT?: number } }
@@ -164,7 +164,7 @@ export const MarksByHand: React.FC<MarksByHandProps> = (props) => {
       ringUnder.setAttribute('d', path);
       ring.setAttribute('stroke-dasharray', brush.rub ? '4 3' : 'none');
       const free = over && over !== 'covered';
-      element.style.cursor = !pointer ? '' : over === 'covered' ? 'not-allowed' : now === 'paint' ? (free ? 'none' : '') : held ? (free ? 'none' : '') : moving ? 'grabbing' : free && figure.designAt(latest.current.marks, over && over !== 'covered' ? over.place : [0, 0, 0]) !== null ? 'grab' : '';
+      element.style.cursor = !pointer ? '' : over === 'covered' ? 'not-allowed' : now === 'paint' ? (free ? 'none' : '') : held ? (free ? 'none' : '') : moving ? 'grabbing' : free && over && figure.designAt(latest.current.marks, over.place) !== null ? 'grab' : '';
       if (!painting && !moving) latest.current.onAt(over === 'covered' && pointer ? { name: 'Covered by what is worn', ...pointer } : null);
     };
     const drawFrame = () => {

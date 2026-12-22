@@ -160,6 +160,12 @@ const goalFor = (figure: CharacterFigure, view: CharacterView, at: CloseUp, fov:
   return { target: centre, position: centre.clone().addScaledVector(VIEW_FROM.body, distance) };
 };
 
+/** Copies one texture over part of another. The renderer takes these in another order from r165 on, and its types already do. */
+const copyInto = (gl: THREE.WebGLRenderer, piece: THREE.Texture, texture: THREE.Texture, at: THREE.Vector2): void => {
+  if (Number.parseInt(THREE.REVISION, 10) >= 165) gl.copyTextureToTexture(piece, texture, null, at);
+  else (gl.copyTextureToTexture as unknown as (at: THREE.Vector2, piece: THREE.Texture, texture: THREE.Texture) => void)(at, piece, texture);
+};
+
 type Controls = THREE.EventDispatcher<{ start: object }> & { target: THREE.Vector3; update: () => void };
 
 /**
@@ -256,7 +262,7 @@ const DrawOnChange: React.FC<{ figure: CharacterFigure; lighting: StageLighting;
     figure.setPatcher((texture, picture, x, y) => {
       if (isGpuRenderer(gl)) return gl.textures.patch(texture, picture, x, y);
       const piece = new THREE.Texture(picture);
-      gl.copyTextureToTexture(new THREE.Vector2(x, y), piece, texture);
+      copyInto(gl, piece, texture, new THREE.Vector2(x, y));
       piece.dispose();
       return true;
     });

@@ -29,7 +29,7 @@ const dice = (state: number) => () => {
   return state / 2147483647;
 };
 
-const FOREARM: readonly [number, number, number] = [3.93, 3.06, 1.24];
+const FOREARM: [number, number, number] = [3.93, 3.06, 1.24];
 const stroke = (points: readonly StrokePoint[] = [[...FOREARM, 1], [4.1, 2.8, 1.5, 0.5]], more: Partial<Stroke> = {}): Stroke => ({ points, size: 8, soft: 0.3, flow: 1, colour: '#c22f2f', rub: false, both: false, ...more });
 const painted = (more: Partial<MarkLayer> = {}): MarkLayer => ({ kind: 'paint', name: null, strength: 1, hidden: false, strokes: [stroke()], placed: null, ...more });
 const placed = (more: Partial<Placed> = {}): MarkLayer => painted({
