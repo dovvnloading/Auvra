@@ -330,6 +330,7 @@ const EXEMPT = new Map(Object.entries({
   'utils/autoRig/previewWeights.ts': 'pure-utility',
   'utils/autoRig/rigReview.ts': 'pure-utility',
   'components/Scene/RigIkGoal.tsx': 'input-adapter',
+  'components/Character/ShapeByHand.tsx': 'input-adapter',
   'utils/autoRig/reviewIk.ts': 'pure-utility',
   'utils/autoRig/rigBody.ts': 'pure-utility',
   'utils/autoRig/riggedGlb.ts': 'pure-utility',
