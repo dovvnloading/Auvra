@@ -144,7 +144,7 @@ describe('what comes ready made', () => {
       for (const { placed: design, strokes } of marks) {
         if (design) {
           expect(isDesign(design.design), `${set.id} ${design.design}`).toBe(true);
-          expect(far(reach.nearest(design.at).at, design.at), `${set.id} ${design.design}`).toBeLessThan(0.12);
+          expect(far(reach.nearest([...design.at]).at, design.at), `${set.id} ${design.design}`).toBeLessThan(0.12);
         }
         for (const { points } of strokes) for (const point of points) expect(far(reach.nearest([point[0], point[1], point[2]]).at, point), set.id).toBeLessThan(0.02);
       }
