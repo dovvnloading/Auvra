@@ -1,3 +1,5 @@
+import { MOST_STROKES } from './detail';
+
 /**
  * The shaders the skin and eye painter (skinPainter.ts) draws with. Skin is painted by where each texel is on the body,
  * not where it is in the picture, so nothing breaks at the picture's seams: places are the unshaped body's own
@@ -142,6 +144,94 @@ float flushShare(vec3 place) {
 float eyelidShare(vec3 place) { return oval(oneSide(place), vec3(0.33, 7.3, 1.3), vec3(0.21, 0.13, 0.4)); }
 `;
 
+/** Where hair grows on the face. */
+const GROWTH = /* glsl */ `
+/** How fully stubble and a beard cover each part of the face, as beardParts has them. */
+uniform vec3 stubbleUpper;
+uniform vec3 stubbleLower;
+uniform vec3 beardUpper;
+uniform vec3 beardLower;
+float rises(float from, float to, float at) { return smoothstep(from, to, at); }
+float within(float low, float high, float soft, float at) { return rises(low - soft, low + soft, at) * (1.0 - rises(high - soft, high + soft, at)); }
+
+/** How fully the parts of a beard cover a place: the rule of beardCover in detail.ts, by which hair is grown. Change both. */
+float beardCover(vec3 upper, vec3 lower, vec3 place) {
+  if (place.y < 5.8 || place.y > 7.4 || place.z < 0.45) return 0.0;
+  float side = abs(place.x);
+  float bow = max(0.0, 1.0 - pow(side / 0.268, 2.0));
+  float lipTop = 6.612 + 0.1 * pow(bow, 0.8) - 0.013 * exp(-pow(side / 0.03, 2.0));
+  float lipBottom = 6.612 - 0.124 * pow(bow, 0.62);
+  float offLips = place.z > 1.2 && side < 0.29 ? max(rises(lipTop, lipTop + 0.022, place.y), 1.0 - rises(lipBottom - 0.035, lipBottom - 0.005, place.y)) : 1.0;
+  float front = rises(1.08, 1.26, place.z);
+  float under = max(6.1, 6.66 - (place.z - 0.62) * 0.92);
+  float throat = rises(under - 0.2, under + 0.02, place.y);
+  float cheekLine = 6.95 - 0.21 * rises(0.82, 1.36, place.z);
+  float forward = rises(0.56, 0.7, place.z);
+  float below = 6.825 - 0.125 * pow(side / 0.3, 2.0);
+  float chinLine = 6.44 + 0.075 * exp(-pow(side / 0.07, 2.0)) + 0.16 * upper.y * rises(0.22, 0.36, side);
+  float moustache = front * rises(lipTop, lipTop + 0.02, place.y) * (1.0 - rises(below - 0.05, below + 0.005, place.y)) * (1.0 - rises(0.26, 0.37, side));
+  float corners = front * rises(0.25, 0.33, side) * (1.0 - rises(0.35, 0.48, side)) * within(6.34, 6.68, 0.08, place.y);
+  float chin = rises(0.96, 1.12, place.z) * (1.0 - rises(chinLine - 0.07, chinLine + 0.025, place.y)) * (1.0 - rises(0.26, 0.46, side)) * throat;
+  float jaw = forward * throat * (1.0 - rises(under + 0.12, under + 0.3, place.y));
+  float cheeks = forward * throat * (1.0 - rises(cheekLine - 0.2, cheekLine + 0.03, place.y)) * rises(0.25, 0.4, side);
+  float sideburns = within(0.62, 0.8, 0.06, place.z) * within(under + 0.1, 7.27, 0.06, place.y) * rises(0.5, 0.6, side);
+  vec3 above = upper * vec3(moustache, corners, chin);
+  vec3 beside = lower * vec3(jaw, cheeks, sideburns);
+  return offLips * max(max(max(above.x, above.y), above.z), max(max(beside.x, beside.y), beside.z));
+}
+`;
+
+/** What moles, freckles and scars are where, for the steps that raise them and that colour them. */
+const MARKS = /* glsl */ `
+uniform float moles;
+uniform float arrangement;
+/** Scars' strokes, each from one place to another across the front of the face, and how wide each is at both ends. */
+uniform vec4 strokes[${MOST_STROKES}];
+uniform vec2 widths[${MOST_STROKES}];
+uniform float strokeCount;
+
+/** Where to look for a place's marks (mm): every arrangement has its own. */
+vec3 arranged(vec3 mm) { return mm + arrangement * vec3(911.0, 530.0, 377.0); }
+
+/** A mole: 1 over it, and how dark it is. They are far apart, and few are large. */
+vec2 moleAt(vec3 mm) {
+  vec3 found = vec3(0.0);
+  float cover = 0.0;
+  float dark = 0.0;
+  vec3 at = mm / 17.0;
+  vec3 cell = floor(at);
+  for (int z = -1; z <= 1; z++) for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
+    vec3 there = cell + vec3(x, y, z);
+    vec3 own = chance(there + 90.0);
+    vec3 more = chance(there + 190.0);
+    if (more.x > moles * 0.55) continue;
+    float size = mix(0.45, 1.5, more.y * more.y * more.y);
+    float away = length((there + own - at) * 17.0) / size;
+    float here = 1.0 - smoothstep(0.55, 1.1, away + 0.3 * (noise(mm * 1.7) - 0.5));
+    if (here > cover) { cover = here; dark = 0.55 + 0.45 * more.z; }
+  }
+  return vec2(cover, dark);
+}
+
+/** A scar: how deep in its groove a place is, and how much of it is scarred skin round that. */
+vec2 scarAt(vec3 place) {
+  if (strokeCount < 0.5 || place.z < 0.6 || place.y < 6.0) return vec2(0.0);
+  // No cut is a ruled line.
+  vec2 at = place.xy + 0.016 * (vec2(noise(place * 13.0), noise(place * 13.0 + 40.0)) - 0.5) + 0.006 * (vec2(noise(place * 60.0), noise(place * 60.0 + 9.0)) - 0.5);
+  vec2 found = vec2(0.0);
+  for (int stroke = 0; stroke < int(strokeCount + 0.5); stroke++) {
+    vec2 from = strokes[stroke].xy;
+    vec2 way = strokes[stroke].zw - from;
+    float along = clamp(dot(at - from, way) / dot(way, way), 0.0, 1.0);
+    float away = length(at - from - way * along);
+    // Wider at its middle than its ends, and uneven all along.
+    float width = mix(widths[stroke].x, widths[stroke].y, along) * (0.45 + 1.0 * noise(place * 26.0 + float(stroke) * 7.0));
+    found = max(found, vec2(1.0 - smoothstep(0.1, 0.7, away / width), 1.0 - smoothstep(0.7, 1.7, away / width)));
+  }
+  return found;
+}
+`;
+
 /**
  * What the skin is like up close: red is how far it stands out (millimetres), green how rough it is, blue how deep in a
  * pore it is. Later steps read this.
@@ -154,8 +244,10 @@ uniform sampler2D skin;
 uniform vec4 window;
 /** 0 for the young, 1 for the old. */
 uniform float old;
+/** How wet the lips are. */
+uniform float gloss;
 out vec4 result;
-${TOOLS}
+${TOOLS}${MARKS}
 /** How much of a pattern repeating \`perMillimetre\` times this picture can show: none of what would only flicker. */
 float shown(float perMillimetre, float texel) { return 1.0 - smoothstep(0.22, 0.5, perMillimetre * texel); }
 void main() {
@@ -200,6 +292,13 @@ void main() {
   rough = mix(rough, 0.34 + 0.12 * (1.0 - smoothstep(0.0, 0.4, crease)), lips);
   rough = mix(rough, 0.7, scalp);
   rough += 0.09 * (clouds(mm * 0.35 + 21.0) - 0.5) + 0.14 * pit + 0.05 * old;
+  rough = mix(rough, 0.2, lips * gloss);
+
+  // Moles stand up a little. A scar is a smooth groove between two low ridges, without pores or lines.
+  if (moles > 0.0) height += 0.16 * moleAt(arranged(mm)).x;
+  vec2 scar = scarAt(vPlace);
+  height = mix(height, 0.0, 0.8 * scar.y) + 0.12 * scar.y * (1.0 - scar.x) - 0.3 * scar.x;
+  rough = mix(rough, 0.4, 0.8 * scar.y);
   result = vec4(height, clamp(rough, 0.2, 0.95), pit, 1.0);
 }`;
 
@@ -233,13 +332,16 @@ in float vOpenness;
 uniform sampler2D relief;
 uniform vec4 window;
 out vec4 result;
-${TOOLS}
+${TOOLS}${GROWTH}
 void main() {
   vec4 here = texture(relief, (vUv - window.xy) / window.zw);
   float open = pow(clamp(vOpenness * 1.08, 0.0, 1.0), 1.7);
   // Light goes through lips, so they are never as dark where they meet as their shape alone would have them.
   open = mix(open, 0.35 + 0.65 * open, lipShare(vPlace));
-  result = vec4(open * (1.0 - 0.35 * here.b), here.g, 0.0, 1.0);
+  // Skin under hair is in its shade, and does not shine.
+  float bearded = beardCover(beardUpper, beardLower, vPlace);
+  float hairy = max(bearded, 0.7 * beardCover(stubbleUpper, stubbleLower, vPlace));
+  result = vec4(open * (1.0 - 0.35 * here.b) * (1.0 - 0.5 * bearded), mix(here.g, 0.95, hairy), 0.0, 1.0);
 }`;
 
 /** The skin's colour. */
@@ -256,10 +358,37 @@ uniform float roots;
 /** 0 the lightest skin, 1 the darkest. */
 uniform float tone;
 uniform float flush;
+uniform float freckles;
+/** The beard's own colour, in linear light. */
+uniform vec3 beardColour;
+/** Make-up: each colour in linear light, then how much of it. */
+uniform vec4 lipstick;
+uniform vec4 eyeshadow;
+uniform vec4 blush;
+uniform float eyeliner;
 out vec4 result;
-${TOOLS}
+${TOOLS}${MARKS}${GROWTH}
 /** A patch of forehead, in the picture: plain skin, to stand in for the painted scalp. */
 const vec2 FOREHEAD = vec2(0.795, 0.5176);
+
+/** Freckles about this far apart (mm), of which thick says how many there are: how much of one is here. */
+float freckleAt(vec3 mm, float apart, float seed, float thick) {
+  vec3 at = mm / apart + seed;
+  vec3 found = spots(at);
+  float own = fract(found.z * 31.0);
+  float size = mix(0.26, 0.5, found.z);
+  float there = smoothstep(size, size * 0.4, found.x + 0.2 * (noise(at * 4.0) - 0.5));
+  return there * smoothstep(own - 0.12, own + 0.12, thick) * (0.4 + 0.6 * fract(found.z * 7.0));
+}
+
+/** The eye's opening: how far a place is above its upper edge and below its lower one, and how far across it is (-1 the inner corner, 1 the outer). */
+vec3 eyeAt(vec3 place) {
+  float x = abs(place.x);
+  float across = (x - 0.305) / 0.137;
+  float bow = max(0.0, 1.0 - across * across);
+  float middle = mix(7.265, 7.29, clamp(across * 0.5 + 0.5, 0.0, 1.0));
+  return vec3(place.y - middle - 0.05 * pow(bow, 0.6), middle - 0.04 * pow(bow, 0.7) - place.y, across);
+}
 void main() {
   vec3 mm = vPlace * 100.0;
   vec3 colour = toLinear(texture(skin, vUv).rgb);
@@ -270,18 +399,105 @@ void main() {
   float scalp = scalpShare(vPlace);
   vec3 plain = toLinear(textureLod(skin, FOREHEAD, 5.0).rgb);
   float stubble = clamp(1.0 - lightOf(colour) / max(lightOf(plain), 1e-3), 0.0, 1.0);
-  float grown = clamp((0.45 + 1.1 * stubble) * roots, 0.0, 1.0);
-  colour = mix(colour, mix(plain, hairColour, grown), scalp);
+  float grown = clamp((0.45 + 1.1 * stubble) * roots, 0.0, 1.0)
+    // The skin shows between pale roots, which stand out from it far less than dark ones.
+    * mix(1.0, 0.3, smoothstep(0.1, 0.6, lightOf(hairColour)));
+  // A bare scalp has seen more sun than the forehead below it.
+  vec3 bare = plain * mix(vec3(1.0), vec3(0.86, 0.79, 0.76), 0.5 + 0.5 * clouds(mm * 0.07 + 5.0));
+  colour = mix(colour, mix(bare, hairColour, grown), scalp);
 
   // Skin is never one colour: patches a little darker or redder, down to freckle size.
   float patchy = clouds(mm * 0.11);
   float speckled = clouds(mm * 0.75 + 31.0);
-  float skinOnly = (1.0 - scalp) * (1.0 - 0.6 * lips);
+  float skinOnly = (1.0 - scalp * grown) * (1.0 - 0.6 * lips);
   colour *= 1.0 + skinOnly * (0.10 * (patchy - 0.5) + 0.14 * (speckled - 0.5));
   float blood = clouds(mm * 0.3 + 57.0);
   float red = skinOnly * (flush * flushShare(vPlace) * (0.55 + 0.9 * blood) + 0.22 * (blood - 0.45)) * (1.0 - 0.55 * tone);
   colour *= mix(vec3(1.0), vec3(1.05, 0.80, 0.78), clamp(red, -0.5, 1.0));
   colour *= 1.0 - 0.16 * pit;
+
+  // Freckles: most over the nose and cheeks, fewer on the forehead, shoulders and arms.
+  if (freckles > 0.0) {
+    vec3 at = oneSide(vPlace);
+    float where = clamp(oval(at, vec3(0.3, 7.04, 1.35), vec3(0.42, 0.3, 0.8)) * 1.5 + oval(vPlace, vec3(0.0, 7.08, 1.6), vec3(0.3, 0.32, 0.5))
+      + 0.45 * oval(vPlace, vec3(0.0, 7.6, 1.4), vec3(0.7, 0.45, 0.9)) + 0.3 * smoothstep(6.0, 6.3, vPlace.y)
+      + 0.7 * smoothstep(3.6, 5.2, vPlace.y) * (1.0 - smoothstep(5.8, 6.2, vPlace.y)) * smoothstep(0.6, 1.6, abs(vPlace.x)) + 0.35 * smoothstep(2.4, 3.4, abs(vPlace.x)), 0.0, 1.0);
+    // They come in drifts: where it is thin, only the darkest show.
+    vec3 own = arranged(mm);
+    float thick = where * (0.35 + 0.9 * clouds(own * 0.12 + 71.0)) * (0.35 + 0.95 * freckles);
+    float spotted = max(max(freckleAt(own, 4.4, 5.0, thick), freckleAt(own, 3.1, 60.0, thick)), 0.8 * freckleAt(own, 2.0, 130.0, thick));
+    spotted *= skinOnly * (0.6 + 0.4 * freckles) * min(1.0, freckles * 4.0);
+    colour *= mix(vec3(1.0), mix(vec3(0.66, 0.44, 0.31), vec3(0.5, 0.42, 0.4), tone), spotted);
+  }
+  if (moles > 0.0) {
+    vec2 mole = moleAt(arranged(mm));
+    colour = mix(colour, colour * vec3(0.34, 0.22, 0.17), mole.x * mole.y * skinOnly);
+  }
+
+  // Healed skin has no colour of its own left but a little blood: paler than light skin was, and pinker than dark.
+  vec2 scar = scarAt(vPlace);
+  if (scar.y > 0.0) {
+    vec3 healed = mix(plain * vec3(1.1, 0.95, 0.93), plain * vec3(1.35, 1.2, 1.15), tone);
+    vec3 beside = colour * mix(vec3(0.98, 0.84, 0.82), vec3(0.8, 0.74, 0.74), tone);
+    colour = mix(colour, mix(beside, healed, smoothstep(0.1, 0.8, scar.x)), scar.y * (0.55 + 0.35 * noise(mm * 0.4)));
+  }
+
+  // Shaved or short hair on the face: the skin over its roots is duller, and each hair that shows is a dark fleck lying downward.
+  float shaven = beardCover(stubbleUpper, stubbleLower, vPlace);
+  float bearded = beardCover(beardUpper, beardLower, vPlace);
+  if (max(shaven, bearded) > 0.003) {
+    float hairy = max(shaven, bearded);
+    float ragged = clamp(hairy + 0.4 * (clouds(mm * 0.3 + 13.0) - 0.5) * smoothstep(0.0, 0.3, hairy) * (1.0 - 0.7 * hairy), 0.0, 1.0) * (1.0 - lips) * (1.0 - scar.y);
+    // Three growths of short hairs, each a dark fleck longer than it is wide, lying the way hair grows there.
+    vec3 lying = mm + vec3(0.0, 0.0, 0.35 * mm.y);
+    float flecks = 0.0;
+    for (int growth = 0; growth < 3; growth++) {
+      vec3 found = spots(lying * vec3(2.3, 1.05, 2.3) * (1.0 + 0.17 * float(growth)) + 19.0 * float(growth));
+      flecks = max(flecks, smoothstep(0.42, 0.2, found.x) * step(found.z, ragged * 1.15) * (0.6 + 0.4 * fract(found.z * 13.0)));
+    }
+    vec3 dulled = colour * mix(vec3(0.66, 0.70, 0.76), clamp(beardColour / max(lightOf(beardColour), 0.02), 0.0, 1.6) * 0.62, 0.35);
+    colour = mix(colour, dulled, 0.85 * ragged * (1.0 - 0.4 * tone));
+    // Roots under the skin show through it, the more the denser they stand.
+    colour = mix(colour, beardColour, 0.3 * ragged * ragged);
+    colour = mix(colour, mix(beardColour, colour * 0.3, 0.3), flecks * (0.6 + 0.4 * ragged));
+    // Under a beard there is hair behind hair, seen between the hairs in front as streaks that thin out at its edges.
+    float behind = smoothstep(0.25, 1.05, bearded * ragged + 0.45 * (noise(lying * vec3(2.6, 0.5, 2.6)) - 0.5));
+    colour = mix(colour, beardColour * mix(0.42, 0.7, lightOf(beardColour)), (0.85 - 0.5 * lightOf(beardColour)) * behind * smoothstep(0.02, 0.3, bearded));
+  }
+
+  // Make-up, in the order it is put on.
+  if (blush.a > 0.0) {
+    vec3 at = oneSide(vPlace);
+    at.y -= 0.3 * (at.x - 0.42);
+    float where = oval(at, vec3(0.44, 6.99, 1.15), vec3(0.27, 0.17, 0.7));
+    colour = mix(colour, blush.rgb * (0.35 + 0.65 * lightOf(colour) / max(lightOf(blush.rgb), 0.05)), 0.62 * blush.a * where * where * (3.0 - 2.0 * where));
+  }
+  vec3 eye = eyeAt(vPlace);
+  float facing = smoothstep(1.02, 1.14, vPlace.z) * smoothstep(7.0, 7.1, vPlace.y) * (1.0 - smoothstep(7.5, 7.6, vPlace.y));
+  if (eyeshadow.a > 0.0) {
+    float where = facing * smoothstep(-0.012, 0.004, eye.x) * (1.0 - smoothstep(0.035, 0.13 + 0.02 * eye.z, eye.x)) * (1.0 - smoothstep(0.95, 1.55, abs(eye.z - 0.12)));
+    // A little along the lower lid's outer half too.
+    where = max(where, 0.55 * facing * smoothstep(-0.01, 0.004, eye.y) * (1.0 - smoothstep(0.012, 0.045, eye.y)) * smoothstep(-0.2, 0.7, eye.z) * (1.0 - smoothstep(1.0, 1.3, eye.z)));
+    vec3 shaded = eyeshadow.rgb * (0.4 + 0.6 * lightOf(colour) / max(lightOf(plain), 0.02));
+    colour = mix(colour, shaded, 0.8 * eyeshadow.a * where);
+  }
+  if (eyeliner > 0.0) {
+    float thick = mix(0.007, 0.02, eyeliner) * (0.45 + 0.55 * smoothstep(-1.0, 0.6, eye.z));
+    float line = smoothstep(-0.03, -0.012, eye.x) * (1.0 - smoothstep(thick * 0.6, thick * 1.15, eye.x)) * smoothstep(-1.02, -0.75, eye.z) * (1.0 - smoothstep(0.98, 1.06, eye.z));
+    // Its end sweeps up past the outer corner.
+    float past = (eye.z - 0.95) * 0.137;
+    float sweep = smoothstep(0.0, 0.006, past) * (1.0 - smoothstep(0.035 + 0.03 * eyeliner, 0.045 + 0.035 * eyeliner, past));
+    float off = abs(vPlace.y - (7.292 + past * 0.62));
+    line = max(line, sweep * (1.0 - smoothstep(0.3, 1.0, off / max(0.002, thick * 0.75 * (1.0 - past / 0.085)))));
+    line = max(line, 0.55 * smoothstep(-0.02, -0.008, eye.y) * (1.0 - smoothstep(0.002, 0.007, eye.y)) * smoothstep(-0.7, 0.2, eye.z) * (1.0 - smoothstep(0.95, 1.05, eye.z)));
+    colour = mix(colour, vec3(0.012, 0.010, 0.010), facing * line * min(1.0, 0.55 + eyeliner));
+  }
+  if (lipstick.a > 0.0) {
+    // The lips' own light and dark stays under it.
+    float shade = clamp(lightOf(colour) / max(lightOf(plain) * 0.62, 0.01), 0.45, 1.5);
+    float edge = smoothstep(-0.001, 0.010, lipDepth(vPlace));
+    colour = mix(colour, lipstick.rgb * mix(1.0, shade, 0.7), edge * lipstick.a * 0.92);
+  }
 
   result = vec4(toSrgb(colour), 1.0);
 }`;
@@ -464,6 +680,69 @@ void main() {
   cover *= smoothstep(0.0, 0.03, x) * smoothstep(0.0, 0.03, 1.0 - x);
   if (kind < 0.5) result = vec4(toSrgb(colour * light * mix(0.8, 1.0, smoothstep(0.0, 0.3, y)) * mix(1.0, 1.12, smoothstep(0.6, 1.0, y))), 1.0);
   else if (kind < 1.5) result = vec4(normalize(vec3(lean * 0.75, 0.0, 1.0)) * 0.5 + 0.5, 1.0);
+  else result = vec4(vec3(cover), 1.0);
+}`;
+
+/**
+ * What beards are made of (beard.ts): tiles of a few separate hairs with gaps between, straight ones in the upper row and
+ * coiled ones in the lower. The first tiles are the thickest; the last has only stray hairs.
+ */
+export const WHISKERS_FRAGMENT = /* glsl */ `${HEAD}
+in vec2 vUv;
+uniform vec3 colour;
+uniform float tiles;
+/** 0 its colour, 1 which way it faces, 2 how much is there. */
+uniform float kind;
+out vec4 result;
+${TOOLS}
+void main() {
+  float at = vUv.x * tiles;
+  float tile = floor(at);
+  float x = fract(at);
+  float y = fract(vUv.y * 2.0);
+  bool coiled = vUv.y > 0.5;
+  bool scattered = tile > tiles - 1.5;
+  bool sparse = !scattered && tile > tiles - 2.5;
+  int hairs = scattered ? 19 : sparse ? 6 : tile > 1.5 ? 12 : 17;
+  float cover = 0.0;
+  vec3 shade = vec3(1.0);
+  float lean = 0.0;
+  for (int hair = 0; hair < hairs; hair += 1) {
+    vec4 one = vec4(chance(vec3(tile, hair, 31.0)), chance(vec3(hair, tile, 47.0)).x);
+    vec4 two = vec4(chance(vec3(tile + 64.0, hair, 31.0)), chance(vec3(hair, tile + 64.0, 47.0)).x);
+    // Side by side, each a little off its place, crossing here and there.
+    float middle = 0.07 + 0.86 * (float(hair) + 0.5 + 0.9 * (one.x - 0.5)) / float(hairs);
+    middle += (two.x - 0.5) * 0.17 * y + (two.y - 0.5) * 0.2 * y * y;
+    float slant = 1.0;
+    if (coiled) {
+      float turns = 6.283 * (2.5 + 2.5 * two.z);
+      float reach = (0.03 + 0.05 * one.y) * smoothstep(0.0, 0.15, y);
+      middle += reach * sin(y * turns + 6.283 * one.y);
+      slant = sqrt(1.0 + pow(reach * turns * cos(y * turns + 6.283 * one.y) * 0.5, 2.0));
+    }
+    float starts = (sparse ? 0.45 : 0.25) * one.z;
+    float ends = 1.0 - 0.4 * one.w * one.w - 0.02;
+    if (scattered) {
+      // Short ones, anywhere down the tile.
+      starts = 0.72 * fract(float(hair) * 0.618 + 0.3 * one.z);
+      ends = starts + 0.16 + 0.12 * one.w;
+      middle = 0.05 + 0.9 * one.x + (two.x - 0.5) * 0.5 * (y - starts);
+    }
+    // Fine at the tip.
+    float width = mix(0.0115, 0.018, two.w) * (1.0 - 0.8 * smoothstep(scattered ? starts : ends - 0.6, ends, y));
+    float away = (x - middle) / (width * slant);
+    float there = (1.0 - smoothstep(0.55, 1.0, abs(away))) * smoothstep(starts, starts + 0.05, y) * (1.0 - smoothstep(ends - 0.05, ends, y));
+    if (there <= 0.0) continue;
+    // No two hairs of a beard are quite the same colour.
+    float warm = 0.16 * (two.z - 0.35);
+    shade = mix(shade, (0.62 + 0.75 * two.y) * vec3(1.0 + warm, 1.0, 1.0 - warm), there);
+    lean = mix(lean, clamp(away, -1.0, 1.0), there);
+    cover = max(cover, there);
+  }
+  cover *= smoothstep(0.0, 0.02, x) * smoothstep(0.0, 0.02, 1.0 - x);
+  // Hair on the face is a little duller than on the head.
+  if (kind < 0.5) result = vec4(toSrgb(mix(colour, vec3(lightOf(colour)), 0.22) * shade), 1.0);
+  else if (kind < 1.5) result = vec4(normalize(vec3(lean * 0.35, 0.0, 1.0)) * 0.5 + 0.5, 1.0);
   else result = vec4(vec3(cover), 1.0);
 }`;
 

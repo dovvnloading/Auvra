@@ -2,12 +2,14 @@ import * as THREE from 'three';
 import { setShadingModel } from '../../runtime/materials/shadingModel';
 import { BodyShaper, addExpression } from './body';
 import { coveredBodyVertices, fitItem } from './fit';
-import { growHairLocks, placeHairLocks, readStrandField, roomForLocks, type HairLocks, type PlacedLocks } from './hairLocks';
+import { growBeard, placeBeard, type Beard } from './beard';
+import { BEARDS } from './detail';
+import { growHairLocks, growsInCoils, placeHairLocks, readStrandField, roomForLocks, type GrownLocks, type HairLocks, type PlacedLocks } from './hairLocks';
 import type { CharacterKit, KitItem, KitSurface } from './kit';
 import { wornItemIds, type CharacterRecipe } from './recipe';
 import type { BodyPoint } from './shaping';
 import { KIT_METRES } from './skeleton';
-import { EYES, HAIR_DRAWN_OUT, HAIR_SPECULAR, HAIR_UNDER_SHADE, TEETH_SHADE, hairHighlight, roughnessOf } from './looks';
+import { BEARD_ROUGHNESS, BEARD_SPECULAR, EYES, HAIR_DRAWN_OUT, HAIR_SPECULAR, HAIR_UNDER_SHADE, TEETH_SHADE, hairHighlight, roughnessOf } from './looks';
 import { eyeLook, skinLook } from './skin';
 import { HAIR_PICTURES, SKIN_PARTS, SKIN_PICTURES, SKIN_WINDOWS, SkinPainter, isFaceTriangle, skinPictureKey, type HairPicture, type SkinPart, type SkinPicture } from './skinPainter';
 import { cornerTangents, domeEyeNormals, vertexNormals } from './surface';
@@ -177,6 +179,9 @@ class PartSkin {
   }
 }
 
+/** A colour from #rrggbb, in the working (linear) space. */
+const linearColour = (hex: string): THREE.Color => new THREE.Color(hex);
+
 /** Kit pictures as textures, loaded once each. */
 class FigureTextures {
   private readonly loader = new THREE.TextureLoader();
@@ -249,10 +254,10 @@ const disposeHairPaint = (paint: HairPaint): void => {
 const unpainted = (paint: HairPaint, colour: string): HairPicture | undefined =>
   HAIR_PICTURES.find((picture) => (picture === 'colour' ? paint.painted.get(picture) !== colour : !paint.painted.has(picture)));
 
-/** What hair's sheets and its locks are both made of, but for their pictures. */
-const hairMaterial = (item: KitItem, paint: HairPaint): THREE.MeshPhysicalMaterial => {
+/** What hair's sheets, its locks and beards are all made of, but for their pictures. */
+const hairMaterial = (roughness: number, paint: HairPaint): THREE.MeshPhysicalMaterial => {
   const material = new THREE.MeshPhysicalMaterial({
-    metalness: 0, roughness: roughnessOf(item), anisotropy: HAIR_DRAWN_OUT, specularIntensity: HAIR_SPECULAR,
+    metalness: 0, roughness, anisotropy: HAIR_DRAWN_OUT, specularIntensity: HAIR_SPECULAR,
     map: paint.textures.colour, normalMap: paint.textures.normal, alphaMap: paint.textures.cover, side: THREE.DoubleSide,
   });
   setShadingModel(material, 'hair');
@@ -274,16 +279,22 @@ const softEdge = (mesh: THREE.Mesh, material: THREE.Material, order: number): TH
   return fringe;
 };
 
-/** The locks of a hair style, grown once and placed again whenever its sheets are. */
+/** Has hair shine as hair of its colour does. */
+const tintHighlight = (materials: readonly THREE.Material[], hex: string): void => {
+  const colour = linearColour(hex);
+  for (const material of materials) {
+    if (material instanceof THREE.MeshPhysicalMaterial) material.specularColor.setRGB(...hairHighlight([colour.r, colour.g, colour.b]));
+  }
+};
+
+/** The locks of a hair style or a beard, grown once and placed again whenever what they grow on is. */
 class LocksMesh {
   readonly mesh: THREE.Mesh;
   readonly materials: readonly THREE.MeshPhysicalMaterial[];
-  private readonly locks: HairLocks;
   private readonly placed: PlacedLocks;
   private readonly geometry = new THREE.BufferGeometry();
 
-  constructor(item: KitItem, locks: HairLocks, tufts: HairPaint) {
-    this.locks = locks;
+  constructor(name: string, locks: GrownLocks, tufts: HairPaint, roughness: number, order: number) {
     this.placed = roomForLocks(locks);
     const { positions, normals, tangents } = this.placed;
     for (const [name, data, size] of [['position', positions, 3], ['normal', normals, 3], ['tangent', tangents, 4]] as const) {
@@ -292,18 +303,18 @@ class LocksMesh {
     this.geometry.setAttribute('uv', new THREE.BufferAttribute(locks.uvs, 2));
     this.geometry.setAttribute('color', new THREE.BufferAttribute(locks.tints, 3, true));
     this.geometry.setIndex(new THREE.BufferAttribute(locks.triangles, 1));
-    const material = hairMaterial(item, tufts);
+    const material = hairMaterial(roughness, tufts);
     material.vertexColors = true;
     this.mesh = new THREE.Mesh(this.geometry, material);
-    this.mesh.name = `${item.label} locks`;
+    this.mesh.name = name;
     this.mesh.castShadow = true;
     this.mesh.receiveShadow = true;
-    const fringe = softEdge(this.mesh, material, 3.5 + item.depth / 1000);
+    const fringe = softEdge(this.mesh, material, order);
     this.materials = [material, fringe.material as THREE.MeshPhysicalMaterial];
   }
 
-  place(surface: KitSurface, positions: Float32Array, normals: Float32Array): void {
-    placeHairLocks(this.locks, surface, positions, normals, this.placed);
+  place(put: (into: PlacedLocks) => void): void {
+    put(this.placed);
     for (const name of ['position', 'normal', 'tangent']) this.geometry.attributes[name].needsUpdate = true;
     this.geometry.computeBoundingSphere();
     this.geometry.computeBoundingBox();
@@ -326,7 +337,15 @@ interface FigurePart {
   hair: HairPaint | null;
   /** The locks grown on hair, once they are. */
   locks: LocksMesh | null;
+  grown: HairLocks | null;
 }
+
+const placeLocks = ({ locks, grown, item, positions, surface }: FigurePart): void => {
+  if (grown) locks?.place((into) => placeHairLocks(grown, item.surface, positions, surface.normals, into));
+};
+
+/** A beard as shown. */
+interface FigureBeard { key: string; grown: Beard; locks: LocksMesh; paint: HairPaint }
 
 const disposePart = (part: FigurePart): void => {
   part.surface.dispose();
@@ -368,9 +387,6 @@ class SurfaceGlow {
   }
 }
 
-/** A colour from #rrggbb, in the working (linear) space. */
-const linearColour = (hex: string): THREE.Color => new THREE.Color(hex);
-
 /** The editor's accent, laid thinly over the part of the body under the pointer. */
 const GLOW_COLOUR = '#f08a3c';
 const GLOW_STRENGTH = 0.34;
@@ -397,6 +413,8 @@ export class CharacterFigure {
   private readonly tufts = newHairPaint();
   /** The locks of each hair style worn so far. */
   private readonly grown = new Map<string, Promise<HairLocks>>();
+  private beard: FigureBeard | null = null;
+  private readonly grownBeards = new Map<string, Beard>();
   private readonly urlOf: (name: string) => string;
   private readonly textures: FigureTextures;
   private readonly parts = new Map<string, FigurePart>();
@@ -527,7 +545,8 @@ export class CharacterFigure {
       this.parts.set(id, this.makePart(item));
       added = true;
     }
-    if (changed || added) this.place(reshaped || added || !previous);
+    const bearded = this.wearBeard(recipe);
+    if (changed || added || bearded) this.place(reshaped || added || bearded || !previous);
 
     // The body under clothes is not drawn.
     const hiddenKey = worn.join('|');
@@ -539,6 +558,30 @@ export class CharacterFigure {
     this.paintMaterials(recipe);
   }
 
+  /** Puts on the recipe's beard or takes the last one off, saying whether either was done. */
+  private wearBeard(recipe: CharacterRecipe): boolean {
+    const style = BEARDS.find(({ id }) => id === recipe.beard);
+    const coiled = growsInCoils(recipe.hair);
+    const key = style ? `${style.id}${coiled ? ' coiled' : ''}` : '';
+    if ((this.beard?.key ?? '') === key) return false;
+    if (this.beard) {
+      this.lifted.remove(this.beard.locks.mesh);
+      this.beard.locks.dispose();
+    }
+    if (!style) {
+      if (this.beard) disposeHairPaint(this.beard.paint);
+      this.beard = null;
+      return true;
+    }
+    const grown = this.grownBeards.get(key) ?? growBeard(this.kit, style, coiled);
+    this.grownBeards.set(key, grown);
+    const paint = this.beard?.paint ?? newHairPaint();
+    this.beard = { key, grown, paint, locks: new LocksMesh('Beard', grown, paint, BEARD_ROUGHNESS, 3.2) };
+    for (const material of this.beard.locks.materials) material.specularIntensity = BEARD_SPECULAR;
+    this.lifted.add(this.beard.locks.mesh);
+    return true;
+  }
+
   /** Stands the character on the floor; `refit` first places the body and fits every add-on again. */
   private place(refit: boolean): void {
     if (refit) {
@@ -547,8 +590,10 @@ export class CharacterFigure {
       for (const part of this.parts.values()) {
         fitItem(part.item, this.shown, part.positions, this.shaper.positions);
         part.surface.update(part.positions);
-        part.locks?.place(part.item.surface, part.positions, part.surface.normals);
+        placeLocks(part);
       }
+      const { beard } = this;
+      beard?.locks.place((into) => placeBeard(beard.grown, this.kit.body, this.shown, this.body.normals, into));
     }
     // Stand the lowest point of the body or anything worn on the floor.
     let lowest = Infinity;
@@ -569,6 +614,7 @@ export class CharacterFigure {
       part.mesh.visible = partPictures(part.item).every((name) => this.textures.settled(name))
         && (!part.hair || (part.locks !== null && [part.hair, this.tufts].every(({ painted }) => painted.size === HAIR_PICTURES.length)));
     }
+    if (this.beard) this.beard.locks.mesh.visible = this.beard.paint.painted.size === HAIR_PICTURES.length;
     this.onChange();
   }
 
@@ -586,7 +632,12 @@ export class CharacterFigure {
         const look = skinLook(this.kit, this.recipe);
         const { hairColour } = this.recipe;
         const hair = this.hairToPaint(hairColour);
-        const tuft = [...this.parts.values()].some((part) => part.hair) ? unpainted(this.tufts, hairColour) : undefined;
+        // What the hair's locks and the beard are made of, each in its own colour.
+        const tufts = [
+          ...([...this.parts.values()].some((part) => part.hair) ? [{ paint: this.tufts, colour: hairColour, kind: 'paintTufts' as const }] : []),
+          ...(this.beard ? [{ paint: this.beard.paint, colour: look.beardColour, kind: 'paintWhiskers' as const }] : []),
+        ];
+        const tuft = tufts.find(({ paint, colour }) => unpainted(paint, colour));
         const picture = SKIN_PICTURES.find((candidate) => this.painted.get(candidate) !== skinPictureKey(look, candidate));
         if (this.painted.get('eyes') !== eyesKey) {
           takePicture(this.eyes, this.painter.paintEyes(eyes));
@@ -600,8 +651,9 @@ export class CharacterFigure {
             hair.paint.painted.set(hair.picture, hairColour);
           }
         } else if (tuft) {
-          takePicture(this.tufts.textures[tuft], this.painter.paintTufts(tuft, hairColour));
-          this.tufts.painted.set(tuft, hairColour);
+          const next = unpainted(tuft.paint, tuft.colour)!;
+          takePicture(tuft.paint.textures[next], this.painter[tuft.kind](next, tuft.colour));
+          tuft.paint.painted.set(next, tuft.colour);
         } else if (picture) {
           await this.painter.prepare(look);
           if (this.disposed) return;
@@ -636,8 +688,9 @@ export class CharacterFigure {
     }
     const locks = await growing;
     if (this.disposed || this.parts.get(item.id) !== part) return;
-    part.locks = new LocksMesh(item, locks, this.tufts);
-    part.locks.place(item.surface, part.positions, part.surface.normals);
+    part.grown = locks;
+    part.locks = new LocksMesh(`${item.label} locks`, locks, this.tufts, roughnessOf(item), 3.5 + item.depth / 1000);
+    placeLocks(part);
     part.mesh.add(part.locks.mesh);
     if (this.recipe) this.paintMaterials(this.recipe);
   }
@@ -655,7 +708,7 @@ export class CharacterFigure {
     const base = { metalness: 0, roughness: roughnessOf(item) };
     const hair = look.strands ? newHairPaint() : null;
     const material = hair
-      ? hairMaterial(item, hair)
+      ? hairMaterial(roughnessOf(item), hair)
       : item.kind === 'eyes'
         ? new THREE.MeshPhysicalMaterial({ ...base, map: this.eyes, clearcoat: EYES.coat, clearcoatRoughness: EYES.coatRoughness })
         : new THREE.MeshStandardMaterial(base);
@@ -685,7 +738,7 @@ export class CharacterFigure {
       fringe = softEdge(mesh, material, 3 + item.depth / 1000);
     }
     this.lifted.add(mesh);
-    const part: FigurePart = { item, surface, positions: new Float32Array(item.vertexCount * 3), material, mesh, fringe, hair, locks: null };
+    const part: FigurePart = { item, surface, positions: new Float32Array(item.vertexCount * 3), material, mesh, fringe, hair, locks: null, grown: null };
     if (hair) this.attempt(this.growLocks(part));
     return part;
   }
@@ -694,15 +747,12 @@ export class CharacterFigure {
     for (const part of this.parts.values()) {
       const { kind } = part.item;
       const materials = [part.material, ...(part.fringe ? [part.fringe.material as THREE.MeshStandardMaterial] : []), ...(part.locks?.materials ?? [])];
-      if (kind === 'hair') {
-        const colour = linearColour(recipe.hairColour);
-        for (const material of materials) {
-          if (material instanceof THREE.MeshPhysicalMaterial) material.specularColor.setRGB(...hairHighlight([colour.r, colour.g, colour.b]));
-        }
-      } else if (kind === 'eyebrows' || kind === 'eyelashes') {
-        for (const material of materials) material.color.copy(linearColour(recipe.hairColour));
+      if (kind === 'hair') tintHighlight(materials, recipe.hairColour);
+      else if (kind === 'eyebrows' || kind === 'eyelashes') {
+        for (const material of materials) material.color.copy(linearColour(recipe.browColour ?? recipe.hairColour));
       }
     }
+    if (this.beard) tintHighlight(this.beard.locks.materials, recipe.beardColour ?? recipe.hairColour);
     this.changed();
     this.attempt(this.paint());
   }
@@ -759,6 +809,10 @@ export class CharacterFigure {
     this.body.dispose();
     for (const part of SKIN_PARTS) this.skins[part].dispose();
     disposeHairPaint(this.tufts);
+    if (this.beard) {
+      this.beard.locks.dispose();
+      disposeHairPaint(this.beard.paint);
+    }
     this.eyes.dispose();
     (this.eyes.image as ImageBitmap | null)?.close();
     this.textures.dispose();

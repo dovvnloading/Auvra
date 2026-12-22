@@ -1,3 +1,4 @@
+import { scarStrokes } from './detail';
 import type { CharacterKit } from './kit';
 import type { CharacterRecipe } from './recipe';
 
@@ -18,6 +19,21 @@ export interface SkinLook {
   roots: number;
   /** How much blood shows in the cheeks, nose and ears. */
   flush: number;
+  freckles: number;
+  moles: number;
+  arrangement: number;
+  gloss: number;
+  eyeliner: number;
+  /** How much stubble there is, and the beard over it, if any (one of BEARDS). */
+  stubble: number;
+  beard: string | null;
+  beardColour: string;
+  /** Make-up's colours, as #rrggbb, and how much of each. */
+  lipstick: [string, number];
+  eyeshadow: [string, number];
+  blush: [string, number];
+  /** Scars' strokes, as scarStrokes gives them. */
+  scars: number[];
 }
 
 export interface EyeLook {
@@ -37,7 +53,7 @@ const oldShare = (recipe: CharacterRecipe): number => share(recipe.macros.age * 
  */
 export const skinLayers = (kit: CharacterKit, recipe: CharacterRecipe): [string, number][] => {
   const dark = share(recipe.skinTone);
-  const old = oldShare(recipe);
+  const old = Math.max(oldShare(recipe), share(recipe.skin.lines));
   const male = share(recipe.macros.gender);
   const layers: [string, number][] = [];
   for (const [tone, toneShare] of [['light', 1 - dark], ['dark', dark]] as const) {
@@ -59,10 +75,22 @@ const ROOTS_SHAVEN = 0.45;
 export const skinLook = (kit: CharacterKit, recipe: CharacterRecipe): SkinLook => ({
   layers: skinLayers(kit, recipe),
   tone: share(recipe.skinTone),
-  old: oldShare(recipe),
+  old: Math.max(oldShare(recipe), share(recipe.skin.lines)),
   hairColour: recipe.hairColour,
   roots: recipe.hair ? ROOTS_UNDER_HAIR : ROOTS_SHAVEN,
-  flush: 0.4,
+  flush: recipe.skin.redness,
+  freckles: recipe.skin.freckles,
+  moles: recipe.skin.moles,
+  arrangement: recipe.skin.arrangement,
+  gloss: recipe.skin.gloss,
+  eyeliner: recipe.skin.eyeliner,
+  stubble: recipe.skin.stubble,
+  beard: recipe.beard,
+  beardColour: recipe.beardColour ?? recipe.hairColour,
+  lipstick: [recipe.makeup.lipstick, recipe.skin.lipstick],
+  eyeshadow: [recipe.makeup.eyeshadow, recipe.skin.eyeshadow],
+  blush: [recipe.makeup.blush, recipe.skin.blush],
+  scars: scarStrokes(recipe.scars),
 });
 
 export const eyeLook = (recipe: CharacterRecipe): EyeLook => ({ eyeColour: recipe.eyeColour, old: oldShare(recipe) });

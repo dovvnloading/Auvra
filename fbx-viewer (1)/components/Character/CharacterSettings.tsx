@@ -8,6 +8,7 @@ import type { CharacterKit, KitItemKind, KitItemSlot, KitSlider } from '../../ut
 import type { CharacterRecipe, RecipeItemKey } from '../../utils/character/recipe';
 import { EYE_COLOURS, irisColours } from '../../utils/character/skin';
 import { ItemPicker, SettingGroup, SettingRow, type PickerChoice } from './controls';
+import { FacialHair, FollowingColour, MakeupGroup, ScarGroup, SkinGroup } from './LookSettings';
 import { DETAIL_GROUPS, SLIDER_ORDER, SLIDER_WORDS, type DetailPage } from './sliderWords';
 
 export type SettingsPage = 'people' | 'body' | 'face' | 'hair' | 'clothes';
@@ -301,10 +302,17 @@ export const CharacterSettings: React.FC<CharacterSettingsProps> = ({ kit, recip
         </Section>
         <Section title="Brows">
           <ItemPicker label="Brows" choices={choices('eyebrows')} value={recipe.brows} onChange={(id) => setItem('brows', id)} columns={4} />
+          <div className="mt-2">
+            <FollowingColour label="Brow and lash colour" value={recipe.browColour} hair={recipe.hairColour} onChange={(browColour) => onChange({ ...recipe, browColour })} />
+          </div>
         </Section>
         <Section title="Lashes">
           <ItemPicker label="Lashes" choices={choices('eyelashes')} value={recipe.lashes} onChange={(id) => setItem('lashes', id)} columns={4} />
         </Section>
+        <h3 className="px-3 pb-1.5 pt-3 text-2xs font-medium text-ink-3">Skin and make-up</h3>
+        <SkinGroup recipe={recipe} onChange={onChange} open={openGroups.has('skin')} onToggle={() => toggleGroup('skin')} />
+        <MakeupGroup recipe={recipe} onChange={onChange} open={openGroups.has('makeup')} onToggle={() => toggleGroup('makeup')} />
+        <ScarGroup recipe={recipe} onChange={onChange} open={openGroups.has('scars')} onToggle={() => toggleGroup('scars')} />
         <h3 className="px-3 pb-1.5 pt-3 text-2xs font-medium text-ink-3">Shape</h3>
         {shapeGroups('face')}
         <SettingGroup label="Face movements" open={openGroups.has('movements')} onToggle={() => toggleGroup('movements')} changed={0} onReset={() => undefined}>
@@ -365,8 +373,9 @@ export const CharacterSettings: React.FC<CharacterSettingsProps> = ({ kit, recip
               );
             })}
           </div>
-          <p className="mt-2 text-2xs leading-4 text-ink-3">The brows and lashes take this colour too.</p>
+          <p className="mt-2 text-2xs leading-4 text-ink-3">Brows, lashes and facial hair follow it until you give them their own.</p>
         </Section>
+        <FacialHair recipe={recipe} onChange={onChange} />
       </>
     );
   }

@@ -1,5 +1,6 @@
 import { ageInYears, ageSetting, isOneWay, type BodyMacros } from './body';
 import type { CharacterKit, KitItemKind, KitItemSlot } from './kit';
+import { MAKEUP_COLOURS, PLAIN_SKIN, SCARS } from './detail';
 import type { CharacterRecipe } from './recipe';
 
 /**
@@ -118,6 +119,19 @@ const BROWS: Readonly<Record<'female' | 'male', readonly string[]>> = {
   male: ['brows-1', 'brows-4', 'brows-6', 'brows-9', 'brows-10', 'brows-11'],
 };
 
+/** Beards by how common they are on men who have one. */
+const BEARDS_WORN: readonly (readonly [string, number])[] = [
+  ['scruff', 5], ['short', 6], ['full', 3], ['goatee', 2], ['moustache', 1.2], ['long', 0.4], ['chinstrap', 0.3], ['chops', 0.2],
+];
+/** Lipstick, eyeshadow and blush that go together. */
+const MAKEUP_SETS: readonly (readonly [string, string, string])[] = [
+  ['#a02c3a', '#6e4638', '#c9605c'], ['#b3564f', '#8a6248', '#cf7a68'], ['#7c2434', '#4c3440', '#b0525c'], ['#c4686c', '#9a7462', '#d98880'], ['#8c3b34', '#5a4034', '#b8604c'],
+];
+
+const DEEP_MAKEUP_SETS: typeof MAKEUP_SETS = [
+  ['#7c2434', '#4c3440', '#b0525c'], ['#8c3b34', '#5a4034', '#b8604c'], ['#a02c3a', '#6a3a26', '#c0564c'], ['#6a2c30', '#7a5230', '#a84c44'],
+];
+
 /** Rolls a new character out of `recipe`. */
 export const rollRecipe = (kit: CharacterKit, recipe: CharacterRecipe, { part, range, body, random = Math.random }: RollOptions): CharacterRecipe => {
   const strength = 0.35 + 1.15 * range;
@@ -138,7 +152,7 @@ export const rollRecipe = (kit: CharacterKit, recipe: CharacterRecipe, { part, r
   const oneOf = <T,>(choices: readonly T[]): T => choices[Math.floor(random() * choices.length)];
   const share = (value: number, low = 0, high = 1): number => Math.round(Math.min(high, Math.max(low, value)) * 1000) / 1000;
 
-  const next: CharacterRecipe = { ...recipe, macros: { ...recipe.macros }, details: { ...recipe.details } };
+  const next: CharacterRecipe = { ...recipe, macros: { ...recipe.macros }, details: { ...recipe.details }, skin: { ...recipe.skin } };
   const whole = part === 'person';
 
   if (whole) {
@@ -187,6 +201,7 @@ export const rollRecipe = (kit: CharacterKit, recipe: CharacterRecipe, { part, r
     next.brows = oneOf(BROWS[kind]);
     next.lashes = kind === 'male' ? 'lashes-1' : oneOf(['lashes-1', 'lashes-2', 'lashes-3']);
   }
+  const grown = ageInYears(macros.age) >= 18;
 
   if (whole || part === 'hair') {
     const total = ANCESTRIES.reduce((sum, ancestry) => sum + macros[ancestry], 0) || 1;
@@ -199,7 +214,32 @@ export const rollRecipe = (kit: CharacterKit, recipe: CharacterRecipe, { part, r
     const years = ageInYears(macros.age);
     next.hairColour = random() < (years - 42) / 28 ? GREY_HAIR[Math.min(2, Math.floor(random() * Math.max(1, (years - 45) / 11)))] : pick(Object.entries(COLOURS[from].hair));
     const coiled = macros.african / total > 0.5;
+    next.browColour = null;
+    next.beardColour = null;
+    const bearded = kind === 'male' && grown;
+    next.beard = bearded && random() < 0.42 ? pick(BEARDS_WORN) : null;
+    next.skin.stubble = bearded ? share(next.beard ? between(0.1, 0.5) : random() < 0.55 ? between(0.2, 0.8) : 0.12) : 0;
     next.hair = pick(HAIR_STYLES[kind].map(([style, common]) => [style, style === 'hair-short-afro' && coiled ? common * 8 : common] as const));
+  }
+
+  if (whole || part === 'face') {
+    // Freckles come with fair skin, and with red hair above all.
+    const fair = Math.max(0, 1 - next.skinTone / 0.45);
+    const freckled = random() < fair * (next.hairColour === '#9a4a24' || next.hairColour === '#6b3a22' ? 0.95 : 0.4);
+    Object.assign(next.skin, {
+      freckles: freckled ? share(between(0.2, 0.9)) : 0,
+      moles: share(about(0.14, 0.1)),
+      arrangement: share(random()),
+      redness: share(about(PLAIN_SKIN.redness, 0.12)),
+      lines: share(about(0, 0.08 * strength)),
+    });
+    next.scars = grown && random() < 0.05 + 0.08 * range ? [oneOf(SCARS).id] : [];
+    const madeUp = kind === 'female' && grown && random() < 0.6;
+    const some = (chance: number, low: number, high: number) => (madeUp && random() < chance ? share(between(low, high)) : 0);
+    Object.assign(next.skin, { lipstick: some(0.8, 0.25, 0.8), gloss: some(0.4, 0.2, 0.7), blush: some(0.7, 0.15, 0.5), eyeshadow: some(0.65, 0.2, 0.6), eyeliner: some(0.6, 0.3, 0.8) });
+    // Pale pinks look like chalk on dark skin.
+    const [lipstick, eyeshadow, blush] = oneOf(next.skinTone > 0.55 ? DEEP_MAKEUP_SETS : MAKEUP_SETS);
+    next.makeup = madeUp ? { lipstick, eyeshadow, blush } : { ...MAKEUP_COLOURS };
   }
 
   if (whole || part === 'clothes') {

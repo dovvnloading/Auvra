@@ -1,4 +1,6 @@
 import { DEFAULT_MACROS, isOneWay, type BodyMacros } from './body';
+import { CLOTH_PARTS, CLOTH_PATTERNS, PLAIN_CLOTH, isUndyed, type ClothLook, type ClothPart } from './clothLook';
+import { BEARDS, MAKEUP_COLOURS, PLAIN_SKIN, SCARS, type MakeupColours, type SkinDetails } from './detail';
 import type { CharacterKit, KitItemKind, KitItemSlot } from './kit';
 import { isEyeColour } from './skin';
 
@@ -23,6 +25,19 @@ export interface CharacterRecipe {
   outfit: string | null;
   shoes: string | null;
   hat: string | null;
+  /** Freckles, stubble, make-up and the like: how much of each. */
+  skin: SkinDetails;
+  makeup: MakeupColours;
+  /** Which of SCARS. */
+  scars: string[];
+  /** One of BEARDS, or none. */
+  beard: string | null;
+  /** As #rrggbb, or null for the hair's own. */
+  beardColour: string | null;
+  /** The same for the brows and lashes. */
+  browColour: string | null;
+  /** The parts of the clothes that are not as the kit has them. */
+  cloth: Partial<Record<ClothPart, ClothLook>>;
 }
 
 export const RECIPE_VERSION = 1;
@@ -56,6 +71,13 @@ export const startingRecipe = (body: 'female' | 'male'): CharacterRecipe => ({
   outfit: body === 'female' ? 'clothes-fitted-tee-jeans' : 'clothes-white-tee-jeans',
   shoes: 'clothes-white-trainers',
   hat: null,
+  skin: { ...PLAIN_SKIN },
+  makeup: { ...MAKEUP_COLOURS },
+  scars: [],
+  beard: null,
+  beardColour: null,
+  browColour: null,
+  cloth: {},
 });
 
 const clamp = (value: unknown, low: number, high: number, fallback: number): number => (
@@ -63,6 +85,22 @@ const clamp = (value: unknown, low: number, high: number, fallback: number): num
 );
 
 const HEX_COLOUR = /^#[0-9a-f]{6}$/i;
+const colourOr = <T,>(value: unknown, fallback: T): string | T => (typeof value === 'string' && HEX_COLOUR.test(value) ? value.toLowerCase() : fallback);
+const recordOf = (value: unknown): Record<string, unknown> => (value && typeof value === 'object' ? value : {}) as Record<string, unknown>;
+
+const readCloth = (stored: unknown): CharacterRecipe['cloth'] => {
+  const cloth: CharacterRecipe['cloth'] = {};
+  for (const part of CLOTH_PARTS) {
+    const { colour, pattern, second } = recordOf(recordOf(stored)[part]);
+    const look: ClothLook = {
+      colour: colourOr(colour, null),
+      pattern: CLOTH_PATTERNS.find(({ id }) => id === pattern)?.id ?? 'plain',
+      second: colourOr(second, PLAIN_CLOTH.second),
+    };
+    if (!isUndyed(look)) cloth[part] = look;
+  }
+  return cloth;
+};
 
 /**
  * A recipe as this kit can make it, from what was stored (perhaps by another version): settings
@@ -94,13 +132,20 @@ export const readRecipe = (kit: CharacterKit, stored: unknown): CharacterRecipe 
     details,
     skinTone: clamp(source.skinTone, 0, 1, fallback.skinTone),
     eyeColour,
-    hairColour: typeof source.hairColour === 'string' && HEX_COLOUR.test(source.hairColour) ? source.hairColour.toLowerCase() : fallback.hairColour,
+    hairColour: colourOr(source.hairColour, fallback.hairColour),
     hair: itemOf('hair'),
     brows: itemOf('brows'),
     lashes: itemOf('lashes'),
     outfit: itemOf('outfit'),
     shoes: itemOf('shoes'),
     hat: itemOf('hat'),
+    skin: Object.fromEntries((Object.keys(PLAIN_SKIN) as (keyof SkinDetails)[]).map((key) => [key, clamp(recordOf(source.skin)[key], 0, 1, PLAIN_SKIN[key])])) as unknown as SkinDetails,
+    makeup: Object.fromEntries((Object.keys(MAKEUP_COLOURS) as (keyof MakeupColours)[]).map((key) => [key, colourOr(recordOf(source.makeup)[key], MAKEUP_COLOURS[key])])) as unknown as MakeupColours,
+    scars: Array.isArray(source.scars) ? SCARS.map(({ id }) => id).filter((id) => (source.scars as unknown[]).includes(id)) : [],
+    beard: BEARDS.find(({ id }) => id === source.beard)?.id ?? null,
+    beardColour: colourOr(source.beardColour, null),
+    browColour: colourOr(source.browColour, null),
+    cloth: readCloth(source.cloth),
   };
 };
 
@@ -110,11 +155,18 @@ export const wornItemIds = (recipe: CharacterRecipe): string[] => [
   ...[recipe.brows, recipe.lashes, recipe.hair, recipe.outfit, recipe.shoes, recipe.hat].filter((id): id is string => !!id),
 ];
 
+const sameCloth = (a: ClothLook = PLAIN_CLOTH, b: ClothLook = PLAIN_CLOTH): boolean =>
+  a.colour === b.colour && a.pattern === b.pattern && (a.pattern === 'plain' || a.second === b.second);
+
 /** The settings two recipes differ in, by name. */
 export const changedSettings = (a: CharacterRecipe, b: CharacterRecipe): string[] => [
   ...(Object.keys(DEFAULT_MACROS) as (keyof BodyMacros)[]).filter((key) => a.macros[key] !== b.macros[key]),
   ...[...new Set([...Object.keys(a.details), ...Object.keys(b.details)])].filter((id) => (a.details[id] ?? 0) !== (b.details[id] ?? 0)).sort(),
-  ...(['skinTone', 'eyeColour', 'hairColour', ...Object.keys(RECIPE_ITEM_KINDS) as RecipeItemKey[]] as const).filter((key) => a[key] !== b[key]),
+  ...(['skinTone', 'eyeColour', 'hairColour', 'beard', 'beardColour', 'browColour', ...Object.keys(RECIPE_ITEM_KINDS) as RecipeItemKey[]] as const).filter((key) => a[key] !== b[key]),
+  ...(Object.keys(PLAIN_SKIN) as (keyof SkinDetails)[]).filter((key) => a.skin[key] !== b.skin[key]).map((key) => `skin ${key}`),
+  ...(Object.keys(MAKEUP_COLOURS) as (keyof MakeupColours)[]).filter((key) => a.makeup[key] !== b.makeup[key]).map((key) => `makeup ${key}`),
+  ...(a.scars.join() === b.scars.join() ? [] : ['scars']),
+  ...CLOTH_PARTS.filter((part) => !sameCloth(a.cloth[part], b.cloth[part])).map((part) => `cloth ${part}`),
 ];
 
 /** Whether two recipes make the same character. */
