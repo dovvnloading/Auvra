@@ -6,6 +6,7 @@ import { CLOTH_PATTERNS, GARMENTS, PLAIN_CLOTH, isUndyed, type ClothLook, type C
 import { BEARDS, MOST_STROKES, STUBBLE_PARTS, beardParts } from './detail';
 import { TUFTS } from './hairLocks';
 import type { CharacterKit, KitItem } from './kit';
+import { MOST_HOLES } from './piercedSkin';
 import { irisColours, type EyeLook, type SkinLook } from './skin';
 import { EYE_MIDDLES, IRIS_SIZE } from './surface';
 import { TEETH, type TeethLook } from './teeth';
@@ -39,7 +40,7 @@ export const SKIN_WINDOWS: Readonly<Record<SkinPart, readonly [number, number, n
 const PICTURE_SIZES: Readonly<Record<SkinPicture, number>> = { colour: 2048, normal: 2048, surface: 1024 };
 const EYES_SIZE = 1024;
 /** The lists handed to a shader whose entries are four numbers each; every other list's are two. */
-const LISTS_OF_FOUR: ReadonlySet<string> = new Set(['strokes', 'ageEnds', 'ageForms', 'toothWork', 'toothOwn', 'gemColours']);
+const LISTS_OF_FOUR: ReadonlySet<string> = new Set(['strokes', 'holes', 'holeKinds', 'ageEnds', 'ageForms', 'toothWork', 'toothOwn', 'toothTint', 'gemColours']);
 const HAIR_SIZE = 2048;
 const TUFTS_SIZE = 1024;
 /** Larger than the stored pictures of clothes, so that a pattern printed on one is sharp. */
@@ -243,7 +244,7 @@ const layersKey = (layers: readonly [string, number][]): string => layers.map(([
 
 /** What each skin picture is painted from: a picture whose key has not changed is not painted again. */
 export const skinPictureKey = (look: SkinLook, picture: SkinPicture): string => {
-  const relief = `${layersKey(look.layers)}/${look.old.toFixed(3)}/${look.moles.toFixed(3)}/${look.arrangement}/${look.scars.join()}`;
+  const relief = `${layersKey(look.layers)}/${look.old.toFixed(3)}/${look.moles.toFixed(3)}/${look.arrangement}/${look.scars.join()}/${look.holes.map((value) => Math.round(value * 1e4)).join()}`;
   if (picture === 'normal') return `${relief}/${look.gloss.toFixed(3)}`;
   if (picture === 'surface') return `${relief}/${look.gloss.toFixed(3)}/${look.stubble}/${look.beard}`;
   const { hairColour, roots, flush, freckles, eyeliner, stubble, beard, beardColour, lipstick, eyeshadow, blush } = look;
@@ -355,13 +356,19 @@ export class SkinPainter {
       widths.set(look.scars.slice(at * 6 + 4, at * 6 + 6), at * 2);
     }
     const marks = { moles: look.moles, arrangement: look.arrangement, strokes, widths, strokeCount: look.scars.length / 6 };
+    const [holes, holeKinds] = [new Float32Array(MOST_HOLES * 4), new Float32Array(MOST_HOLES * 4)];
+    for (let at = 0; at * 8 < look.holes.length; at += 1) {
+      holes.set(look.holes.slice(at * 8, at * 8 + 4), at * 4);
+      holeKinds.set(look.holes.slice(at * 8 + 4, at * 8 + 8), at * 4);
+    }
+    const pierced = { holes, holeKinds, holeCount: look.holes.length / 8 };
     const reliefKey = skinPictureKey(look, 'normal');
     if (picture === 'colour' ? !relief.key : relief.key !== reliefKey) {
       const size = PICTURE_SIZES.normal;
       bench.into(relief.texture, size);
       bench.use(FILL_VERTEX, SPARE_FRAGMENT, { skin: bench.mixed, plain: [0, 0.55, 0, 0], usesSkin: 0, window, rows: 1 });
       bench.fill();
-      bench.drawBody(RELIEF_FRAGMENT, size, { skin: bench.mixed, old: look.old, gloss: look.gloss, ...marks, ageEnds: AGE_ENDS, ageForms: AGE_FORMS, window, rows: 1 });
+      bench.drawBody(RELIEF_FRAGMENT, size, { skin: bench.mixed, old: look.old, gloss: look.gloss, ...marks, ...pierced, ageEnds: AGE_ENDS, ageForms: AGE_FORMS, window, rows: 1 });
       relief.key = reliefKey;
     }
     const size = PICTURE_SIZES[picture];
@@ -376,11 +383,11 @@ export class SkinPainter {
       bench.drawBody(COLOUR_FRAGMENT, size, {
         skin: bench.mixed, relief: relief.texture, window, rows: -1,
         hairColour: linear(look.hairColour), roots: look.roots, tone: look.tone, flush: look.flush,
-        freckles: look.freckles, ...marks, beardColour: linear(look.beardColour), ...growth, eyeliner: look.eyeliner,
+        freckles: look.freckles, ...marks, ...pierced, beardColour: linear(look.beardColour), ...growth, eyeliner: look.eyeliner,
         lipstick: madeUp(look.lipstick), eyeshadow: madeUp(look.eyeshadow), blush: madeUp(look.blush),
       });
     } else {
-      bench.drawBody(picture === 'normal' ? NORMAL_FRAGMENT : SURFACE_FRAGMENT, size, { relief: relief.texture, window, rows: -1, ...(picture === 'surface' ? growth : {}) });
+      bench.drawBody(picture === 'normal' ? NORMAL_FRAGMENT : SURFACE_FRAGMENT, size, { relief: relief.texture, window, rows: -1, ...(picture === 'surface' ? { ...growth, ...pierced } : {}) });
     }
     return canvas;
   }
@@ -411,7 +418,7 @@ export class SkinPainter {
     }
     const { flat, gumLines } = bench.teeth;
     const window = SKIN_WINDOWS.body;
-    const whole = (values: Values) => [{ start: 0, count: flat.count, values: { ...teethValues(look, gumLines), seed: look.seed % 97, window, ...values } }];
+    const whole = (values: Values) => [{ start: 0, count: flat.count, values: { ...teethValues(look, gumLines), seed: look.seed % 97, stains: look.stains, window, ...values } }];
     let relief: WebGLTexture | null = null;
     if (picture === 'normal') {
       relief = bench.texture(gl.RGBA16F, PICTURE_SIZES.normal, false);
@@ -423,14 +430,16 @@ export class SkinPainter {
     const size = PICTURE_SIZES[picture];
     const canvas = this.sized(bench, size);
     const gems = new Float32Array(TEETH.length * 4);
+    const toothTint = new Float32Array(TEETH.length * 4);
     TEETH.forEach(({ id }, at) => {
-      const gem = look.care[id]?.gem;
+      const { gem, colour } = look.care[id] ?? {};
       if (gem) gems.set([...linear(gem.colour), 1], at * 4);
+      if (colour) toothTint.set([...linear(colour), 1], at * 4);
     });
     const gumColour = linear(look.gums);
     bench.use(FILL_VERTEX, SWATCHES_FRAGMENT, { kind: SKIN_PICTURES.indexOf(picture), gumColour, bandColour: linear(look.braces ?? '#808080'), gemColours: gems, window, rows: -1 });
     bench.fill();
-    if (picture === 'colour') bench.drawFlat(flat, TEETH_COLOUR_FRAGMENT, size, whole({ rows: -1, enamelColour: linear(look.colour), gumColour, stains: look.stains }));
+    if (picture === 'colour') bench.drawFlat(flat, TEETH_COLOUR_FRAGMENT, size, whole({ rows: -1, enamelColour: linear(look.colour), gumColour, toothTint }));
     else if (relief) bench.drawFlat(flat, TEETH_NORMAL_FRAGMENT, size, whole({ rows: -1, relief }));
     else bench.drawFlat(flat, TEETH_SURFACE_FRAGMENT, size, whole({ rows: -1 }));
     if (relief) gl.deleteTexture(relief);

@@ -1,15 +1,17 @@
 import { fitItem } from './fit';
+import { GUM_COLUMNS, GUM_ROWS, GUM_ROW_DEPTHS, GUM_VERTICES, TOOTH_COLUMNS, gumTriangles, shapeGums, type StandingTooth } from './gums';
 import type { CharacterKit, KitItem } from './kit';
 import { isUpperJaw } from './mouth';
-import { wornItemIds, type CharacterRecipe } from './recipe';
-import { GEM_CUTS, TEETH, breakOf, toothChance, wornTo, type GemCut, type TeethLook, type ToothCare } from './teeth';
+import { CUT_OUTLINES, Fittings, onSeat, setBox, setStone, setStud, type Seat } from './stones';
+import { GEM_CUTS, PLAIN_TEETH, TEETH, TOOTH_STANDS, breakOf, toothChance, wornTo, type TeethLook, type ToothCare, type ToothStand, type ToothWork } from './teeth';
 import { SLICE_HEIGHTS, shapeOfTooth, type Slice } from './toothShapes';
-import { cross, dot, minus, plus, readAt, unit, type Vector } from './vectors';
+import { cross, dot, meets, minus, plus, readAt, unit, type Vector } from './vectors';
 
 /**
- * Dentistry: makes of the kit's teeth those a character has. Teeth are moved, turned, worn, broken and taken out, and
- * stones and braces are made to sit on them. What comes of it is one add-on like any other, all of it wearing the
- * teeth's own pictures (painted by skinPainter.ts), so it is drawn at once and moves with the jaw by itself.
+ * Dentistry: makes of the kit's teeth those a character has. Teeth are moved, turned, worn, broken and taken out, gums
+ * are made round them as they stand (gums.ts), and stones and braces are made to sit on them. What comes of it is one
+ * add-on like any other, all of it wearing the teeth's own pictures (painted by skinPainter.ts), so it is drawn at once
+ * and moves with the jaw by itself.
  *
  * Lengths are the kit's decimetres.
  */
@@ -17,8 +19,8 @@ import { cross, dot, minus, plus, readAt, unit, type Vector } from './vectors';
 /** The strip at the foot of the teeth's pictures that plain colours are kept in: what stones, bands and metal are made of. */
 export const SWATCHES = { columns: 32, rows: 2, top: 0.9375 } as const;
 /** The first swatches: metals, then the bands. Each tooth's stone has the one its number is past them. */
-export const SWATCH = { gold: 0, silver: 1, rose: 2, steel: 3, band: 4, gems: 8 } as const;
-type Metal = 'gold' | 'silver' | 'rose' | 'steel';
+export const SWATCH = { gold: 0, silver: 1, rose: 2, steel: 3, band: 4, black: 5, gems: 8 } as const;
+type Metal = 'gold' | 'silver' | 'rose' | 'steel' | 'black';
 
 /** A place in a swatch, from 0 to 1 across and down it, in the teeth's pictures. */
 const swatchPlace = (swatch: number, across: number, down: number): [number, number] => [
@@ -29,9 +31,10 @@ const swatchPlace = (swatch: number, across: number, down: number): [number, num
 /** A tooth in the row, as grown. */
 interface GrownTooth {
   vertices: readonly number[];
-  /** How many of them go round it, and in how many rings up its side (see ToothShape). */
+  /** How many of them go round it, in how many rings up its side, and the way each of a ring is (see ToothShape). */
   round: number;
   sides: number;
+  ways: readonly number[];
   /** The middle of its box, at its root's end. */
   middle: Vector;
   /** Along the row away from the middle of the mouth, out towards the lips and cheeks, and the way it bites. */
@@ -44,7 +47,7 @@ interface GrownTooth {
   gumLine: number;
 }
 
-/** A whole set of teeth in their gums: the kit's gums, and teeth of our own shapes (toothShapes.ts) where the kit's were. */
+/** A whole set of teeth in their gums, in shapes of our own (toothShapes.ts, gums.ts), and what the kit has of the mouth's roof and floor. */
 interface Mouthful {
   item: KitItem;
   /** What a length along each axis is scaled by when it is fitted to the kit's own body. */
@@ -52,10 +55,16 @@ interface Mouthful {
   teeth: readonly GrownTooth[];
   vertexCount: number;
   places: Float32Array;
-  /** By vertex: its tooth, by place in TEETH, or -1 for the gums; where on its tooth it is, or on the gums its place in millimetres; and the vertex of the kit's teeth it hangs as. */
+  /** The first vertex of the gums, and by vertex of theirs the place on the kit's jaw they run into, three numbers each. */
+  gumsFrom: number;
+  jaw: Float32Array;
+  /** By corner: how deep below the edge of the gum it is, as GUM_CODES has it; 0 on teeth. */
+  depths: Uint8Array;
+  /** By vertex: its tooth, by place in TEETH, or -1 for the gums; where on its tooth it is, or on the gums its place in millimetres; and the three body vertices it hangs from and its share of each. */
   toothOf: Int8Array;
   on: Float32Array;
-  hangsAs: Uint16Array;
+  hangsFrom: Uint16Array;
+  hangsBy: Float32Array;
   corners: Uint16Array;
   uvs: Float32Array;
   triangles: Uint16Array;
@@ -63,8 +72,26 @@ interface Mouthful {
   faces: readonly (readonly Vector[])[];
 }
 
-/** Where in the pictures the gums go: how the kit's own places are scaled and moved. */
-const GUMS_PATCH = { size: 0.52, left: 0, top: 0.411 } as const;
+/** Where in the pictures the gums of each jaw go: across runs the row of teeth, and down it the way from the cheek over the ridge to the tongue. */
+const GUM_PATCHES = [{ left: 0, top: 0.5, wide: 0.5, high: 0.115 }, { left: 0, top: 0.615, wide: 0.5, high: 0.115 }] as const;
+/** Where the kit's own roof and floor of the mouth go: how the kit's places are scaled and moved. */
+const PALATE_PATCH = { size: 0.235, left: 0, top: 0.6975 } as const;
+
+/** The row at the edge of the other side of the gum, for the cheek's side and the tongue's. */
+const OTHER_RIM: Readonly<Record<0 | 2, number>> = {
+  0: GUM_ROW_DEPTHS.findIndex(({ side, depth }) => side === 2 && depth === 0),
+  2: GUM_ROW_DEPTHS.findIndex(({ side, depth }) => side === 0 && depth === 0),
+};
+
+/** How the painter is told how deep below its edge a gum is: from the first number at the edge to the last this deep and more. */
+export const GUM_CODES = { edge: 128, deep: 255, depth: 0.128 } as const;
+/** The roof of the mouth is firm gum all over, as it is this far below the edge. */
+const FIRM = 0.034;
+/** Evenly by the root of the depth, so that what is by the edge is told finely. */
+const gumCode = (depth: number): number => Math.round(GUM_CODES.edge + (GUM_CODES.deep - GUM_CODES.edge) * Math.sqrt(Math.min(1, depth / GUM_CODES.depth)));
+
+/** Front teeth of the upper row show at least this many times as much as they are wide, from the middle of the mouth back. */
+const LEAST_SHOWN = [1.24, 1.16, 1.24] as const;
 
 /** Where in the pictures each tooth's patch is. The four each side that show most have the upper half to themselves. */
 const patchOf = (tooth: number): { left: number; top: number; wide: number; high: number } => {
@@ -80,26 +107,129 @@ const patchOf = (tooth: number): { left: number; top: number; wide: number; high
 /** The room left round a patch, so that none runs into the next. */
 const PATCH_EDGE = 0.004;
 
-/** Where a line first meets some triangles: how far along it, and which way the triangle faces. */
-const meets = (from: Vector, way: Vector, triangles: Iterable<Vector>, places: ArrayLike<number>): { far: number; facing: Vector } | null => {
-  let nearest: { far: number; facing: Vector } | null = null;
-  for (const triangle of triangles) {
-    const a = readAt(places, triangle[0] * 3);
-    const ab = minus(readAt(places, triangle[1] * 3), a);
-    const ac = minus(readAt(places, triangle[2] * 3), a);
-    const p = cross(way, ac);
-    const size = dot(ab, p);
-    if (Math.abs(size) < 1e-12) continue;
-    const s = minus(from, a);
-    const u = dot(s, p) / size;
-    if (u < 0 || u > 1) continue;
-    const q = cross(s, ab);
-    const v = dot(way, q) / size;
-    if (v < 0 || u + v > 1) continue;
-    const far = dot(ac, q) / size;
-    if (far > 0 && (!nearest || far < nearest.far)) nearest = { far, facing: unit(cross(ab, ac)) };
+/** The gum this near the teeth goes by them alone. */
+const NEAR_TEETH = 0.012;
+/** The kit's jaw is taken up from this deep below the gum's edge. */
+const JAW_FROM = 0.02;
+/** The way each cut through the jaw goes is evened out with this many beside it each way. */
+const CUTS_EVENED = 14;
+/** Past where ours ends, the kit's jaw is followed this much further. */
+const JAW_PAST = 0.16;
+
+/**
+ * The kit's jaw cut through where it is seen from beside a tooth: places from near `from` outwards along `way` and away
+ * from the teeth, joined one to the next.
+ */
+const profileOf = (from: Vector, way: Vector, deeper: Vector, faces: readonly Vector[], places: ArrayLike<number>): Vector[] => {
+  const across: Vector = [way[2], 0, -way[0]];
+  const at = new Map<string, Vector>();
+  const beside = new Map<string, string[]>();
+  const beyond = (vertex: number): boolean => ((places[vertex * 3] - from[0]) * across[0] + (places[vertex * 3 + 2] - from[2]) * across[2] || 1e-9) > 0;
+  for (const face of faces) {
+    // Nearly all of them are wholly to one side of the cut.
+    const side = beyond(face[0]);
+    if (side === beyond(face[1]) && side === beyond(face[2])) continue;
+    const corners = face.map((vertex) => readAt(places, vertex * 3));
+    if (Math.abs(corners[0][0] - from[0]) > 0.4 || Math.abs(corners[0][2] - from[2]) > 0.4) continue;
+    const far = corners.map((corner) => dot(minus(corner, from), across) || 1e-9);
+    const cut: string[] = [];
+    for (let edge = 0; edge < 3; edge += 1) {
+      const next = (edge + 1) % 3;
+      if (far[edge] * far[next] > 0) continue;
+      const key = face[edge] < face[next] ? `${face[edge]} ${face[next]}` : `${face[next]} ${face[edge]}`;
+      at.set(key, plus(corners[edge], minus(corners[next], corners[edge]), far[edge] / (far[edge] - far[next])));
+      cut.push(key);
+    }
+    if (cut.length !== 2) continue;
+    for (const [key, other] of [cut, [cut[1], cut[0]]]) beside.set(key, [...(beside.get(key) ?? []), other]);
   }
-  return nearest;
+  let [start, least] = ['', Infinity];
+  for (const [key, place] of at) {
+    const off = minus(place, from);
+    if (dot(off, way) > -0.03 && dot(off, off) < least) [start, least] = [key, dot(off, off)];
+  }
+  if (!start || least > 0.06 ** 2) return [];
+  const runs = (beside.get(start) ?? []).map((first) => {
+    const seen = new Set([start]);
+    const run = [at.get(start)!];
+    let [key, long]: [string | undefined, number] = [first, 0];
+    while (key && !seen.has(key) && long < 0.4) {
+      seen.add(key);
+      const place = at.get(key)!;
+      long += Math.hypot(...minus(place, run[run.length - 1]));
+      run.push(place);
+      key = (beside.get(key) ?? []).find((other) => !seen.has(other));
+    }
+    return run;
+  });
+  // Of the two ways along it, the one that goes down from the teeth and away.
+  const goes = (run: readonly Vector[]): number => {
+    const place = alongRun(run, 0.03);
+    return dot(minus(place, run[0]), deeper) + 0.5 * dot(minus(place, run[0]), way);
+  };
+  return runs.sort((a, b) => goes(b) - goes(a))[0] ?? [];
+};
+
+/** The four of some vertices nearest to a place, nearest first, and how far off each is. */
+const nearestFour = (vertices: readonly number[], places: ArrayLike<number>, [x, y, z]: Vector): { vertex: number; far: number }[] => {
+  const near: { vertex: number; far: number }[] = [];
+  let most = Infinity;
+  for (const vertex of vertices) {
+    const off = (places[vertex * 3] - x) ** 2 + (places[vertex * 3 + 1] - y) ** 2 + (places[vertex * 3 + 2] - z) ** 2;
+    if (off >= most) continue;
+    let at = near.length;
+    while (at > 0 && near[at - 1].far > off) at -= 1;
+    near.splice(at, 0, { vertex, far: off });
+    if (near.length > 4) near.pop();
+    if (near.length === 4) most = near[3].far;
+  }
+  return near.map(({ vertex, far }) => ({ vertex, far: Math.sqrt(far) }));
+};
+
+/** The place so far along some places joined one to the next; past their end, a little straight on. */
+const alongRun = (run: readonly Vector[], far: number): Vector => {
+  let left = far;
+  for (let at = 1; at < run.length; at += 1) {
+    const step = minus(run[at], run[at - 1]);
+    const long = Math.hypot(...step);
+    if (long >= left && long) return plus(run[at - 1], step, left / long);
+    left -= long;
+  }
+  const last = run[run.length - 1];
+  return run.length > 1 ? plus(last, unit(minus(last, run[run.length - 2])), Math.min(left, 0.02)) : last;
+};
+
+const jawAt = (jaw: Float32Array, vertex: number): Vector | null => (Number.isNaN(jaw[vertex * 3]) ? null : readAt(jaw, vertex * 3));
+
+/** A tooth as the gum round it has to know it, from the places of its vertices and where on it they are. */
+const standingTooth = ({ vertices, round, sides, ways, bite, size, gumLine }: GrownTooth, places: ArrayLike<number>, on: ArrayLike<number>, gone: boolean): StandingTooth => {
+  /** The place up one column of its vertices at a height on it. */
+  const up = (step: number, height: number): Vector => {
+    let ring = 1;
+    while (ring < sides - 1 && on[vertices[ring * round + step] * 3 + 1] < height) ring += 1;
+    const [below, above] = [vertices[(ring - 1) * round + step], vertices[ring * round + step]];
+    const [from, to] = [on[below * 3 + 1], on[above * 3 + 1]];
+    const place = readAt(places, below * 3);
+    return plus(place, minus(readAt(places, above * 3), place), Math.min(1, Math.max(0, (height - from) / (to - from || 1))));
+  };
+  const at = (angle: number, height: number): Vector => {
+    const wanted = ((angle % 360) + 360) % 360;
+    let step = round - 1;
+    while (step > 0 && ways[step] > wanted) step -= 1;
+    const next = (step + 1) % round;
+    const share = (wanted - ways[step]) / ((next ? ways[next] : 360) - ways[step] || 1);
+    const [y, a] = [gumLine + height * (1 - gumLine), up(step, gumLine + height * (1 - gumLine))];
+    return plus(a, minus(up(next, y), a), share);
+  };
+  const middle = [0, 90, 180, 270].reduce<Vector>((sum, angle) => plus(sum, at(angle, 0.1), 0.25), [0, 0, 0]);
+  return {
+    gone, at, shows: (1 - gumLine) * size[1],
+    outward: (angle) => {
+      const along = minus(at(angle + 9, 0.1), at(angle - 9, 0.1));
+      const out = unit(cross([along[0], 0, along[2]], bite));
+      return dot(out, minus(at(angle, 0.1), middle)) < 0 ? [-out[0], 0, -out[2]] : [out[0], 0, out[2]];
+    },
+  };
 };
 
 /** Far enough out from a tooth's middle to be clear of it and its gum. */
@@ -140,7 +270,7 @@ const takeApart = (kit: CharacterKit): Mouthful => {
   const [gums, ...single] = [...pieces.values()].sort((a, b) => b.length - a.length);
   if (single.length !== TEETH.length) throw new Error('The character kit does not have the teeth it should.');
   // Along each side of a jaw teeth run back from the front.
-  const found = single.map((vertices) => ({ vertices, middle: middleOf(vertices), jaw: isUpperJaw(item, vertices[0]) }));
+  const found = single.map((vertices) => ({ vertices, middle: middleOf(vertices), jaw: isUpperJaw(kit, item, vertices[0]) }));
   const rows = TEETH.map(({ upper, left, number }) => found
     .filter(({ middle, jaw }) => jaw === upper && (middle[0] > 0) === left)
     .sort((a, b) => b.middle[2] - a.middle[2])[number - 1]);
@@ -152,25 +282,12 @@ const takeApart = (kit: CharacterKit): Mouthful => {
   const gumFaces: Vector[] = [];
   for (const face of all) (pieceOf[face[0]] < 0 ? gumFaces : kitFaces[pieceOf[face[0]]]).push(face);
 
-  // The gums first, then each tooth.
-  const made = {
-    places: gums.flatMap((vertex) => readAt(places, vertex * 3)), on: gums.flatMap((vertex) => readAt(places, vertex * 3).map((value) => value * 100)),
-    toothOf: gums.map(() => -1), hangsAs: [...gums], corners: [] as number[], uvs: [] as number[], triangles: [] as number[],
+  const made = { places: [] as number[], on: [] as number[], toothOf: [] as number[], hangsFrom: [] as number[], hangsBy: [] as number[], corners: [] as number[], uvs: [] as number[], depths: [] as number[], triangles: [] as number[] };
+  const sharesOf = (vertex: number): Vector => readAt(item.anchorWeights, vertex * 3);
+  const hang = (as: number, shares: Vector = sharesOf(as)) => {
+    made.hangsFrom.push(...readAt(item.anchorVertices, as * 3));
+    made.hangsBy.push(...shares);
   };
-  const gumVertex = new Map(gums.map((vertex, at) => [vertex, at]));
-  const gumCorner = new Map<number, number>();
-  for (const corner of triangles) {
-    const vertex = gumVertex.get(corners[corner]);
-    if (vertex === undefined) continue;
-    let at = gumCorner.get(corner);
-    if (at === undefined) {
-      at = made.corners.length;
-      gumCorner.set(corner, at);
-      made.corners.push(vertex);
-      made.uvs.push(GUMS_PATCH.left + item.surface.uvs[corner * 2] * GUMS_PATCH.size, GUMS_PATCH.top + item.surface.uvs[corner * 2 + 1] * GUMS_PATCH.size);
-    }
-    made.triangles.push(at);
-  }
 
   const faces: Vector[][] = [];
   const teeth = rows.map(({ vertices }, tooth): GrownTooth => {
@@ -207,6 +324,8 @@ const takeApart = (kit: CharacterKit): Mouthful => {
       gumLine = height;
     }
 
+    if (upper && number <= LEAST_SHOWN.length) gumLine = Math.min(gumLine, 1 - (LEAST_SHOWN[number - 1] * 2 * size[0]) / size[1]);
+
     const onKit = (vertex: number): Vector => {
       const from = minus(readAt(places, vertex * 3), root);
       return [dot(from, along) / size[0], dot(from, bite) / size[1], dot(from, out) / size[2]];
@@ -231,13 +350,14 @@ const takeApart = (kit: CharacterKit): Mouthful => {
       const [x, y, z] = readAt(shape.on, at);
       own.push(made.toothOf.length);
       made.toothOf.push(tooth);
-      made.hangsAs.push(vertices[0]);
+      hang(vertices[0]);
       made.on.push(x, y, z);
       made.places.push(...plus(plus(plus(root, along, x * size[0]), bite, y * size[1]), out, z * size[2]));
     }
     const patch = patchOf(tooth);
     shape.corners.forEach((vertex, corner) => {
       made.corners.push(firstVertex + vertex);
+      made.depths.push(0);
       made.uvs.push(patch.left + PATCH_EDGE + shape.uvs[corner * 2] * (patch.wide - 2 * PATCH_EDGE), patch.top + PATCH_EDGE + shape.uvs[corner * 2 + 1] * (patch.high - 2 * PATCH_EDGE));
     });
     // Teeth are mirrored from side to side and jaw to jaw, and which way round a face runs with them.
@@ -250,15 +370,137 @@ const takeApart = (kit: CharacterKit): Mouthful => {
       face.push(turned.map((corner) => firstVertex + shape.corners[corner]) as Vector);
     }
     faces.push(face);
-    return { vertices: own, round: shape.round, sides: shape.sides, middle: root, along, out, bite, size, gumLine };
+    return { vertices: own, round: shape.round, sides: shape.sides, ways: shape.ways, middle: root, along, out, bite, size, gumLine };
   });
+  // The gums round teeth as they grew, and the kit's jaw where they run into it.
+  const grownPlaces = Float32Array.from(made.places);
+  const grownOn = Float32Array.from(made.on);
+  const standing = teeth.map((tooth) => standingTooth(tooth, grownPlaces, grownOn, false));
+  const plain = shapeGums(standing, PLAIN_TEETH, () => null);
+  const gumsFrom = made.toothOf.length;
+  const jaw = new Float32Array(plain.length).fill(Number.NaN);
+  const jawFaces = [true, false].map((upper) => gumFaces.filter(([vertex]) => isUpperJaw(kit, item, vertex) === upper));
+  /** Places on the kit's jaw, with how far past where our gums end each is. */
+  const reached = [[], []] as { place: Vector; past: number }[][];
+  const plainAt = (column: number, row: number): Vector => readAt(plain, (column * GUM_ROWS + row) * 3);
+  // Straight in from the cheek's side to the tongue's; evened out along the row, so that no two cuts through the jaw cross.
+  const inwards = Array.from({ length: GUM_COLUMNS * 2 }, (_, column) => unit(minus(plainAt(column, OTHER_RIM[0]), plainAt(column, OTHER_RIM[2]))));
+  const evenly = inwards.map((_, column) => {
+    const first = column < GUM_COLUMNS ? 0 : GUM_COLUMNS;
+    const sum = inwards.slice(Math.max(first, column - CUTS_EVENED), Math.min(first + GUM_COLUMNS, column + CUTS_EVENED + 1)).reduce<Vector>((total, way) => plus(total, way), [0, 0, 0]);
+    return unit([sum[0], 0, sum[2]]);
+  });
+  for (let column = 0; column < GUM_COLUMNS * 2; column += 1) {
+    const sheet = column < GUM_COLUMNS ? 0 : 1;
+    const deeper: Vector = [0, sheet ? -1 : 1, 0];
+    for (const side of [0, 2] as const) {
+      const depths = GUM_ROW_DEPTHS.flatMap((entry, row) => (entry.side === side ? [{ ...entry, row }] : []));
+      const deepest = Math.max(...depths.map(({ depth }) => depth));
+      const start = depths.reduce((best, entry) => (Math.abs(entry.depth - JAW_FROM) < Math.abs(best.depth - JAW_FROM) ? entry : best));
+      const [x, , z] = evenly[column];
+      const run = profileOf(plainAt(column, start.row), side ? [x, 0, z] : [-x, 0, -z], deeper, jawFaces[sheet], places);
+      if (run.length < 2) continue;
+      for (const { depth, row } of depths) if (depth >= NEAR_TEETH) jaw.set(alongRun(run, Math.max(0, depth - start.depth)), (column * GUM_ROWS + row) * 3);
+      for (let far = 0; far < deepest + JAW_PAST; far += 0.012) reached[sheet].push({ place: alongRun(run, far), past: far + start.depth - deepest });
+    }
+  }
+  const laid = shapeGums(standing, PLAIN_TEETH, (vertex) => jawAt(jaw, vertex));
+  // Its edge goes with the teeth it hugs, and what is deep with the jaw there.
+  const jawVertices = [true, false].map((upper) => gums.filter((vertex) => isUpperJaw(kit, item, vertex) === upper));
+  const rowOf = [true, false].map((upper) => rows.filter((_, tooth) => TEETH[tooth].upper === upper).map(({ vertices }) => sharesOf(vertices[0])));
+  const sharesHere = (sheet: number, column: number, depth: number, place: Vector): Vector => {
+    // The first column rounds off the row; then come those round each tooth, with one between it and the next.
+    const at = Math.min(16 * (TOOTH_COLUMNS + 1) - 2, Math.max(0, column - 1));
+    const tooth = Math.floor(at / (TOOTH_COLUMNS + 1));
+    const own = rowOf[sheet][tooth];
+    const edge = at % (TOOTH_COLUMNS + 1) === TOOTH_COLUMNS ? plus(own, minus(rowOf[sheet][tooth + 1], own), 0.5) : own;
+    if (depth < NEAR_TEETH) return edge;
+    const near = nearestFour(jawVertices[sheet], places, place);
+    const pulls = near.map(({ far }) => 1 / (far + 0.004));
+    const whole = pulls.reduce((sum, pull) => sum + pull, 0);
+    const deep = near.reduce<Vector>((sum, { vertex }, index) => plus(sum, sharesOf(vertex), pulls[index] / whole), [0, 0, 0]);
+    return plus(edge, minus(deep, edge), Math.min(1, (depth - NEAR_TEETH) / 0.05));
+  };
+  // Along the picture runs the row of teeth, as long as it is really; across it, the way over the ridge.
+  const lengths = [0, 1].map((sheet) => {
+    const along = [0];
+    for (let column = 1; column < GUM_COLUMNS; column += 1) {
+      const row = 6;
+      const [a, b] = [column - 1, column].map((at) => readAt(laid, ((sheet * GUM_COLUMNS + at) * GUM_ROWS + row) * 3));
+      along.push(along[column - 1] + Math.hypot(...minus(a, b)));
+    }
+    return along.map((length) => length / along[along.length - 1]);
+  });
+  const down = GUM_ROW_DEPTHS.reduce<number[]>((sum, { depth }, row) => {
+    const step = row === 0 ? 0 : Math.max(0.007, Math.abs(depth - GUM_ROW_DEPTHS[row - 1].depth));
+    return [...sum, (sum[row - 1] ?? 0) + step];
+  }, []);
+  for (let vertex = 0; vertex < laid.length / 3; vertex += 1) {
+    const sheet = vertex < GUM_VERTICES ? 0 : 1;
+    const [column, row] = [Math.floor(vertex / GUM_ROWS) % GUM_COLUMNS, vertex % GUM_ROWS];
+    const { left, top, wide, high } = GUM_PATCHES[sheet];
+    const { depth, side } = GUM_ROW_DEPTHS[row];
+    const place = readAt(laid, vertex * 3);
+    made.places.push(...place);
+    made.on.push(...place.map((value) => value * 100));
+    made.toothOf.push(-1);
+    hang(jawVertices[sheet][0], sharesHere(sheet, column, depth, place));
+    made.corners.push(gumsFrom + vertex);
+    made.uvs.push(left + PATCH_EDGE + lengths[sheet][column] * (wide - 2 * PATCH_EDGE), top + PATCH_EDGE + (down[row] / down[down.length - 1]) * (high - 2 * PATCH_EDGE));
+    made.depths.push(gumCode(sheet === 0 && side === 2 ? Math.min(depth, FIRM) : depth));
+  }
+  const firstOfGums = made.corners.length - laid.length / 3;
+  for (const vertex of gumTriangles()) made.triangles.push(firstOfGums + vertex);
+
+  // Of the kit's own gums, what lies past ours.
+  const past = new Map<number, boolean>();
+  const reachedAt = reached.map((all) => Float64Array.from(all.flatMap(({ place, past: far }) => [...place, far])));
+  const isPast = (vertex: number): boolean => {
+    let known = past.get(vertex);
+    if (known === undefined) {
+      const [x, y, z] = readAt(places, vertex * 3);
+      let [nearest, by] = [Infinity, 0];
+      const all = reachedAt[isUpperJaw(kit, item, vertex) ? 0 : 1];
+      for (let at = 0; at < all.length; at += 4) {
+        const off = (all[at] - x) ** 2 + (all[at + 1] - y) ** 2 + (all[at + 2] - z) ** 2;
+        if (off < nearest) [nearest, by] = [off, all[at + 3]];
+      }
+      known = by > -0.008;
+      past.set(vertex, known);
+    }
+    return known;
+  };
+  const kitVertex = new Map<number, number>();
+  const kitCorner = new Map<number, number>();
+  for (let at = 0; at < triangles.length; at += 3) {
+    const face = [triangles[at], triangles[at + 1], triangles[at + 2]];
+    if (pieceOf[corners[face[0]]] >= 0 || !face.some((corner) => isPast(corners[corner]))) continue;
+    for (const corner of face) {
+      const vertex = corners[corner];
+      if (!kitVertex.has(vertex)) {
+        kitVertex.set(vertex, made.toothOf.length);
+        const place = readAt(places, vertex * 3);
+        made.places.push(...place);
+        made.on.push(...place.map((value) => value * 100));
+        made.toothOf.push(-1);
+        hang(vertex);
+      }
+      if (!kitCorner.has(corner)) {
+        kitCorner.set(corner, made.corners.length);
+        made.corners.push(kitVertex.get(vertex)!);
+        made.uvs.push(PALATE_PATCH.left + item.surface.uvs[corner * 2] * PALATE_PATCH.size, PALATE_PATCH.top + item.surface.uvs[corner * 2 + 1] * PALATE_PATCH.size);
+        made.depths.push(isUpperJaw(kit, item, vertex) ? gumCode(FIRM) : GUM_CODES.deep);
+      }
+      made.triangles.push(kitCorner.get(corner)!);
+    }
+  }
   const scale = [0, 1, 2].map((axis) => {
     const { from, to, length } = item.scales[axis] ?? { from: 0, to: 0, length: 0 };
     return length > 0 ? Math.abs(kit.basePositions[from * 3 + axis] - kit.basePositions[to * 3 + axis]) / length : 1;
   }) as Vector;
   return {
-    item, scale, teeth, faces, vertexCount: made.toothOf.length, places: Float32Array.from(made.places), toothOf: Int8Array.from(made.toothOf), on: Float32Array.from(made.on),
-    hangsAs: Uint16Array.from(made.hangsAs), corners: Uint16Array.from(made.corners), uvs: Float32Array.from(made.uvs), triangles: Uint16Array.from(made.triangles),
+    item, scale, teeth, faces, gumsFrom, jaw, depths: Uint8Array.from(made.depths), vertexCount: made.toothOf.length, places: Float32Array.from(made.places), toothOf: Int8Array.from(made.toothOf), on: Float32Array.from(made.on),
+    hangsFrom: Uint16Array.from(made.hangsFrom), hangsBy: Float32Array.from(made.hangsBy), corners: Uint16Array.from(made.corners), uvs: Float32Array.from(made.uvs), triangles: Uint16Array.from(made.triangles),
   };
 };
 
@@ -278,17 +520,17 @@ export interface TeethToPaint {
   triangles: Uint16Array | Uint32Array;
   /** Where on its tooth a corner is: across (-1 towards the middle of the mouth, 1 away from it), up from the root (0 to 1), and out (-1 to 1). On the gums, its place in millimetres. */
   on: Float32Array;
-  /** The number of its tooth in TEETH, or 255 for the gums. */
+  /** The number of its tooth in TEETH, or on the gums how deep below their edge it is, as GUM_CODES has it. */
   tooth: Uint8Array;
   /** How far up each tooth the gum ends. */
   gumLines: readonly number[];
 }
 
 export const teethToPaint = (kit: CharacterKit): TeethToPaint => {
-  const { on, toothOf, teeth, corners, uvs, triangles } = mouthfulOf(kit);
+  const { on, toothOf, teeth, corners, uvs, triangles, depths } = mouthfulOf(kit);
   const places = new Float32Array(corners.length * 3);
   corners.forEach((vertex, corner) => places.set(on.subarray(vertex * 3, vertex * 3 + 3), corner * 3));
-  return { uvs, triangles, on: places, tooth: Uint8Array.from(corners, (vertex) => (toothOf[vertex] < 0 ? 255 : toothOf[vertex])), gumLines: teeth.map(({ gumLine }) => gumLine) };
+  return { uvs, triangles, on: places, tooth: Uint8Array.from(corners, (vertex, corner) => (toothOf[vertex] < 0 ? depths[corner] : toothOf[vertex])), gumLines: teeth.map(({ gumLine }) => gumLine) };
 };
 
 /** By how many degrees at most teeth turn about themselves and lean to a side, and how far they stand out of the row and up, from the middle of the mouth back. */
@@ -301,11 +543,22 @@ const FRONT_GAP = [0.0135, 0.011, 0.007, 0.003, 0, 0, 0, 0] as const;
 
 const mix = (a: number, b: number, share: number): number => a + (b - a) * share;
 
+/** What one tooth's own settings do at their most: degrees it turns and leans, how far it stands out, and what share of its length and width it gains. */
+const BY_HAND = { turn: 38, tilt: 20, forward: 0.024, longer: 0.24, wider: 0.24 } as const;
+
+/** With the upper row in front at its most, how far its teeth stand out and the lower ones in; then with the lower row in front. By tooth from the middle back, a share of it. */
+const OVERBITE = { upper: 0.026, lower: -0.012 } as const;
+const UNDERBITE = { upper: -0.022, lower: 0.042 } as const;
+const BITE_SHARES = [1, 1, 0.85, 0.5, 0.25, 0.08, 0, 0] as const;
+
+/** What larger and smaller teeth gain and lose of their width and their length: there is less room to grow than to shrink. */
+const SIZES = { larger: [0.06, 0.13], smaller: [0.15, 0.15] } as const;
+
 /** What each kind of work makes of a tooth's width and depth. */
 const CAP_SWELL = 1.045;
 const ROTTEN_SHRINK = 0.93;
 
-const metalOf = (care: ToothCare | undefined): Metal => (care?.work === 'gold' || care?.work === 'frame' || care?.work === 'goldFilled' ? 'gold' : care?.work === 'rose' ? 'rose' : 'silver');
+const metalOf = (care: ToothCare | undefined): Metal => (care?.work === 'gold' || care?.work === 'frame' || care?.work === 'goldFilled' ? 'gold' : care?.work === 'rose' || care?.work === 'black' ? care.work : 'silver');
 
 const turned = (at: Vector, about: Vector, angle: number): Vector => {
   const [c, s] = [Math.cos(angle), Math.sin(angle)];
@@ -338,30 +591,47 @@ const breakOff = (places: Vector[], round: number, { from, slope }: { from: numb
   }
 };
 
-/** Moves one tooth's vertices to where the look has them. */
-const shapeTooth = ({ teeth, on }: Mouthful, look: TeethLook, tooth: number, places: Float32Array): void => {
+const CAPS: ReadonlySet<ToothWork | null> = new Set(['gold', 'silver', 'rose', 'black', 'frame'] as const);
+
+/** Moves one tooth's vertices to where the look has them; `on` is where on the tooth they are, and is told what broke off. */
+const shapeTooth = ({ teeth }: Mouthful, look: TeethLook, tooth: number, places: Float32Array, on: Float32Array): void => {
   const { vertices, round, middle, along, out, bite, size, gumLine } = teeth[tooth];
-  const { number } = TEETH[tooth];
+  const { number, upper, left } = TEETH[tooth];
   const care = look.care[TEETH[tooth].id];
+  const own = Object.fromEntries(TOOTH_STANDS.map((way) => [way, (care?.stand?.[way] ?? 0) * BY_HAND[way]])) as Record<ToothStand, number>;
+  // A tooth and its twin on the other side turn and lean towards one another.
+  const mirrored = left === upper ? 1 : -1;
   const chance = (what: number) => toothChance(look, tooth, what);
   /** From -1 to 1, seldomer near either. */
   const stray = (what: number) => 1.4 * chance(what) + 0.6 * chance(what + 50) - 1;
   const { crooked } = look;
-  const turn = (stray(1) * TURNS[number - 1] * crooked * Math.PI) / 180;
-  const lean = (stray(2) * LEANS[number - 1] * crooked * Math.PI) / 180;
+  const turn = ((stray(1) * TURNS[number - 1] * crooked + mirrored * own.turn) * Math.PI) / 180;
+  const lean = ((stray(2) * LEANS[number - 1] * crooked + mirrored * own.tilt) * Math.PI) / 180;
   // Canines come in last and find no room: they stand out and up, never in.
-  const forward = (number === 3 ? Math.abs(stray(3)) : stray(3)) * STANDS_OUT[number - 1] * crooked;
+  const bitten = (look.bite > 0 ? OVERBITE : UNDERBITE)[upper ? 'upper' : 'lower'] * Math.abs(look.bite) * BITE_SHARES[number - 1];
+  const forward = (number === 3 ? Math.abs(stray(3)) : stray(3)) * STANDS_OUT[number - 1] * crooked + bitten + own.forward;
   const up = (number === 3 ? -Math.abs(stray(4)) : stray(4)) * STANDS_UP[number - 1] * crooked;
-  const narrow = 1 - look.gaps * (0.06 + 0.14 * chance(5)) - (care?.work === 'rotten' ? 1 - ROTTEN_SHRINK : 0);
-  const swell = care && (care.work === 'gold' || care.work === 'silver' || care.work === 'rose' || care.work === 'frame' || care.gem?.cut === 'studded') ? CAP_SWELL : 1;
+  const [growsWide, growsLong] = look.size > 0 ? SIZES.larger : SIZES.smaller;
+  const narrow = (1 - look.gaps * (0.06 + 0.14 * chance(5)) - (care?.work === 'rotten' ? 1 - ROTTEN_SHRINK : 0)) * (1 + growsWide * look.size) * (1 + own.wider);
+  const long = (1 + growsLong * look.size) * (1 + own.longer);
+  const swell = care && (CAPS.has(care.work) || care.gem?.cut === 'studded') ? CAP_SWELL : 1;
+  /** Only teeth that end in an edge have corners to round off. */
+  const corners = number <= 3 ? look.corners : 0;
   const flat = wornTo(look, tooth);
   const broken = breakOf(look, tooth);
   const point = number === 3 ? look.canines : 0;
   const grown = vertices.map((vertex) => readAt(on, vertex * 3));
-  if (broken) breakOff(grown, round, broken, tooth);
+  if (broken) {
+    breakOff(grown, round, broken, tooth);
+    vertices.forEach((vertex, at) => on.set(grown[at], vertex * 3));
+  }
   vertices.forEach((vertex, at) => {
     let [x, y, z] = grown[at];
     const free = Math.max(0, (y - gumLine) / (1 - gumLine));
+    if (corners) {
+      y -= (corners > 0 ? 0.17 : 0.1) * corners * Math.abs(x) ** 3 * free ** 3;
+      x *= 1 - (corners > 0 ? 0.09 : 0.03) * corners * free * free;
+    }
     if (look.worn) {
       // Worn flat: what stood above the line lies just under it.
       const line = flat + 0.02 * stray(7) * x;
@@ -376,117 +646,10 @@ const shapeTooth = ({ teeth, on }: Mouthful, look: TeethLook, tooth: number, pla
     }
     let from: Vector = plus(plus([along[0] * x * size[0] * narrow * swell, 0, along[2] * x * size[0] * narrow * swell], out, z * size[2] * swell), bite, 0);
     // It leans and turns about where it comes out of the gum.
-    from = turned(turned(plus(from, bite, (y - gumLine) * size[1]), out, lean), bite, turn);
-    const place = plus(plus(plus(middle, bite, gumLine * size[1] + up), out, forward), along, TEETH[tooth].upper ? look.frontGap * FRONT_GAP[number - 1] : 0);
+    from = turned(turned(plus(from, bite, (y - gumLine) * size[1] * (y > gumLine ? long : 1)), out, lean), bite, turn);
+    const place = plus(plus(plus(middle, bite, gumLine * size[1] + up), out, forward), along, upper ? look.frontGap * FRONT_GAP[number - 1] : 0);
     places.set(plus(place, from), vertex * 3);
   });
-};
-
-/** Something made to sit on the teeth: faces, each with vertices of its own so that it is flat, or shared where it is round. */
-class Fittings {
-  readonly places: number[] = [];
-  readonly uvs: number[] = [];
-  readonly heldBy: number[] = [];
-  readonly triangles: number[] = [];
-
-  /** Adds points of one swatch held by a tooth, and returns the number of the first. `shade` says where in the swatch they are. */
-  points(points: readonly Vector[], swatch: number, tooth: number, shade: readonly [number, number] = [0.5, 0.5]): number {
-    const first = this.heldBy.length;
-    points.forEach((point, at) => {
-      this.places.push(...point);
-      // Hardly apart, but not in one spot: a surface's pictures have to run some way across it.
-      const turn = (at / points.length) * Math.PI * 2;
-      this.uvs.push(...swatchPlace(swatch, 0.2 + 0.6 * shade[0] + 0.03 * Math.cos(turn), 0.2 + 0.6 * shade[1] + 0.03 * Math.sin(turn)));
-      this.heldBy.push(tooth);
-    });
-    return first;
-  }
-
-  /** Adds a flat face with these corners, which run counterclockwise seen from outside. */
-  face(corners: readonly Vector[], swatch: number, tooth: number, shade?: readonly [number, number]): void {
-    const first = this.points(corners, swatch, tooth, shade);
-    for (let at = 2; at < corners.length; at += 1) this.triangles.push(first, first + at - 1, first + at);
-  }
-}
-
-type Flat2 = readonly [number, number];
-
-const ring = (count: number, at: (turn: number) => Flat2): Flat2[] => Array.from({ length: count }, (_, step) => at((step / count) * Math.PI * 2));
-
-/** The outline of each cut, about its middle and reaching about 1 from it, counterclockwise with up as y. */
-export const CUT_OUTLINES: Readonly<Record<Exclude<GemCut, 'studded'>, readonly Flat2[]>> = {
-  round: ring(12, (turn) => [Math.cos(turn), Math.sin(turn)]),
-  square: [[0.72, -0.86], [0.86, -0.72], [0.86, 0.72], [0.72, 0.86], [-0.72, 0.86], [-0.86, 0.72], [-0.86, -0.72], [-0.72, -0.86]],
-  drop: ring(14, (turn) => {
-    const up = Math.sin(turn);
-    return [Math.cos(turn) * 0.8 * (up > 0 ? (1 - up) ** 0.55 + 0.02 : 1), up > 0 ? up * 1.25 - 0.1 : up * 0.8 - 0.1];
-  }),
-  marquise: ring(12, (turn) => [Math.sign(Math.cos(turn)) * Math.abs(Math.cos(turn)) ** 1.35 * 0.62, Math.sin(turn) * 1.2]),
-  heart: ring(18, (turn) => [(16 * Math.sin(-turn) ** 3) / 17, (13 * Math.cos(turn) - 5 * Math.cos(2 * turn) - 2 * Math.cos(3 * turn) - Math.cos(4 * turn)) / 17 + 0.12]),
-  star: Array.from({ length: 10 }, (_, step): Flat2 => {
-    const turn = Math.PI / 2 + (step / 10) * Math.PI * 2;
-    const reach = step % 2 ? 0.58 : 1.12;
-    return [Math.cos(turn) * reach, Math.sin(turn) * reach];
-  }),
-};
-
-/** Where something sits on a tooth: a place on it, and to its right, up and out of it as seen from outside. */
-interface Seat { at: Vector; right: Vector; up: Vector; out: Vector }
-
-const onSeat = ({ at, right, up, out }: Seat, x: number, y: number, high: number): Vector => plus(plus(plus(at, right, x), up, y), out, high);
-
-/** An outline moved `by` outwards all along; a sharp corner goes no further than half as much again. */
-const widened = (outline: readonly Flat2[], by: number): Flat2[] => outline.map((point, at) => {
-  const before = outline[(at + outline.length - 1) % outline.length];
-  const after = outline[(at + 1) % outline.length];
-  const outward = ([ax, ay]: Flat2, [bx, endY]: Flat2): Flat2 => {
-    const length = Math.hypot(bx - ax, endY - ay) || 1;
-    return [(endY - ay) / length, (ax - bx) / length];
-  };
-  const [a, b] = [outward(before, point), outward(point, after)];
-  const reach = by * Math.min(1.5 / (Math.hypot(a[0] + b[0], a[1] + b[1]) || 1), 1 / Math.max(0.05, 1 + a[0] * b[0] + a[1] * b[1]));
-  return [point[0] + (a[0] + b[0]) * reach, point[1] + (a[1] + b[1]) * reach];
-});
-
-/** Sets a stone in a rim of metal. */
-const setStone = (into: Fittings, seat: Seat, outline: readonly Flat2[], radius: number, gem: number, rim: number | null, tooth: number): void => {
-  const count = outline.length;
-  const level = (size: number, high: number): Vector[] => outline.map(([x, y]) => onSeat(seat, x * size * radius, y * size * radius, high * radius));
-  // Its crown: a wide band of facets below, a narrow one above it, and a flat top.
-  const [base, girdle, middle, table] = [level(1, -0.4), level(1, 0.12), level(0.8, 0.4), level(0.54, 0.56)];
-  /** Each facet throws back light of its own. */
-  const shade = (at: number, band: number): [number, number] => [((at * 7 + band * 5) % 11) / 10, ((at * 5 + band * 3) % 7) / 6];
-  for (let at = 0; at < count; at += 1) {
-    const next = (at + 1) % count;
-    into.face([base[at], base[next], girdle[next], girdle[at]], gem, tooth, shade(at, 0));
-    into.face([girdle[at], girdle[next], middle[next]], gem, tooth, shade(at, 1));
-    into.face([girdle[at], middle[next], middle[at]], gem, tooth, shade(at, 2));
-    into.face([middle[at], middle[next], table[at]], gem, tooth, shade(at, 3));
-    into.face([middle[next], table[next], table[at]], gem, tooth, shade(at, 4));
-  }
-  into.face(table, gem, tooth, [0.95, 0.5]);
-  if (rim === null) return;
-  // The rim slopes, so that it catches the light seen from in front.
-  const walls = [[0.42, -0.4], [0.24, 0.1], [0.12, 0.2], [0, 0.15]].map(([by, high]) => (
-    into.points(widened(outline, by).map(([x, y]) => onSeat(seat, x * radius, y * radius, high * radius)), rim, tooth)
-  ));
-  for (let wall = 1; wall < walls.length; wall += 1) {
-    for (let at = 0; at < count; at += 1) {
-      const next = (at + 1) % count;
-      const [a, b, c, d] = [walls[wall - 1] + at, walls[wall - 1] + next, walls[wall] + next, walls[wall] + at];
-      into.triangles.push(a, b, c, a, c, d);
-    }
-  }
-};
-
-/** A box with its front drawn in, sitting on a tooth. */
-const setBox = (into: Fittings, seat: Seat, wide: number, tall: number, from: number, to: number, swatch: number, tooth: number): void => {
-  const level = (size: number, high: number): Vector[] => ([[1, -1], [1, 1], [-1, 1], [-1, -1]] as const).map(([x, y]) => onSeat(seat, x * wide * size, y * tall * size, high));
-  const [base, edge, front] = [level(1, from), level(1, from + (to - from) * 0.72), level(0.86, to)];
-  for (const [low, high] of [[base, edge], [edge, front]] as const) {
-    for (let at = 0; at < 4; at += 1) into.face([low[at], low[(at + 1) % 4], high[(at + 1) % 4], high[at]], swatch, tooth);
-  }
-  into.face(front, swatch, tooth);
 };
 
 /** The least a tooth's front may slope away before a stone there would be edge on. */
@@ -523,20 +686,6 @@ const seatOn = ({ teeth, faces }: Mouthful, places: Float32Array, tooth: number,
 /** The rows and columns of a studded tooth's stones. */
 const STUDS = { across: 4, up: 5 } as const;
 
-const STUD_OUTLINE = ring(8, (turn) => [Math.cos(turn), Math.sin(turn)]);
-
-/** Sets one of the many small stones of a studded tooth, cut more simply than a single one. */
-const setStud = (into: Fittings, seat: Seat, radius: number, gem: number, tooth: number, which: number): void => {
-  const level = (size: number, high: number): Vector[] => STUD_OUTLINE.map(([x, y]) => onSeat(seat, x * size * radius, y * size * radius, high * radius));
-  const [base, girdle, table] = [level(1, -0.3), level(1, 0.1), level(0.46, 0.55)];
-  STUD_OUTLINE.forEach((_, at) => {
-    const next = (at + 1) % STUD_OUTLINE.length;
-    into.face([base[at], base[next], girdle[next], girdle[at]], gem, tooth, [0.1, 0.5]);
-    into.face([girdle[at], girdle[next], table[next], table[at]], gem, tooth, [((at * 5 + which * 3) % 8) / 7, ((at * 3 + which) % 7) / 6]);
-  });
-  into.face(table, gem, tooth, [0.75 + 0.25 * ((which * 5) % 4) / 3, ((which * 3) % 7) / 6]);
-};
-
 const fitGem = (into: Fittings, mouthful: Mouthful, places: Float32Array, look: TeethLook, tooth: number): void => {
   const care = look.care[TEETH[tooth].id];
   if (!care?.gem || care.work === 'missing') return;
@@ -561,8 +710,45 @@ const fitGem = (into: Fittings, mouthful: Mouthful, places: Float32Array, look: 
 
 /** Braces reach back to this tooth, and each bracket stands this far out. */
 const BRACED_TO = 6;
-const BRACKET_OUT = 0.0095;
+const BRACKET_OUT = 0.0105;
 const WIRE = { round: 0.0026, sides: 6, steps: 6 } as const;
+
+/** Goes round a ring of points in the middle of a tube, closing it, with `sides` corners to the tube. */
+const setRing = (into: Fittings, seat: Seat, wide: number, tall: number, high: number, thick: number, swatch: number, tooth: number): void => {
+  const [steps, sides] = [16, 6];
+  const rings = Array.from({ length: steps }, (_, step) => {
+    const turn = (step / steps) * Math.PI * 2;
+    // Squarer than an oval: it is stretched round four wings.
+    const [c, s] = [Math.cos(turn), Math.sin(turn)];
+    const [x, y] = [Math.sign(c) * Math.abs(c) ** 0.62, Math.sign(s) * Math.abs(s) ** 0.62];
+    return into.points(Array.from({ length: sides }, (_unused, side) => {
+      const round = (side / sides) * Math.PI * 2;
+      const out = Math.cos(round) * thick;
+      return onSeat(seat, x * wide + c * out, y * tall + s * out, high + Math.sin(round) * thick);
+    }), swatch, tooth);
+  });
+  rings.forEach((from, step) => {
+    const to = rings[(step + 1) % steps];
+    for (let side = 0; side < sides; side += 1) {
+      const next = (side + 1) % sides;
+      into.triangles.push(from + side, to + side, to + next, from + side, to + next, from + next);
+    }
+  });
+};
+
+/** A bracket: a pad stuck to the tooth, four wings on it with a slot between them for the wire, and the band that ties the wire in. */
+const setBracket = (into: Fittings, seat: Seat, wide: number, tooth: number): void => {
+  const reach = Math.min(wide, 0.034);
+  setBox(into, seat, reach * 0.56, reach * 0.62, -0.006, BRACKET_OUT * 0.3, SWATCH.steel, tooth);
+  setBox(into, seat, reach * 0.4, reach * 0.42, 0, BRACKET_OUT * 0.55, SWATCH.steel, tooth);
+  for (const x of [-1, 1]) {
+    for (const y of [-1, 1]) {
+      const wing: Seat = { ...seat, at: onSeat(seat, x * reach * 0.27, y * reach * 0.36, 0) };
+      setBox(into, wing, reach * 0.2, reach * 0.2, BRACKET_OUT * 0.5, BRACKET_OUT * 1.12, SWATCH.steel, tooth);
+    }
+  }
+  setRing(into, seat, reach * 0.5, reach * 0.58, BRACKET_OUT * 0.72, reach * 0.085, SWATCH.band, tooth);
+};
 
 const fitBraces = (into: Fittings, mouthful: Mouthful, places: Float32Array, look: TeethLook): void => {
   if (!look.braces) return;
@@ -572,13 +758,11 @@ const fitBraces = (into: Fittings, mouthful: Mouthful, places: Float32Array, loo
       if (own !== upper || number > BRACED_TO || look.care[id]?.work === 'missing') return;
       const seat = seatOn(mouthful, places, tooth, 0, look.care[id]?.work === 'broken' ? 0.25 : 0.46);
       if (!seat) return;
-      const wide = mouthful.teeth[tooth].size[0];
-      setBox(into, seat, wide * 0.42, wide * 0.5, -0.006, BRACKET_OUT * 0.6, SWATCH.band, tooth);
-      setBox(into, seat, wide * 0.29, wide * 0.36, -0.006, BRACKET_OUT, SWATCH.steel, tooth);
+      setBracket(into, seat, mouthful.teeth[tooth].size[0], tooth);
       held.push({ seat, tooth });
     });
     // One wire runs through all of them, bending smoothly from each to the next.
-    const through = held.map(({ seat }) => plus(seat.at, seat.out, BRACKET_OUT * 0.78));
+    const through = held.map(({ seat }) => plus(seat.at, seat.out, BRACKET_OUT * 0.8));
     const line: { at: Vector; tooth: number }[] = [];
     for (let at = 0; at + 1 < through.length; at += 1) {
       const [a, b, c, d] = [through[Math.max(0, at - 1)], through[at], through[at + 1], through[Math.min(through.length - 1, at + 2)]];
@@ -613,10 +797,12 @@ export interface Denture { item: KitItem; toothOf: Int8Array }
 
 const makeDenture = (kit: CharacterKit, look: TeethLook): Denture => {
   const mouthful = mouthfulOf(kit);
-  const { item, scale, teeth, toothOf, hangsAs, corners, uvs, triangles } = mouthful;
-  const places = mouthful.places.slice();
-  teeth.forEach((_, tooth) => shapeTooth(mouthful, look, tooth, places));
-  const fittings = new Fittings();
+  const { item, scale, teeth, toothOf, hangsFrom, hangsBy, corners, uvs, triangles, gumsFrom, jaw } = mouthful;
+  const [places, on] = [mouthful.places.slice(), mouthful.on.slice()];
+  teeth.forEach((_, tooth) => shapeTooth(mouthful, look, tooth, places, on));
+  const standing = teeth.map((grown, tooth) => standingTooth(grown, places, on, look.care[TEETH[tooth].id]?.work === 'missing'));
+  places.set(shapeGums(standing, look, (vertex) => jawAt(jaw, vertex)), gumsFrom * 3);
+  const fittings = new Fittings(swatchPlace);
   teeth.forEach((_, tooth) => fitGem(fittings, mouthful, places, look, tooth));
   fitBraces(fittings, mouthful, places, look);
 
@@ -636,19 +822,19 @@ const makeDenture = (kit: CharacterKit, look: TeethLook): Denture => {
   const anchorOffsets = new Float32Array(vertexCount * 3);
   const itsTooth = new Int8Array(vertexCount);
   const base = kit.basePositions;
-  /** Hangs a vertex from what one of the kit's hangs from, at a place. */
+  /** Hangs a vertex from what one of the mouth's hangs from, at a place. */
   const hang = (vertex: number, tooth: number, as: number, place: Vector) => {
     itsTooth[vertex] = tooth;
     for (let axis = 0; axis < 3; axis += 1) {
-      anchorVertices[vertex * 3 + axis] = item.anchorVertices[as * 3 + axis];
-      anchorWeights[vertex * 3 + axis] = item.anchorWeights[as * 3 + axis];
+      anchorVertices[vertex * 3 + axis] = hangsFrom[as * 3 + axis];
+      anchorWeights[vertex * 3 + axis] = hangsBy[as * 3 + axis];
       let from = 0;
-      for (let anchor = 0; anchor < 3; anchor += 1) from += item.anchorWeights[as * 3 + anchor] * base[item.anchorVertices[as * 3 + anchor] * 3 + axis];
+      for (let anchor = 0; anchor < 3; anchor += 1) from += hangsBy[as * 3 + anchor] * base[hangsFrom[as * 3 + anchor] * 3 + axis];
       anchorOffsets[vertex * 3 + axis] = (place[axis] - from) / scale[axis];
     }
   };
-  kept.forEach((vertex, at) => hang(at, toothOf[vertex], hangsAs[vertex], readAt(places, vertex * 3)));
-  for (let at = 0; at < added; at += 1) hang(kept.length + at, fittings.heldBy[at], hangsAs[teeth[fittings.heldBy[at]].vertices[0]], [fittings.places[at * 3], fittings.places[at * 3 + 1], fittings.places[at * 3 + 2]]);
+  kept.forEach((vertex, at) => hang(at, toothOf[vertex], vertex, readAt(places, vertex * 3)));
+  for (let at = 0; at < added; at += 1) hang(kept.length + at, fittings.heldBy[at], teeth[fittings.heldBy[at]].vertices[0], [fittings.places[at * 3], fittings.places[at * 3 + 1], fittings.places[at * 3 + 2]]);
 
   const cornerCount = keptCorners.length + added;
   const madeUvs = new Float32Array(cornerCount * 2);
@@ -689,15 +875,18 @@ const UNDERSIDE_LEANS = 0.72;
 const makeLeans = ({ teeth }: Mouthful, numberOf: Int32Array): [number, number, number][] => teeth.flatMap(({ vertices, round, sides }, tooth) => {
   if (!TEETH[tooth].upper) return [];
   return vertices.slice((sides - 1) * round).map((vertex, at): [number, number, number] => {
-    const beside = vertices[Math.floor(sides / 2) * round + (at % round)];
-    return [numberOf[vertex], numberOf[beside], at < round ? UNDERSIDE_LEANS / 2 : UNDERSIDE_LEANS];
+    // All of it towards the front: leaning the back of an edge the other way would leave a dark line along the middle.
+    const step = at % round;
+    const behind = step > round / 4 && step < (round * 3) / 4;
+    const beside = vertices[Math.floor(sides / 2) * round + (behind ? (Math.round(round * 1.5) - step) % round : step)];
+    return [numberOf[vertex], numberOf[beside], at < round ? (behind ? 0 : UNDERSIDE_LEANS / 2) : UNDERSIDE_LEANS];
   }).filter(([vertex]) => vertex >= 0);
 });
 
 /** What of the look moves or makes anything: the rest is only painted. */
-const shapeKey = ({ seed, crooked, gaps, frontGap, worn, canines, braces, care }: TeethLook): string => JSON.stringify([
-  seed, crooked, gaps, frontGap, worn, canines, Boolean(braces),
-  TEETH.map(({ id }) => (care[id] ? `${care[id].work ?? ''}/${GEM_CUTS.findIndex((cut) => cut.id === care[id].gem?.cut)}` : '')),
+const shapeKey = ({ colour: _colour, gums: _gums, stains: _stains, braces, care, ...shaping }: TeethLook): string => JSON.stringify([
+  Object.entries(shaping).sort(([a], [b]) => (a < b ? -1 : 1)), Boolean(braces),
+  TEETH.map(({ id }) => (care[id] ? [care[id].work, GEM_CUTS.findIndex((cut) => cut.id === care[id].gem?.cut), TOOTH_STANDS.map((way) => care[id].stand?.[way] ?? 0)] : 0)),
 ]);
 
 const dentures = new WeakMap<CharacterKit, Map<string, Denture>>();
@@ -720,9 +909,3 @@ export const dentureOf = (kit: CharacterKit, look: TeethLook): Denture => {
   }
   return denture;
 };
-
-/** The add-ons a character wears, with teeth of its own. */
-export const wornItems = (kit: CharacterKit, recipe: CharacterRecipe): KitItem[] => wornItemIds(recipe)
-  .map((id) => kit.item(id))
-  .filter((item): item is KitItem => Boolean(item))
-  .map((item) => (item.kind === 'teeth' ? dentureOf(kit, recipe.teeth).item : item));

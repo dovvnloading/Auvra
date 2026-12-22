@@ -1,8 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import type { CharacterRecipe } from '../../utils/character/recipe';
 import {
-  BAND_COLOURS, GEM_COLOURS, GEM_CUTS, GUM_COLOURS, MOST_SEED, PLAIN_TEETH, TEETH, TEETH_AMOUNTS, TEETH_SETS, TOOTH_COLOURS, TOOTH_WORK,
-  changedTeeth, withCare, type Gem, type TeethAmount, type TeethLook, type ToothCare, type ToothId, type ToothWork,
+  BAND_COLOURS, GEM_COLOURS, GEM_CUTS, GUM_COLOURS, MOST_SEED, PLAIN_TEETH, TEETH, TEETH_AMOUNTS, TEETH_SETS, TOOTH_COLOURS, TOOTH_STANDS, TOOTH_WORK,
+  changedTeeth, leastOf, withCare, type Gem, type TeethAmount, type TeethLook, type ToothCare, type ToothId, type ToothStand, type ToothWork,
 } from '../../utils/character/teeth';
 import { DiceIcon, ResetIcon } from '../UI/Icons';
 import { Button, IconButton, Section, Segmented, TextInput } from '../UI/kit';
@@ -27,13 +27,41 @@ const AMOUNT_WORDS: Record<TeethAmount, { label: string; hint: string }> = {
   worn: { label: 'Worn down', hint: 'Edges and points ground away' },
   canines: { label: 'Pointed canines', hint: 'Longer and sharper, up to fangs' },
   stains: { label: 'Stains', hint: 'Yellow and brown, most of all by the gums' },
+  size: { label: 'Size', hint: 'Smaller or bigger teeth' },
+  corners: { label: 'Shape', hint: 'Square teeth with sharp corners, or round ones' },
+  bite: { label: 'Bite', hint: 'The lower teeth in front of the upper ones, or the upper ones far forward' },
+  receding: { label: 'Receding', hint: 'Gums drawn back, so the teeth look longer and their roots show' },
+  sore: { label: 'Sore', hint: 'Red, swollen edges round the teeth' },
 };
-const AMOUNT_ORDER: readonly TeethAmount[] = ['crooked', 'gaps', 'frontGap', 'canines', 'worn', 'stains'];
+const AMOUNT_ORDER: readonly TeethAmount[] = ['size', 'corners', 'bite', 'crooked', 'gaps', 'frontGap', 'canines', 'worn', 'stains'];
+const GUM_AMOUNTS: readonly TeethAmount[] = ['receding', 'sore'];
+
+/** What the two ends of a setting that goes both ways are called: below nothing, and above it. */
+const AMOUNT_ENDS: Partial<Record<TeethAmount, readonly [string, string]>> = {
+  size: ['smaller', 'bigger'],
+  corners: ['squarer', 'rounder'],
+  bite: ['underbite', 'overbite'],
+};
+const STAND_WORDS: Record<ToothStand, { label: string; hint: string; ends: readonly [string, string] }> = {
+  turn: { label: 'Turn', hint: 'Turned where it stands', ends: ['right', 'left'] },
+  tilt: { label: 'Lean', hint: 'Leaning to one side', ends: ['right', 'left'] },
+  forward: { label: 'Forward', hint: 'Out of the row, towards the lips or the tongue', ends: ['back', 'forward'] },
+  longer: { label: 'Length', hint: 'Shorter or longer than it grew', ends: ['shorter', 'longer'] },
+  wider: { label: 'Width', hint: 'Narrower or wider than it grew', ends: ['narrower', 'wider'] },
+};
 
 /** How crooked teeth are made when another way for them to stand is asked for and there is nothing yet to differ. */
 const SOMEWHAT_CROOKED = 0.35;
 
 const percent = (value: number): string => (value ? `${Math.round(value * 100)}%` : 'None');
+const bothWays = (value: number, [less, more]: readonly [string, string]): string => {
+  const much = Math.round(Math.abs(value) * 100);
+  return much ? `${much}% ${value < 0 ? less : more}` : 'As grown';
+};
+const amountShown = (key: TeethAmount, value: number): string => {
+  const ends = AMOUNT_ENDS[key];
+  return ends ? bothWays(value, ends) : percent(value);
+};
 
 /** The one value all the picked teeth share, or undefined if they differ. */
 const shared = <T,>(values: readonly T[]): T | undefined => (values.every((value) => value === values[0]) ? values[0] : undefined);
@@ -45,7 +73,7 @@ const gemLabel = (gem: Gem | null | undefined): string | null => {
   return gem.cut === 'studded' ? `studded, ${colour.toLowerCase()}` : `${colour.toLowerCase()}, ${GEM_CUTS.find(({ id }) => id === gem.cut)!.label.toLowerCase()}`;
 };
 const careWords = (care: ToothCare | undefined): string => {
-  const words = [workLabel(care?.work ?? null), gemLabel(care?.gem)].filter(Boolean).join(', ');
+  const words = [workLabel(care?.work ?? null), gemLabel(care?.gem), care?.colour && 'own colour', care?.stand && 'moved'].filter(Boolean).join(', ');
   return words ? words[0].toUpperCase() + words.slice(1) : 'Natural';
 };
 
@@ -75,6 +103,7 @@ export const DentalSettings: React.FC<DentalSettingsProps> = ({ recipe, onChange
   const work = shared(cares.map((care) => care?.work ?? null));
   const cut = shared(cares.map((care) => care?.gem?.cut ?? null));
   const stone = shared(cares.map((care) => care?.gem?.colour ?? null)) ?? null;
+  const ownColour = shared(cares.map((care) => care?.colour ?? null)) ?? null;
   const allMissing = !none && cares.every((care) => care?.work === 'missing');
 
   /** A cut for each picked tooth, in the colour its stone has, or that the others have. */
@@ -85,6 +114,14 @@ export const DentalSettings: React.FC<DentalSettingsProps> = ({ recipe, onChange
   const setStone = (colour: string) => {
     let teeth = look;
     for (const id of picked) if (look.care[id]?.work !== 'missing') teeth = withCare(teeth, [id], { gem: { cut: look.care[id]?.gem?.cut ?? 'round', colour } });
+    onChange({ ...recipe, teeth });
+  };
+
+  /** Where the picked teeth stand one way: the middle of them, if they differ. */
+  const standOf = (way: ToothStand): number => (none ? 0 : cares.reduce((sum, care) => sum + (care?.stand?.[way] ?? 0), 0) / cares.length);
+  const setStand = (way: ToothStand, value: number) => {
+    let teeth = look;
+    for (const id of picked) teeth = withCare(teeth, [id], { stand: { ...look.care[id]?.stand, [way]: Math.abs(value) < 0.02 ? 0 : value } });
     onChange({ ...recipe, teeth });
   };
 
@@ -145,7 +182,7 @@ export const DentalSettings: React.FC<DentalSettingsProps> = ({ recipe, onChange
 
       {shown === 'picked' ? (
         <div className={none ? 'opacity-40' : undefined} title={none ? 'Pick one or more teeth first' : undefined}>
-          <Section title="Work" actions={!none && !plainPicked && <IconButton label="Picked teeth as they grew" onClick={() => setCare({ work: null, gem: null })}><ResetIcon size={12} /></IconButton>}>
+          <Section title="Work" actions={!none && !plainPicked && <IconButton label="Picked teeth as they grew" onClick={() => setCare({ work: null, gem: null, colour: undefined, stand: undefined })}><ResetIcon size={12} /></IconButton>}>
             <ItemPicker
               label="Work"
               columns={4}
@@ -167,6 +204,39 @@ export const DentalSettings: React.FC<DentalSettingsProps> = ({ recipe, onChange
               onChange={(id) => setCut(id as Gem['cut'] | null)}
             />
             <div className="mt-2"><Swatches label="Stone colour" colours={GEM_COLOURS} value={stone} onChange={setStone} disabled={none || allMissing} /></div>
+          </Section>
+          <Section
+            title="Place and size"
+            className={allMissing ? 'opacity-40' : ''}
+            actions={cares.some((care) => care?.stand) && <IconButton label="Back in the row" onClick={() => setCare({ stand: undefined })}><ResetIcon size={12} /></IconButton>}
+          >
+            <div className="space-y-2">
+              {TOOTH_STANDS.map((way) => {
+                const value = standOf(way);
+                return (
+                  <SettingRow
+                    key={way}
+                    label={STAND_WORDS[way].label}
+                    hint={STAND_WORDS[way].hint}
+                    value={value}
+                    min={-1}
+                    max={1}
+                    shown={bothWays(value, STAND_WORDS[way].ends)}
+                    changed={value !== 0}
+                    disabled={none || allMissing}
+                    onChange={(next) => setStand(way, next)}
+                    onReset={() => setStand(way, 0)}
+                  />
+                );
+              })}
+            </div>
+          </Section>
+          <Section
+            title="Colour of their own"
+            className={allMissing ? 'opacity-40' : ''}
+            actions={ownColour && <button type="button" onClick={() => setCare({ colour: undefined })} className="text-2xs text-ink-2 hover:text-ink">As the rest</button>}
+          >
+            <Swatches label="Colour of the picked teeth" colours={TOOTH_COLOURS} value={ownColour} onChange={(colour) => setCare({ colour })} disabled={none || allMissing} />
           </Section>
         </div>
       ) : (
@@ -201,9 +271,9 @@ export const DentalSettings: React.FC<DentalSettingsProps> = ({ recipe, onChange
                   label={AMOUNT_WORDS[key].label}
                   hint={AMOUNT_WORDS[key].hint}
                   value={look[key]}
-                  min={0}
+                  min={leastOf(key)}
                   max={1}
-                  shown={percent(look[key])}
+                  shown={amountShown(key, look[key])}
                   changed={look[key] !== PLAIN_TEETH[key]}
                   onChange={(value) => setTeeth({ [key]: value })}
                   onReset={() => setTeeth({ [key]: PLAIN_TEETH[key] })}
@@ -226,6 +296,22 @@ export const DentalSettings: React.FC<DentalSettingsProps> = ({ recipe, onChange
           </Section>
           <Section title="Gums">
             <Swatches label="Gum colour" colours={GUM_COLOURS} value={look.gums} onChange={(gums) => setTeeth({ gums })} />
+            <div className="mt-3 space-y-2">
+              {GUM_AMOUNTS.map((key) => (
+                <SettingRow
+                  key={key}
+                  label={AMOUNT_WORDS[key].label}
+                  hint={AMOUNT_WORDS[key].hint}
+                  value={look[key]}
+                  min={0}
+                  max={1}
+                  shown={percent(look[key])}
+                  changed={look[key] !== 0}
+                  onChange={(value) => setTeeth({ [key]: value })}
+                  onReset={() => setTeeth({ [key]: 0 })}
+                />
+              ))}
+            </div>
           </Section>
           <Section title="Braces" actions={look.braces && <button type="button" onClick={() => setTeeth({ braces: null })} className="text-2xs text-ink-2 hover:text-ink">Take off</button>}>
             <Swatches label="Colour of the bands" colours={BAND_COLOURS} value={look.braces} onChange={(braces) => setTeeth({ braces })} />

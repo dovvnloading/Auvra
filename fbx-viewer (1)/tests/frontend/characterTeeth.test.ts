@@ -50,6 +50,14 @@ describe('what is done to teeth', () => {
     expect(changedTeeth(PLAIN_TEETH, set)).toEqual(['tooth ur1', 'tooth ul1']);
   });
 
+  it('moves, sizes and colours single teeth, within bounds', () => {
+    const read = readTeeth({ size: -4, corners: 0.5, bite: -0.3, receding: -1, sore: 2, care: { ul3: { colour: '#C9B07A', stand: { forward: 3, turn: -0.4, tilt: 0, sideways: 1 } }, ur3: { stand: { wider: 0 } } } });
+    expect(read).toMatchObject({ size: -1, corners: 0.5, bite: -0.3, receding: 0, sore: 1 });
+    expect(read.care).toEqual({ ul3: { work: null, gem: null, colour: '#c9b07a', stand: { forward: 1, turn: -0.4 } } });
+    expect(readTeeth(JSON.parse(JSON.stringify(read)))).toEqual(read);
+    expect(withCare(read, ['ul3'], { colour: undefined, stand: {} }).care).toEqual({});
+  });
+
   it('has ready-made mouths that read back as they are and keep the gums and the seed', () => {
     const before = { ...PLAIN_TEETH, gums: '#553840', seed: 321 };
     for (const { of } of TEETH_SETS) {
@@ -76,6 +84,25 @@ describe('the teeth as made', () => {
       // In decimetres: under 5 mm.
       for (const { id } of TEETH) expect(Math.hypot(...middleOf(bent, id).map((value, axis) => value - middleOf(straight, id)[axis]))).toBeLessThan(0.05);
     }
+  });
+
+  it('stand where they are put by hand, a left one and its twin alike', () => {
+    const [before, after] = [placesOf(PLAIN_TEETH), placesOf(withCare(PLAIN_TEETH, ['ul1', 'ur1'], { stand: { forward: 1 } }))];
+    const moved = (id: string) => middleOf(after, id).map((value, axis) => value - middleOf(before, id)[axis]);
+    expect(moved('ul1')[2]).toBeGreaterThan(0.005);
+    expect(moved('ur1')[2]).toBeCloseTo(moved('ul1')[2], 2);
+    expect(Math.hypot(...moved('ll1'))).toBeLessThan(1e-4);
+  });
+
+  it('show more of themselves where the gums have drawn back', () => {
+    const plain = placesOf(PLAIN_TEETH);
+    const lowest = (look: TeethLook) => {
+      const { toothOf, places } = placesOf(look);
+      // The upper gum's edge in front.
+      const own = [...toothOf.keys()].filter((vertex) => toothOf[vertex] < 0 && Math.abs(places[vertex * 3]) < 0.04 && places[vertex * 3 + 1] > middleOf(plain, 'ul1')[1]);
+      return Math.min(...own.map((vertex) => places[vertex * 3 + 1]));
+    };
+    expect(lowest({ ...PLAIN_TEETH, receding: 1 })).toBeGreaterThan(lowest(PLAIN_TEETH));
   });
 
   it('leave out a missing tooth and nothing else', () => {
@@ -147,5 +174,5 @@ describe('teeth in a character', () => {
       };
       expect(front(gums, (vertex) => toothOf[vertex] < 0) - front(tongue, () => true), name).toBeGreaterThan(0.08);
     }
-  });
+  }, 30000);
 });

@@ -17,11 +17,11 @@ import { cross, dot, minus, readAt, type Vector } from './vectors';
 const LINING_PICTURE = { left: 0.755, top: 0.855 } as const;
 const onLining = (u: number, v: number, z: number): boolean => u > LINING_PICTURE.left && v > LINING_PICTURE.top && z < 1.6;
 
-/** The kit vertices the lower teeth hang from: a back one and the front one. */
-const JAW_BACK = 14418;
-const JAW_FRONT = 14419;
+/** The kit vertices the lower teeth hang from, a back one and the front one: helpers, numbered from the end of the body. */
+const JAW_BACK = 1038;
+const JAW_FRONT = 1039;
 /** What the upper teeth hang from. The upper lip just covers them; as the jaw drops they come out from under it, this far for each radian. */
-const UPPER_TEETH = [14421, 14422, 14423, 14424, 14425] as const;
+const UPPER_TEETH = [1041, 1042, 1043, 1044, 1045] as const;
 const UPPER_TEETH_SHOW = 0.13;
 /** A jaw that turns less than this, in radians, has not moved. */
 const JAW_MOVES = 0.01;
@@ -124,7 +124,7 @@ const putRight = (kit: CharacterKit, { covered, lining, tongue }: Mouth, shape: 
   const places = kit.basePositions;
 
   // The jaw turns about a hinge: how far, from how much more its front teeth drop than its back ones.
-  const [front, back] = [JAW_FRONT, JAW_BACK].map((vertex) => ({ place: readAt(places, vertex * 3), move: moveOf(vertex) }));
+  const [front, back] = [JAW_FRONT, JAW_BACK].map((helper) => kit.bodyVertexCount + helper).map((vertex) => ({ place: readAt(places, vertex * 3), move: moveOf(vertex) }));
   const turn = (back.move[1] - front.move[1]) / (front.place[2] - back.place[2]);
   if (Math.abs(turn) > JAW_MOVES) {
     const hinge = [front.place[1] - front.move[2] / turn, front.place[2] + front.move[1] / turn];
@@ -134,7 +134,8 @@ const putRight = (kit: CharacterKit, { covered, lining, tongue }: Mouth, shape: 
       const free = Math.min(1, Math.max(0, (z - hinge[1]) / 0.25));
       moves.set(vertex, [0, -turn * (z - hinge[1]) * free - turn * TONGUE_SETTLES * Math.max(0, y - TONGUE_FLOOR), turn * (y - hinge[0]) * free]);
     }
-    for (const vertex of UPPER_TEETH) {
+    for (const helper of UPPER_TEETH) {
+      const vertex = kit.bodyVertexCount + helper;
       const own = moveOf(vertex);
       moves.set(vertex, [own[0], own[1] - turn * UPPER_TEETH_SHOW, own[2]]);
     }
@@ -186,7 +187,7 @@ const DARKEST = 0.12;
 const LOWER_TEETH_SHADE = 0.68;
 
 /** Whether a vertex of the teeth is of the upper jaw's: it hangs from the head and not from the jaw. */
-export const isUpperJaw = (teeth: KitItem, vertex: number): boolean => UPPER_TEETH.some((anchor) => anchor === teeth.anchorVertices[vertex * 3]);
+export const isUpperJaw = (kit: CharacterKit, teeth: KitItem, vertex: number): boolean => UPPER_TEETH.some((helper) => kit.bodyVertexCount + helper === teeth.anchorVertices[vertex * 3]);
 
 /** How much light reaches each vertex of what is in the mouth, 0 to 1: it darkens towards the throat. Null for what is not. */
 export const mouthLight = (kit: CharacterKit, item: KitItem): Float32Array | null => {
@@ -196,7 +197,7 @@ export const mouthLight = (kit: CharacterKit, item: KitItem): Float32Array | nul
   return Float32Array.from({ length: item.vertexCount }, (_, vertex) => {
     const share = Math.min(1, Math.max(0, (places[vertex * 3 + 2] - dark) / (MOUTH_LIGHT - dark)));
     const light = DARKEST + (1 - DARKEST) * share * share * (3 - 2 * share);
-    const lower = item.kind === 'teeth' && !isUpperJaw(item, vertex);
+    const lower = item.kind === 'teeth' && !isUpperJaw(kit, item, vertex);
     return lower ? light * LOWER_TEETH_SHADE : light;
   });
 };
@@ -215,7 +216,7 @@ export const keepTongueIn = (kit: CharacterKit, positions: Float32Array): void =
   const { tongue } = mouthOf(kit).mouth;
   const reach = tongue.map((vertex) => positions[vertex * 3 + 2]);
   const [back, front] = [Math.min(...reach), Math.max(...reach)];
-  const over = front - (positions[JAW_FRONT * 3 + 2] - TONGUE_BEHIND);
+  const over = front - (positions[(kit.bodyVertexCount + JAW_FRONT) * 3 + 2] - TONGUE_BEHIND);
   if (over <= 0 || front <= back) return;
   tongue.forEach((vertex, at) => { positions[vertex * 3 + 2] -= (over * (reach[at] - back)) / (front - back); });
 };

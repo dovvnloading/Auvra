@@ -21,6 +21,8 @@ export interface ToothShape {
   round: number;
   /** How many rings its side has: the rest are over its top. */
   sides: number;
+  /** The way each vertex of a ring is from its middle, in degrees: 0 to the lips, 90 away from the middle of the mouth. They only grow. */
+  ways: readonly number[];
 }
 
 type Kind = 'incisor' | 'canine' | 'premolar' | 'molar';
@@ -28,14 +30,14 @@ const kindOf = (number: number): Kind => (number < 3 ? 'incisor' : number === 3 
 
 /** By kind: vertices round it, rings up its side, and rings over its top but for the middle. */
 const FINENESS: Readonly<Record<Kind, { round: number; sides: number; tops: readonly number[] }>> = {
-  incisor: { round: 22, sides: 8, tops: [0.9, 0.5] },
-  canine: { round: 20, sides: 8, tops: [0.86, 0.45] },
-  premolar: { round: 18, sides: 6, tops: [0.88, 0.62, 0.3] },
-  molar: { round: 20, sides: 5, tops: [0.9, 0.66, 0.34] },
+  incisor: { round: 28, sides: 12, tops: [0.92, 0.5] },
+  canine: { round: 26, sides: 12, tops: [0.88, 0.45] },
+  premolar: { round: 22, sides: 9, tops: [0.88, 0.62, 0.3] },
+  molar: { round: 24, sides: 8, tops: [0.9, 0.66, 0.34] },
 };
 
 /** How square each kind is seen from its edge: 2 is an oval. Towards the lips, then behind. */
-const SQUARENESS: Readonly<Record<Kind, readonly [number, number]>> = { incisor: [2.9, 2.2], canine: [2.2, 2.1], premolar: [2.4, 2.4], molar: [3.2, 3] };
+const SQUARENESS: Readonly<Record<Kind, readonly [number, number]>> = { incisor: [2.45, 2.1], canine: [2.1, 2.05], premolar: [2.3, 2.3], molar: [3, 2.9] };
 
 /** How much narrower and shallower the top is than the widest part. */
 const TAPER: Readonly<Record<Kind, readonly [number, number]>> = { incisor: [0.97, 1], canine: [0.86, 1], premolar: [0.84, 0.8], molar: [0.9, 0.87] };
@@ -45,9 +47,11 @@ const hill = (x: number, z: number, atX: number, atZ: number, wide: number): num
 /** How high a tooth stands at a place on its top, each way from its middle -1 to 1. */
 const topAt = (number: number, upper: boolean, x: number, z: number): number => {
   if (number < 3) {
-    if (!upper) return 1 - 0.05 * Math.abs(x) ** 6;
-    const [inner, outer] = number === 1 ? [0.05 * x ** 8, 0.1 * x ** 4] : [0.08 * x ** 4, 0.2 * Math.abs(x) ** 3];
-    return 1 - (x < 0 ? inner : outer);
+    // Three lobes grow together into an edge that is never quite straight.
+    const waves = 0.007 * Math.cos(x * 8.4 + 0.5) * (1 - x * x);
+    if (!upper) return 1 + waves - (x < 0 ? 0.05 : 0.085) * Math.abs(x) ** 4;
+    const [inner, outer] = number === 1 ? [0.06 * x ** 6, 0.125 * Math.abs(x) ** 3.4] : [0.09 * x ** 4, 0.21 * Math.abs(x) ** 2.8];
+    return 1 + waves - (x < 0 ? inner : outer);
   }
   if (number === 3) {
     const away = Math.sqrt((x + 0.06) ** 2 + 0.012) - 0.11;
@@ -78,7 +82,7 @@ const reachOf = (slices: readonly Slice[], kind: Kind) => {
   };
   const [narrow, shallow] = TAPER[kind];
   /** Above this the kit's teeth are only drawn in to an edge, which each kind here has of its own. */
-  const own = kind === 'premolar' || kind === 'molar' ? 0.6 : 0.68;
+  const own = kind === 'canine' ? 0.5 : kind === 'incisor' ? 0.68 : 0.6;
   return (height: number): { x: number; z: number; wide: number; deep: number } => {
     const [x0, x1] = [at(Math.min(height, own), 0), at(Math.min(height, own), 1)];
     const past = Math.max(0, (height - own) / (1 - own));
@@ -116,8 +120,8 @@ const outlineOf = (kind: Kind, count: number, aspect: number): [number, number][
 
 /** The front of a tooth is what is seen of it: it takes this many times the share of the picture its back does. */
 const FRONT_FINER = 2.6;
-/** How much of a tooth's root is made, below the gum. */
-const ROOT = 0.2;
+/** How much of a tooth's root is made, below the gum: gums can draw back and lay some of it bare. */
+const ROOT = 0.36;
 /** Teeth are this much wider than the kit's, to meet the ones beside them. */
 const TOUCHING = 1.03;
 /** Its edge is rounded this much. */
@@ -132,7 +136,7 @@ export const shapeOfTooth = (tooth: number, sizes: readonly Slice[], gumLine: nu
   const last = SLICE_HEIGHTS.findIndex((height) => height >= gumLine);
   const reach = reachOf(sizes.map((slice, at) => (at < last ? sizes[last] : slice)), kind);
   const outline = outlineOf(kind, round, aspect);
-  const start = Math.max(0.06, gumLine - ROOT);
+  const start = gumLine - ROOT;
   const rings: [number, number, number][][] = [];
   for (let ring = 0; ring < sides; ring += 1) {
     const share = ring / (sides - 1);
@@ -141,7 +145,7 @@ export const shapeOfTooth = (tooth: number, sizes: readonly Slice[], gumLine: nu
       const { x, z, wide, deep } = reach(y);
       // Drawn in at the neck, and a root from there down.
       const under = Math.max(0, gumLine + 0.12 - y);
-      return [x + a * wide * TOUCHING * Math.max(0.45, 1 - 1.5 * under), y, z - 2.6 * Math.max(0, gumLine - y) + b * deep * Math.max(0.6, 1 - 0.75 * under)];
+      return [x + a * wide * TOUCHING * Math.max(0.45, 1 - 1.35 * under), y, z - 1.7 * Math.max(0, gumLine - y) + b * deep * Math.max(0.6, 1 - 0.75 * under)];
     }));
   }
   for (const size of [...tops, 0]) {
@@ -191,5 +195,6 @@ export const shapeOfTooth = (tooth: number, sizes: readonly Slice[], gumLine: nu
       if (ring + 2 < rings.length) triangles.push(a, d, c);
     }
   }
-  return { on, corners, uvs, triangles: Uint16Array.from(triangles), round, sides };
+  const ways = outline.map(([a, b]) => ((Math.atan2(a, b) * 180) / Math.PI + 360) % 360);
+  return { on, corners, uvs, triangles: Uint16Array.from(triangles), round, sides, ways };
 };

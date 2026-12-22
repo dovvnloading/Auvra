@@ -1,5 +1,5 @@
 import React from 'react';
-import { CUT_OUTLINES } from '../../utils/character/dentistry';
+import { CUT_OUTLINES } from '../../utils/character/stones';
 import type { Gem, ToothWork } from '../../utils/character/teeth';
 
 /**
@@ -11,6 +11,7 @@ const METALS: Partial<Record<ToothWork, { body: string; light: string; edge: str
   gold: { body: '#d9a130', light: '#ffe19a', edge: '#8a5f12' },
   silver: { body: '#a9b0ba', light: '#f2f5f9', edge: '#646b76' },
   rose: { body: '#d08d74', light: '#ffd3c0', edge: '#86503d' },
+  black: { body: '#2b2d33', light: '#8b909c', edge: '#0d0e11' },
   frame: { body: '#d9a130', light: '#ffe19a', edge: '#8a5f12' },
 };
 const ROT = { body: '#6e4d27', dark: '#1d120a' } as const;

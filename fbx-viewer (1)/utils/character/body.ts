@@ -1,5 +1,7 @@
 import type { CharacterKit, KitSlider } from './kit';
 import { faceShape, keepTongueIn } from './mouth';
+import { NO_PIERCINGS, type Piercings } from './piercings';
+import { stretchKey, stretchLobes } from './stretchedLobes';
 
 /**
  * How a body is shaped: a few broad settings (the "macros": gender, age, build, height, ancestry)
@@ -197,6 +199,7 @@ export class BodyShaper {
   private readonly detailOffsets: Float32Array;
   private macros: BodyMacros | null = null;
   private details: BodyDetails | null = null;
+  private stretched = '';
   private readonly kit: CharacterKit;
 
   constructor(kit: CharacterKit) {
@@ -206,11 +209,13 @@ export class BodyShaper {
     this.detailOffsets = new Float32Array(kit.basePositions.length);
   }
 
-  /** Shapes the body for these settings; returns whether anything moved. */
-  shape(macros: BodyMacros, details: BodyDetails): boolean {
+  /** Shapes the body for these settings, its lobes stretched round what is worn in them; returns whether anything moved. */
+  shape(macros: BodyMacros, details: BodyDetails, worn: Piercings = NO_PIERCINGS): boolean {
     const macrosChanged = !sameMacros(this.macros, macros);
     const detailsChanged = !sameDetails(this.details, details);
-    if (!macrosChanged && !detailsChanged) return false;
+    const stretched = stretchKey(worn);
+    if (!macrosChanged && !detailsChanged && stretched === this.stretched) return false;
+    this.stretched = stretched;
     if (macrosChanged) {
       this.macroOffsets.fill(0);
       addShapes(this.kit, macroShapeWeights(this.kit, macros), this.macroOffsets);
@@ -225,6 +230,7 @@ export class BodyShaper {
     for (let at = 0; at < base.length; at += 1) this.positions[at] = base[at] + this.macroOffsets[at] + this.detailOffsets[at];
     for (const [id, amount] of RESTING_LIPS) addExpression(this.kit, macros, this.positions, id, amount, this.positions);
     keepTongueIn(this.kit, this.positions);
+    stretchLobes(this.kit, worn, this.positions);
     return true;
   }
 }

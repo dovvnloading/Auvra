@@ -122,7 +122,7 @@ export const ItemPicker: React.FC<{
   </div>
 );
 
-/** Colours to choose one of, with a box at the end for any other. */
+/** Colours to choose one of, with a box at the end for any other unless they are fixed. */
 export const Swatches: React.FC<{
   label: string;
   colours: readonly { hex: string; label: string }[];
@@ -130,7 +130,9 @@ export const Swatches: React.FC<{
   value: string | null;
   onChange: (hex: string) => void;
   disabled?: boolean;
-}> = ({ label, colours, value, onChange, disabled = false }) => (
+  /** Only these: no box for one of your own. */
+  fixed?: boolean;
+}> = ({ label, colours, value, onChange, disabled = false, fixed = false }) => (
   <div role="group" aria-label={label} className={`flex flex-wrap items-center gap-1.5 ${disabled ? 'opacity-40' : ''}`}>
     {colours.map((colour) => {
       const chosen = colour.hex === value;
@@ -148,7 +150,11 @@ export const Swatches: React.FC<{
         />
       );
     })}
-    <span aria-hidden className="mx-0.5 h-4 w-px bg-line" />
-    <ColourField value={value ?? colours[0].hex} onChange={(hex) => onChange(hex.toLowerCase())} label={`${label} of your own`} disabled={disabled} />
+    {!fixed && (
+      <>
+        <span aria-hidden className="mx-0.5 h-4 w-px bg-line" />
+        <ColourField value={value ?? colours[0].hex} onChange={(hex) => onChange(hex.toLowerCase())} label={`${label} of your own`} disabled={disabled} />
+      </>
+    )}
   </div>
 );

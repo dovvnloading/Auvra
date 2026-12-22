@@ -7,6 +7,7 @@ import { EXPRESSIONS, type FaceMix } from '../../utils/character/expressions';
 import { CharacterFigure } from '../../utils/character/figure';
 import type { CharacterKit, KitSlider } from '../../utils/character/kit';
 import { loadCharacterKit, textureUrl } from '../../utils/character/loadKit';
+import { spotOf, twinOf, type PiercingId } from '../../utils/character/piercings';
 import { POSES } from '../../utils/character/pose';
 import type { RollPart } from '../../utils/character/random';
 import { changedSettings, sameRecipe, startingRecipe, type CharacterRecipe } from '../../utils/character/recipe';
@@ -14,7 +15,7 @@ import { BodyPulls } from '../../utils/character/shaping';
 import type { ToothId } from '../../utils/character/teeth';
 import { editorSession } from '../../utils/editorSession';
 import { isEditableTarget, useEditorHistory } from '../../utils/history';
-import { CrossIcon, DiceIcon, FrameIcon, GridIcon, HandIcon, PersonIcon, RedoIcon, RotateIcon, UndoIcon, UserPlusIcon, WarningIcon } from '../UI/Icons';
+import { CrossIcon, DiceIcon, EyeOffIcon, FrameIcon, GridIcon, HandIcon, PersonIcon, RedoIcon, RotateIcon, TargetIcon, UndoIcon, UserPlusIcon, WarningIcon } from '../UI/Icons';
 import { Button, IconButton, PanelEdge, PanelTitle, Popover, Segmented, Spinner, TextInput, usePanelWidth } from '../UI/kit';
 import type { StageLighting } from '../Tools/Retexture/RetextureStage';
 import { CharacterSettings, type SettingsPage } from './CharacterSettings';
@@ -22,6 +23,7 @@ import { CharacterStage, type CharacterView } from './CharacterStage';
 import { DentalSettings } from './DentalSettings';
 import { MOUTH_POSES, type MouthPose } from './mouthPoses';
 import { PeopleSettings, rollAgain } from './PeopleSettings';
+import { PiercingSettings } from './PiercingSettings';
 import { RoleBar } from './RoleBar';
 import { StageBoundary } from './StageBoundary';
 import { groupOfSliders, partOfSlider } from './sliderWords';
@@ -32,6 +34,7 @@ const PAGES: readonly { value: SettingsPage; label: string; hint: string }[] = [
   { value: 'body', label: 'Body', hint: 'Build, age, height, ancestry, skin and body shape' },
   { value: 'face', label: 'Face', hint: 'Eyes, brows, lashes, face shape and face movements' },
   { value: 'teeth', label: 'Dentistry', hint: 'Teeth: colour, crookedness, caps, fillings, stones, braces and missing ones' },
+  { value: 'piercings', label: 'Piercings', hint: 'Rings, studs and stones in the ears, face and body, and the holes they leave' },
   { value: 'hair', label: 'Hair', hint: 'Hair style and colour' },
   { value: 'clothes', label: 'Clothes', hint: 'Outfit, shoes and hat' },
 ];
@@ -41,6 +44,7 @@ const VIEWS: readonly { value: CharacterView; label: string; hint: string }[] = 
   { value: 'face', label: 'Face', hint: 'The head, close up' },
   { value: 'mouth', label: 'Mouth', hint: 'The teeth, close up' },
 ];
+const PIERCING_VIEWS: typeof VIEWS = [...VIEWS, { value: 'close', label: 'Close', hint: 'The place being pierced' }];
 
 const LIGHTING_OPTIONS: readonly { value: StageLighting; label: string; hint: string }[] = [
   { value: 'studio', label: 'Studio', hint: 'Three lights, as a product shot' },
@@ -48,8 +52,8 @@ const LIGHTING_OPTIONS: readonly { value: StageLighting; label: string; hint: st
   { value: 'flat', label: 'Flat', hint: 'Even light, for judging colour' },
 ];
 
-/** Each page's view: the face for what is on the head, the mouth for the teeth, the whole body for the rest. */
-const PAGE_VIEW: Record<SettingsPage, CharacterView> = { people: 'face', body: 'body', face: 'face', teeth: 'mouth', hair: 'face', clothes: 'body' };
+/** Each page's view: the face for what is on the head, the mouth for the teeth, close up for piercings, the whole body for the rest. */
+const PAGE_VIEW: Record<SettingsPage, CharacterView> = { people: 'face', body: 'body', face: 'face', teeth: 'mouth', piercings: 'close', hair: 'face', clothes: 'body' };
 
 /** What the dice makes anew on each page. */
 const PAGE_ROLL: Record<SettingsPage, { part: RollPart; label: string }> = {
@@ -57,6 +61,7 @@ const PAGE_ROLL: Record<SettingsPage, { part: RollPart; label: string }> = {
   body: { part: 'body', label: 'A new body at random' },
   face: { part: 'face', label: 'A new face at random' },
   teeth: { part: 'teeth', label: 'Other teeth at random' },
+  piercings: { part: 'piercings', label: 'Other piercings at random' },
   hair: { part: 'hair', label: 'New hair at random' },
   clothes: { part: 'clothes', label: 'New clothes at random' },
 };
@@ -96,6 +101,11 @@ let keptPage: SettingsPage = 'people';
 let keptByHand = true;
 /** Whether a part of the character has been pulled or clicked yet: until then the stage says it can be. */
 let handUsed = false;
+
+/** Seen first on the Piercings page. */
+const FIRST_PLACE: PiercingId = 'lobe-l';
+/** The mouth held open, to work on the tongue in it. */
+const TONGUE_SHOWN: FaceMix = { 'mouth-open': 0.85, 'mouth-depression-retraction': 0.35 };
 
 /** Moves of one setting this close together, in milliseconds, are one change to undo: a slider being dragged. */
 const SAME_CHANGE = 700;
@@ -141,7 +151,7 @@ const NewCharacter: React.FC<{ onStart: (body: 'female' | 'male' | 'random') => 
 export const CharacterCreator: React.FC = () => {
   const { models, isLoading, importModelWithOptions, reimportModel, updateModel } = useScene();
   const left = usePanelWidth('character.list', 216, 170, 360);
-  const right = usePanelWidth('character.settings', 348, 344, 480);
+  const right = usePanelWidth('character.settings', 416, 412, 540);
 
   const [kit, setKit] = useState<CharacterKit | null>(null);
   const [kitProblem, setKitProblem] = useState<string | null>(null);
@@ -199,7 +209,9 @@ export const CharacterCreator: React.FC = () => {
     setByHand(keptByHand);
   }, []);
   const onTeeth = page === 'teeth';
-  const pulls = useMemo(() => (kit && byHand && !onTeeth ? new BodyPulls(kit) : null), [kit, byHand, onTeeth]);
+  const onPiercings = page === 'piercings';
+  const shaping = byHand && !onTeeth && !onPiercings;
+  const pulls = useMemo(() => (kit && shaping ? new BodyPulls(kit) : null), [kit, shaping]);
   const [handHint, setHandHint] = useState(!handUsed);
   const noteHandUsed = () => {
     handUsed = true;
@@ -231,6 +243,39 @@ export const CharacterCreator: React.FC = () => {
     return next;
   }), []);
 
+  // The places being pierced, the one pointed at, and the one the view is on.
+  const [pickedPlaces, setPickedPlaces] = useState<ReadonlySet<PiercingId>>(new Set());
+  const [placeOver, setPlaceOver] = useState<PiercingId | null>(null);
+  const [placeAt, setPlaceAt] = useState<PiercingId>(FIRST_PLACE);
+  const [bothSides, setBothSides] = useState(true);
+  const [hairAside, setHairAside] = useState(true);
+  useEffect(() => { if (!onPiercings) setPlaceOver(null); }, [onPiercings]);
+  const pickPlace = (id: PiercingId, how: PickHow) => {
+    handUsed = true;
+    setHandHint(false);
+    const twin = bothSides ? twinOf(id) : null;
+    const ids = twin ? [id, twin] : [id];
+    const next = new Set(how === 'only' ? [] : pickedPlaces);
+    for (const one of ids) {
+      if (how === 'toggle' && pickedPlaces.has(id)) next.delete(one);
+      else next.add(one);
+    }
+    setPickedPlaces(next);
+    setPlaceAt(id);
+    setView('close');
+  };
+  const lookAt = (id: PiercingId) => {
+    setPickedPlaces(new Set());
+    setPlaceAt(id);
+    setView('close');
+  };
+  const pickBothSides = (both: boolean) => {
+    setBothSides(both);
+    if (both) setPickedPlaces(new Set([...pickedPlaces].flatMap((id) => [id, twinOf(id) ?? id])));
+    // One side stays: the one the view is on.
+    else if (spotOf(placeAt)?.site.paired) setPickedPlaces(new Set([...pickedPlaces].filter((id) => !twinOf(id) || spotOf(id)!.side === spotOf(placeAt)!.side)));
+  };
+
   const roll = (part: RollPart) => {
     if (kit) changeRecipe(rollAgain(kit, draft.recipe, part));
   };
@@ -255,6 +300,7 @@ export const CharacterCreator: React.FC = () => {
       setFigure(null);
     };
   }, [kit]);
+  useEffect(() => { figure?.setBareHead(onPiercings && hairAside); }, [figure, hairAside, onPiercings]);
   const [heightCm, setHeightCm] = useState<number | null>(null);
   useEffect(() => {
     if (!figure) return;
@@ -273,12 +319,13 @@ export const CharacterCreator: React.FC = () => {
   const [pose, setPose] = useState(POSES[0]);
   const [expression, setExpression] = useState(EXPRESSIONS[0]);
   const [lively, setLively] = useState(true);
-  // One movement of the face is shown by itself, and the mouth is held open for work on the teeth.
+  // One movement of the face is shown by itself, and the mouth is held open for work on the teeth and the tongue.
+  const onTongue = onPiercings && view === 'close' && spotOf(placeAt)?.site.region === 'tongue';
   const role = useMemo(() => {
     const teethShown = MOUTH_POSES.find(({ value }) => value === mouth)!.face;
-    const face: FaceMix = onTeeth ? teethShown : movement ? { [movement]: movementAmount } : expression.moves;
+    const face: FaceMix = onTeeth ? teethShown : onTongue ? TONGUE_SHOWN : movement ? { [movement]: movementAmount } : expression.moves;
     return { pose, face, lively };
-  }, [expression, lively, mouth, movement, movementAmount, onTeeth, pose]);
+  }, [expression, lively, mouth, movement, movementAmount, onTeeth, onTongue, pose]);
 
   const characters = useMemo(
     () => models.filter((model) => model.category !== 'Animation' && isCharacterModel(model.object)).sort((a, b) => a.name.localeCompare(b.name)),
@@ -460,9 +507,18 @@ export const CharacterCreator: React.FC = () => {
                   onPick: pickPart,
                 }}
                 teeth={onTeeth ? { over: toothOver, onOver: setToothOver, onPick: (id, add) => pickTeeth([id], add ? 'toggle' : 'only') } : null}
+                piercings={onPiercings ? { worn: draft.recipe.piercings, picked: pickedPlaces, over: placeOver, marks: byHand, onOver: setPlaceOver, onPick: (id, add) => pickPlace(id, add ? 'toggle' : 'only') } : null}
+                closeTo={placeAt}
               />
               <div role="toolbar" aria-label="Change the character" className="absolute left-2 top-2 flex items-center gap-0.5 rounded bg-ground/80 p-0.5">
-                {!onTeeth && (
+                {onPiercings && (
+                  <>
+                    <IconButton label="Mark the places that can be pierced" shortcut="H" active={byHand} onClick={toggleByHand}><TargetIcon size={14} /></IconButton>
+                    <IconButton label="Hide hair and hat while you work here" active={hairAside} onClick={() => setHairAside((value) => !value)}><EyeOffIcon size={14} /></IconButton>
+                    <span className="mx-0.5 h-4 w-px bg-line" />
+                  </>
+                )}
+                {!onTeeth && !onPiercings && (
                   <>
                     <IconButton label="Shape by hand: pull a part of the character, or click it for its settings" shortcut="H" active={byHand} onClick={toggleByHand}><HandIcon size={14} /></IconButton>
                     <span className="mx-0.5 h-4 w-px bg-line" />
@@ -473,7 +529,7 @@ export const CharacterCreator: React.FC = () => {
               </div>
               {byHand && handHint && !onTeeth && (
                 <p className="pointer-events-none absolute bottom-12 left-1/2 -translate-x-1/2 whitespace-nowrap rounded bg-ground/80 px-2.5 py-1 text-2xs text-ink-2">
-                  Pull any part of the character to shape it, or click it for its settings. Drag beside it to turn the view.
+                  {onPiercings ? 'Click a mark on the character to choose where to pierce. Drag to turn the view.' : 'Pull any part of the character to shape it, or click it for its settings. Drag beside it to turn the view.'}
                 </p>
               )}
               <RoleBar
@@ -494,7 +550,7 @@ export const CharacterCreator: React.FC = () => {
                 onLively={() => setLively((value) => !value)}
               />
               <div role="toolbar" aria-label="View" className="absolute right-2 top-2 flex items-center gap-0.5 rounded bg-ground/80 p-0.5">
-                <Segmented label="Look at" value={view} onChange={setView} options={VIEWS} className="!bg-transparent" />
+                <Segmented label="Look at" value={view} onChange={setView} options={onPiercings ? PIERCING_VIEWS : VIEWS} className="!bg-transparent" />
                 <span className="mx-0.5 h-4 w-px bg-line" />
                 <Segmented label="Lighting" value={lighting} onChange={setLighting} options={LIGHTING_OPTIONS} className="!bg-transparent" />
                 <span className="mx-0.5 h-4 w-px bg-line" />
@@ -573,7 +629,22 @@ export const CharacterCreator: React.FC = () => {
           {kit && page === 'teeth' && (
             <DentalSettings recipe={draft.recipe} onChange={changeRecipe} picked={pickedTeeth} onPick={pickTeeth} over={toothOver} onOver={setToothOver} />
           )}
-          {kit && page !== 'people' && page !== 'teeth' && (
+          {kit && page === 'piercings' && (
+            <PiercingSettings
+              kit={kit}
+              recipe={draft.recipe}
+              onChange={changeRecipe}
+              picked={pickedPlaces}
+              onPick={pickPlace}
+              over={placeOver}
+              onOver={setPlaceOver}
+              at={placeAt}
+              onLook={lookAt}
+              both={bothSides}
+              onBoth={pickBothSides}
+            />
+          )}
+          {kit && page !== 'people' && page !== 'teeth' && page !== 'piercings' && (
             <CharacterSettings
               kit={kit}
               recipe={draft.recipe}
