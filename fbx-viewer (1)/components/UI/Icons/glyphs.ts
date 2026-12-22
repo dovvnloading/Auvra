@@ -337,6 +337,7 @@ export const GLYPHS = {
     s: [circle(6, 6, 4), 'M6 2v2M6 8v2M2 6h2M8 6h2', dot(6, 6)],
   },
   target: { m: [tone(circle(6, 6, 5)), circle(6, 6, 5), circle(6, 6, 3), dot(6, 6)] },
+  hand: { m: body('M4 7V3.5a1 1 0 0 1 2 0V2a1 1 0 0 1 2 0v1.5a1 1 0 0 1 2 0V8a3 3 0 0 1-3 3H6.5a3 3 0 0 1-2.4-1.2L2.2 7.3a1 1 0 0 1 1.6-1.2Z') },
   pointer: { m: body('M2 2l8 3-4 1-1 4Z') },
   click: { m: [...body('M5 5l6 2-3 1-1 3Z'), 'M5 1v2M1 5h2M2 2l1 1'], s: [...body('M5 5l5 2-2 1-1 2Z'), 'M5 2v1M2 5h1'] },
   lasso: { m: ['M3.5 8.7C2 8.1 1 7 1 5.5 1 3 3.2 1 6 1s5 2 5 4.5S8.8 10 6 10c-.8 0-1.6-.1-2.3-.4', circle(3, 9, 1), 'M3 10c0 .6.2 1 .6 1'] },

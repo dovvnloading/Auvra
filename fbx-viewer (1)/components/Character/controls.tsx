@@ -49,14 +49,15 @@ export const SettingRow: React.FC<{
 
 /** A named stretch of settings that folds away, with how many of them have moved. */
 export const SettingGroup: React.FC<{
+  id?: string;
   label: string;
   open: boolean;
   onToggle: () => void;
   changed: number;
   onReset: () => void;
   children: React.ReactNode;
-}> = ({ label, open, onToggle, changed, onReset, children }) => (
-  <div className="border-b border-line">
+}> = ({ id, label, open, onToggle, changed, onReset, children }) => (
+  <div id={id} className="border-b border-line">
     <div className="flex h-8 items-center gap-1 pl-2 pr-2">
       <button
         type="button"

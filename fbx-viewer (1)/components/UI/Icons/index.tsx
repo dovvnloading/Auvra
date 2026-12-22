@@ -256,6 +256,7 @@ export const AxesIcon = named('axes', 'AxesIcon');
 export const OrbitIcon = named('orbit', 'OrbitIcon');
 export const CrosshairIcon = named('crosshair', 'CrosshairIcon');
 export const TargetIcon = named('target', 'TargetIcon');
+export const HandIcon = named('hand', 'HandIcon');
 export const PointerIcon = named('pointer', 'PointerIcon');
 export const ClickIcon = named('click', 'ClickIcon');
 export const LassoIcon = named('lasso', 'LassoIcon');

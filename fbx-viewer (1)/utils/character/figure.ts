@@ -5,6 +5,7 @@ import { coveredBodyVertices, fitItem } from './fit';
 import { growHairLocks, placeHairLocks, readStrandField, roomForLocks, type HairLocks, type PlacedLocks } from './hairLocks';
 import type { CharacterKit, KitItem, KitSurface } from './kit';
 import { wornItemIds, type CharacterRecipe } from './recipe';
+import type { BodyPoint } from './shaping';
 import { KIT_METRES } from './skeleton';
 import { EYES, HAIR_DRAWN_OUT, HAIR_SPECULAR, HAIR_UNDER_SHADE, TEETH_SHADE, hairHighlight, roughnessOf } from './looks';
 import { eyeLook, skinLook } from './skin';
@@ -335,8 +336,44 @@ const disposePart = (part: FigurePart): void => {
   part.locks?.dispose();
 };
 
+/** Light laid over a surface, as strong at each vertex as it is told. */
+class SurfaceGlow {
+  readonly mesh: THREE.Mesh;
+  private readonly over: THREE.BufferGeometry;
+  private readonly geometry = new THREE.BufferGeometry();
+  private readonly strength: THREE.BufferAttribute;
+
+  constructor(over: THREE.BufferGeometry, material: THREE.Material) {
+    this.over = over;
+    const position = over.getAttribute('position');
+    this.strength = new THREE.BufferAttribute(new Float32Array(position.count * 4).fill(1), 4).setUsage(THREE.DynamicDrawUsage);
+    this.geometry.setAttribute('position', position);
+    this.geometry.setAttribute('color', this.strength);
+    this.geometry.setIndex(over.getIndex());
+    this.mesh = new THREE.Mesh(this.geometry, material);
+    // Its surface moves as the body is shaped, and it is small beside the body it is on.
+    this.mesh.frustumCulled = false;
+    this.mesh.renderOrder = 1;
+  }
+
+  light(strengthOf: (corner: number) => number): void {
+    const values = this.strength.array as Float32Array;
+    for (let corner = 0; corner < this.strength.count; corner += 1) values[corner * 4 + 3] = strengthOf(corner);
+    this.strength.needsUpdate = true;
+    this.geometry.setDrawRange(0, this.over.drawRange.count);
+  }
+
+  dispose(): void {
+    this.geometry.dispose();
+  }
+}
+
 /** A colour from #rrggbb, in the working (linear) space. */
 const linearColour = (hex: string): THREE.Color => new THREE.Color(hex);
+
+/** The editor's accent, laid thinly over the part of the body under the pointer. */
+const GLOW_COLOUR = '#f08a3c';
+const GLOW_STRENGTH = 0.34;
 
 export class CharacterFigure {
   /** Holds everything, in metres, standing on y = 0. */
@@ -369,6 +406,12 @@ export class CharacterFigure {
   private expression: { id: string; amount: number } | null = null;
   private recipe: CharacterRecipe | null = null;
   private hiddenKey = '';
+  private readonly bodyMesh: THREE.Mesh;
+  /** What shows a part of the body is under the pointer: on the body, and on each add-on it has been under, by item id. */
+  private readonly glows = new Map<string, SurfaceGlow>();
+  private readonly glowMaterial = new THREE.MeshBasicMaterial({
+    color: GLOW_COLOUR, vertexColors: true, transparent: true, depthWrite: false, toneMapped: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1,
+  });
   private disposed = false;
   private problem: string | null = null;
 
@@ -386,9 +429,69 @@ export class CharacterFigure {
     bodyMesh.name = 'Body';
     bodyMesh.castShadow = true;
     bodyMesh.receiveShadow = true;
+    this.bodyMesh = bodyMesh;
     this.lifted.add(bodyMesh);
     this.lifted.scale.setScalar(KIT_METRES);
     this.root.add(this.lifted);
+  }
+
+  /** Where on the body a ray lands, through whatever is worn there but not through hair, or null where it misses. */
+  touch(ray: THREE.Raycaster): { point: BodyPoint; place: THREE.Vector3 } | null {
+    if (!this.lifted.visible) return null;
+    const clothes = [...this.parts.values()].filter(({ item, mesh }) => mesh.visible && (item.kind === 'clothes' || item.kind === 'eyes'));
+    const [hit] = ray.intersectObjects([this.bodyMesh, ...clothes.map(({ mesh }) => mesh)], false);
+    if (!hit?.face) return null;
+    const corners = [hit.face.a, hit.face.b, hit.face.c];
+    const mesh = hit.object as THREE.Mesh;
+    const position = mesh.geometry.getAttribute('position');
+    const [a, b, c] = corners.map((corner) => new THREE.Vector3().fromBufferAttribute(position, corner));
+    const shares = THREE.Triangle.getBarycoord(mesh.worldToLocal(hit.point.clone()), a, b, c, new THREE.Vector3());
+    if (!shares) return null;
+    const worn = clothes.find((part) => part.mesh === mesh);
+    const total = new Map<number, number>();
+    const add = (vertex: number, share: number) => { if (share > 0) total.set(vertex, (total.get(vertex) ?? 0) + share); };
+    corners.forEach((corner, at) => {
+      const share = shares.getComponent(at);
+      if (!worn) {
+        add(this.kit.body.corners[corner], share);
+        return;
+      }
+      const vertex = worn.item.surface.corners[corner] * 3;
+      for (let anchor = 0; anchor < 3; anchor += 1) add(worn.item.anchorVertices[vertex + anchor], share * worn.item.anchorWeights[vertex + anchor]);
+    });
+    const whole = [...total.values()].reduce((sum, share) => sum + share, 0);
+    if (!whole) return null;
+    return { point: { vertices: [...total.keys()], weights: [...total.values()].map((share) => share / whole) }, place: hit.point };
+  }
+
+  /** Lights up the body, and what is worn over it, by each body vertex's share (0 to 1), or not at all. */
+  glow(shares: Float32Array | null): void {
+    for (const glow of this.glows.values()) glow.mesh.visible = false;
+    if (shares) {
+      const shine = (id: string, mesh: THREE.Mesh, strengthOf: (corner: number) => number) => {
+        let glow = this.glows.get(id);
+        if (!glow) {
+          glow = new SurfaceGlow(mesh.geometry, this.glowMaterial);
+          this.glows.set(id, glow);
+          mesh.add(glow.mesh);
+        }
+        glow.light(strengthOf);
+        glow.mesh.visible = true;
+      };
+      const strengthAt = (vertex: number) => GLOW_STRENGTH * THREE.MathUtils.smoothstep(shares[vertex] ?? 0, 0.08, 1);
+      const { corners } = this.kit.body;
+      shine('body', this.bodyMesh, (corner) => strengthAt(corners[corner]));
+      for (const { item, mesh } of this.parts.values()) {
+        if (item.kind !== 'clothes') continue;
+        shine(item.id, mesh, (corner) => {
+          const vertex = item.surface.corners[corner] * 3;
+          let sum = 0;
+          for (let anchor = 0; anchor < 3; anchor += 1) sum += strengthAt(item.anchorVertices[vertex + anchor]) * item.anchorWeights[vertex + anchor];
+          return Math.min(GLOW_STRENGTH, Math.max(0, sum));
+        });
+      }
+    }
+    this.onChange();
   }
 
   /** Shows a face movement (by kit expression id) at `amount`, or none. */
@@ -413,6 +516,8 @@ export class CharacterFigure {
       this.lifted.remove(part.mesh);
       disposePart(part);
       this.parts.delete(id);
+      this.glows.get(id)?.dispose();
+      this.glows.delete(id);
     }
     let added = false;
     for (const id of worn) {
@@ -649,6 +754,8 @@ export class CharacterFigure {
     this.disposed = true;
     for (const part of this.parts.values()) disposePart(part);
     this.parts.clear();
+    for (const glow of this.glows.values()) glow.dispose();
+    this.glowMaterial.dispose();
     this.body.dispose();
     for (const part of SKIN_PARTS) this.skins[part].dispose();
     disposeHairPaint(this.tufts);
