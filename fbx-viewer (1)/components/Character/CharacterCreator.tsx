@@ -6,18 +6,21 @@ import { buildCharacterGlb, isCharacterModel, recipeOfModel } from '../../utils/
 import { CharacterFigure } from '../../utils/character/figure';
 import type { CharacterKit, KitSlider } from '../../utils/character/kit';
 import { loadCharacterKit, textureUrl } from '../../utils/character/loadKit';
+import type { RollPart } from '../../utils/character/random';
 import { changedSettings, sameRecipe, startingRecipe, type CharacterRecipe } from '../../utils/character/recipe';
 import { BodyPulls } from '../../utils/character/shaping';
 import { editorSession } from '../../utils/editorSession';
 import { isEditableTarget, useEditorHistory } from '../../utils/history';
-import { CrossIcon, FrameIcon, GridIcon, HandIcon, PersonIcon, RedoIcon, RotateIcon, UndoIcon, UserPlusIcon, WarningIcon } from '../UI/Icons';
+import { CrossIcon, DiceIcon, FrameIcon, GridIcon, HandIcon, PersonIcon, RedoIcon, RotateIcon, UndoIcon, UserPlusIcon, WarningIcon } from '../UI/Icons';
 import { Button, IconButton, PanelEdge, PanelTitle, Popover, Segmented, Spinner, TextInput, usePanelWidth } from '../UI/kit';
 import type { StageLighting } from '../Tools/Retexture/RetextureStage';
 import { CharacterSettings, type SettingsPage } from './CharacterSettings';
 import { CharacterStage, type CharacterView } from './CharacterStage';
+import { PeopleSettings, rollAgain } from './PeopleSettings';
 import { groupOfSliders, partOfSlider } from './sliderWords';
 
 const PAGES: readonly { value: SettingsPage; label: string; hint: string }[] = [
+  { value: 'people', label: 'People', hint: 'Ready-made and random people, and blending one into another' },
   { value: 'body', label: 'Body', hint: 'Build, age, height, ancestry, skin and body shape' },
   { value: 'face', label: 'Face', hint: 'Eyes, brows, lashes, face shape and face movements' },
   { value: 'hair', label: 'Hair', hint: 'Hair style and colour' },
@@ -36,7 +39,16 @@ const LIGHTING_OPTIONS: readonly { value: StageLighting; label: string; hint: st
 ];
 
 /** Each page's view: the face for what is on the head, the whole body for the rest. */
-const PAGE_VIEW: Record<SettingsPage, CharacterView> = { body: 'body', face: 'face', hair: 'face', clothes: 'body' };
+const PAGE_VIEW: Record<SettingsPage, CharacterView> = { people: 'face', body: 'body', face: 'face', hair: 'face', clothes: 'body' };
+
+/** What the dice makes anew on each page. */
+const PAGE_ROLL: Record<SettingsPage, { part: RollPart; label: string }> = {
+  people: { part: 'person', label: 'Someone new at random' },
+  body: { part: 'body', label: 'A new body at random' },
+  face: { part: 'face', label: 'A new face at random' },
+  hair: { part: 'hair', label: 'New hair at random' },
+  clothes: { part: 'clothes', label: 'New clothes at random' },
+};
 
 /** Import settings of a made character: its own size, which is in metres. */
 const CHARACTER_IMPORT = { normalize: false, targetSize: 2 } as const;
@@ -69,7 +81,7 @@ const nextSitting = (): number => {
 
 /** Kept while the tab is closed, so a character half made is there on coming back. */
 let keptDraft: Draft | null = null;
-let keptPage: SettingsPage = 'body';
+let keptPage: SettingsPage = 'people';
 let keptByHand = true;
 /** Whether a part of the character has been pulled or clicked yet: until then the stage says it can be. */
 let handUsed = false;
@@ -91,11 +103,11 @@ const newDraft = (body: 'female' | 'male', models: readonly LoadedModelData[]): 
   return { recipe, modelId: null, name, saved: { recipe, name }, sitting: nextSitting() };
 };
 
-/** Starts a new character from a woman or a man. */
-const NewCharacter: React.FC<{ onStart: (body: 'female' | 'male') => void }> = ({ onStart }) => {
+/** Starts a new character from a woman, a man, or someone at random. */
+const NewCharacter: React.FC<{ onStart: (body: 'female' | 'male' | 'random') => void }> = ({ onStart }) => {
   const anchor = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
-  const start = (body: 'female' | 'male') => {
+  const start = (body: 'female' | 'male' | 'random') => {
     setOpen(false);
     onStart(body);
   };
@@ -107,6 +119,7 @@ const NewCharacter: React.FC<{ onStart: (body: 'female' | 'male') => void }> = (
         <div className="flex flex-col pb-1.5">
           <button type="button" onClick={() => start('female')} className="flex h-8 items-center gap-2 px-3 text-left text-xs text-ink-2 hover:bg-white/5 hover:text-ink"><PersonIcon size={13} /> A woman</button>
           <button type="button" onClick={() => start('male')} className="flex h-8 items-center gap-2 px-3 text-left text-xs text-ink-2 hover:bg-white/5 hover:text-ink"><PersonIcon size={13} /> A man</button>
+          <button type="button" onClick={() => start('random')} className="flex h-8 items-center gap-2 px-3 text-left text-xs text-ink-2 hover:bg-white/5 hover:text-ink"><DiceIcon size={13} /> Someone at random</button>
         </div>
       </Popover>
     </>
@@ -155,9 +168,14 @@ export const CharacterCreator: React.FC = () => {
     active: !saving,
     resetKey: draft.sitting,
   });
-  const changeRecipe = (recipe: CharacterRecipe) => {
-    const settings = changedSettings(draft.recipe, recipe).join();
-    if (!settings) return;
+  const changeRecipe = (recipe: CharacterRecipe, what?: string) => {
+    const changed = changedSettings(draft.recipe, recipe);
+    if (!changed.length) {
+      // The same character, though what it was made from may have moved on.
+      if (recipe !== draft.recipe) setRecipe(recipe);
+      return;
+    }
+    const settings = what ?? changed.join();
     const at = performance.now();
     if (lastChange.current?.settings !== settings || at - lastChange.current.at > SAME_CHANGE) history.record();
     lastChange.current = { settings, at };
@@ -185,6 +203,12 @@ export const CharacterCreator: React.FC = () => {
     setPage(found.page);
     setReveal({ group: found.id });
   };
+
+  const roll = (part: RollPart) => {
+    if (kit) changeRecipe(rollAgain(kit, draft.recipe, part));
+  };
+  const rollNow = useRef(roll);
+  rollNow.current = roll;
 
   const [lighting, setLighting] = useState<StageLighting>('studio');
   const [floor, setFloor] = useState(true);
@@ -235,11 +259,16 @@ export const CharacterCreator: React.FC = () => {
     { message: draft.modelId ? 'Its changes since it was saved will be lost.' : 'It is not in the project yet, so it will be lost.', acceptLabel: 'Leave it', danger: true },
   );
 
-  const startNew = async (body: 'female' | 'male') => {
-    if (!(await leaveDraft())) return;
+  const startNew = async (body: 'female' | 'male' | 'random') => {
+    if (!kit || !(await leaveDraft())) return;
     setMessage(null);
     setMovement(null);
-    setDraft(newDraft(body, models));
+    const begun = newDraft(body === 'random' ? 'female' : body, models);
+    if (body !== 'random') setDraft(begun);
+    else {
+      const recipe = rollAgain(kit, begun.recipe, 'person');
+      setDraft({ ...begun, recipe, saved: { recipe, name: begun.name } });
+    }
   };
 
   const open = async (character: LoadedModelData) => {
@@ -316,10 +345,11 @@ export const CharacterCreator: React.FC = () => {
       if (event.key.toLowerCase() === 'f') frame();
       else if (event.key.toLowerCase() === 't') setTurntable((value) => !value);
       else if (event.key.toLowerCase() === 'h') toggleByHand();
+      else if (event.key.toLowerCase() === 'r') rollNow.current(PAGE_ROLL[page].part);
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [frame, toggleByHand]);
+  }, [frame, page, toggleByHand]);
 
   const status = saving
     ? 'Making the model'
@@ -459,11 +489,25 @@ export const CharacterCreator: React.FC = () => {
 
       <PanelEdge side="right" width={right.width} onResize={right.setWidth} onDone={right.save} min={right.min} max={right.max} label="Resize the settings panel" />
       <aside style={{ width: right.width }} className="flex shrink-0 flex-col bg-panel">
-        <div className="flex h-8 shrink-0 items-center border-b border-line px-2">
+        <div className="flex h-8 shrink-0 items-center justify-between border-b border-line px-2">
           <Segmented label="Settings" value={page} onChange={choosePage} options={PAGES} />
+          <IconButton label={PAGE_ROLL[page].label} shortcut="R" disabled={!kit} onClick={() => roll(PAGE_ROLL[page].part)}><DiceIcon size={14} /></IconButton>
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto">
-          {kit && (
+          {kit && page === 'people' && (
+            <PeopleSettings
+              kit={kit}
+              recipe={draft.recipe}
+              onChange={changeRecipe}
+              others={characters.filter((character) => character.id !== draft.modelId).map((character) => ({
+                id: character.id,
+                name: shownName(character),
+                picture: character.thumbnail ?? null,
+                recipe: () => recipeOfModel(kit, character.object),
+              }))}
+            />
+          )}
+          {kit && page !== 'people' && (
             <CharacterSettings
               kit={kit}
               recipe={draft.recipe}

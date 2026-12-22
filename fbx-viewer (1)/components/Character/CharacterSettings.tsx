@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { SearchIcon } from '../UI/Icons';
 import { ColourField } from '../UI/ColourPicker';
 import { Section, TextInput } from '../UI/kit';
@@ -10,7 +10,7 @@ import { EYE_COLOURS, irisColours } from '../../utils/character/skin';
 import { ItemPicker, SettingGroup, SettingRow, type PickerChoice } from './controls';
 import { DETAIL_GROUPS, SLIDER_ORDER, SLIDER_WORDS, type DetailPage } from './sliderWords';
 
-export type SettingsPage = 'body' | 'face' | 'hair' | 'clothes';
+export type SettingsPage = 'people' | 'body' | 'face' | 'hair' | 'clothes';
 
 /** Words for a setting by where it stands: the ends, the middle, and between. */
 type FiveWords = readonly [string, string, string, string, string];
@@ -58,7 +58,7 @@ export interface CharacterSettingsProps {
   kit: CharacterKit;
   recipe: CharacterRecipe;
   onChange: (recipe: CharacterRecipe) => void;
-  page: SettingsPage;
+  page: Exclude<SettingsPage, 'people'>;
   /** A group of shape settings to open and bring into view. */
   reveal: { group: string } | null;
   /** The body's height as made, in centimetres, once known. */

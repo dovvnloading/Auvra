@@ -1,0 +1,69 @@
+import type { BodyMacros } from './body';
+import type { CharacterKit, KitSlider } from './kit';
+import type { CharacterRecipe } from './recipe';
+
+/** What of a person is blended into another: everything, or the face or the body alone. */
+export type BlendPart = 'person' | 'face' | 'body';
+
+/** The kit slider groups that shape the head; the rest shape the body below it. */
+const FACE_GROUPS: ReadonlySet<string> = new Set(['head', 'forehead', 'eyebrows', 'eyes', 'nose', 'mouth', 'ears', 'cheek', 'chin', 'asym']);
+
+/** Whether a slider shapes the head. */
+export const isFaceSlider = (slider: Pick<KitSlider, 'group'>): boolean => FACE_GROUPS.has(slider.group);
+
+/** The broad settings that go with the face and with the body; gender and age are both, so only a whole person brings them. */
+const BLENDED_MACROS: Readonly<Record<BlendPart, readonly (keyof BodyMacros)[]>> = {
+  person: ['gender', 'age', 'african', 'asian', 'caucasian', 'muscle', 'weight', 'height', 'proportions', 'cupSize', 'firmness'],
+  face: ['african', 'asian', 'caucasian'],
+  body: ['muscle', 'weight', 'height', 'proportions', 'cupSize', 'firmness'],
+};
+
+const between = (a: number, b: number, share: number): number => a + (b - a) * share;
+
+const channels = (hex: string): number[] => [1, 3, 5].map((at) => Number.parseInt(hex.slice(at, at + 2), 16));
+const mixedColour = (a: string, b: string, share: number): string => {
+  const to = channels(b);
+  // Blended as light, so that halfway between a dark and a fair colour is not muddy.
+  return `#${channels(a).map((from, at) => Math.round(Math.sqrt(between(from * from, to[at] * to[at], share))).toString(16).padStart(2, '0')).join('')}`;
+};
+
+/**
+ * `from` with `share` (0 to 1) of `to` blended in. Shapes, skin tone and hair colour move smoothly; what cannot be
+ * half one and half the other, as a hairstyle or an outfit, changes over halfway.
+ */
+export const blendRecipes = (kit: CharacterKit, from: CharacterRecipe, to: CharacterRecipe, share: number, part: BlendPart): CharacterRecipe => {
+  if (share <= 0) return from;
+  const next: CharacterRecipe = { ...from, macros: { ...from.macros }, details: { ...from.details } };
+  // Ancestry counts by its shares of the whole, so both sides are brought to the same whole first.
+  const whole = ({ macros }: CharacterRecipe) => macros.african + macros.asian + macros.caucasian || 1;
+  const wholes = [whole(from), whole(to)];
+  for (const key of BLENDED_MACROS[part]) {
+    const ancestry = key === 'african' || key === 'asian' || key === 'caucasian';
+    next.macros[key] = between(from.macros[key] / (ancestry ? wholes[0] : 1), to.macros[key] / (ancestry ? wholes[1] : 1), share);
+  }
+  for (const slider of kit.sliders) {
+    if (part !== 'person' && isFaceSlider(slider) !== (part === 'face')) continue;
+    const value = Math.round(between(from.details[slider.id] ?? 0, to.details[slider.id] ?? 0, share) * 1000) / 1000;
+    if (value) next.details[slider.id] = value;
+    else delete next.details[slider.id];
+  }
+  const over = share >= 0.5;
+  if (part !== 'body') {
+    next.skinTone = between(from.skinTone, to.skinTone, share);
+    if (over) {
+      next.eyeColour = to.eyeColour;
+      next.brows = to.brows;
+      next.lashes = to.lashes;
+    }
+  }
+  if (part === 'person') {
+    next.hairColour = mixedColour(from.hairColour, to.hairColour, share);
+    if (over) {
+      next.hair = to.hair;
+      next.outfit = to.outfit;
+      next.shoes = to.shoes;
+      next.hat = to.hat;
+    }
+  }
+  return next;
+};
