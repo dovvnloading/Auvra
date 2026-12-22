@@ -1,16 +1,19 @@
 import * as THREE from 'three';
 import { setShadingModel } from '../../runtime/materials/shadingModel';
 import { BodyShaper, addExpression } from './body';
-import { coveredBodyVertices, fitItem } from './fit';
+import { coveredBodyVertices, fitItem, itemSkinWeights } from './fit';
 import { growBeard, placeBeard, type Beard } from './beard';
 import { clothKey } from './clothLook';
 import { BEARDS } from './detail';
 import { growHairLocks, growsInCoils, placeHairLocks, readStrandField, roomForLocks, type GrownLocks, type HairLocks, type PlacedLocks } from './hairLocks';
+import type { FaceMix } from './expressions';
 import type { CharacterKit, KitItem, KitSurface } from './kit';
+import { mouthLight } from './mouth';
+import { bendBones, bendPoints, type BentBones, type PoseMix } from './pose';
 import { wornItemIds, type CharacterRecipe } from './recipe';
-import type { BodyPoint } from './shaping';
+import type { BodyPoint, Carry } from './shaping';
 import { KIT_METRES } from './skeleton';
-import { BEARD_ROUGHNESS, BEARD_SPECULAR, EYES, HAIR_DRAWN_OUT, HAIR_SPECULAR, HAIR_UNDER_SHADE, TEETH_SHADE, hairHighlight, roughnessOf } from './looks';
+import { BEARD_ROUGHNESS, BEARD_SPECULAR, EYES, HAIR_DRAWN_OUT, HAIR_SPECULAR, HAIR_UNDER_SHADE, MOUTH_SPECULAR, TEETH_SHADE, hairHighlight, roughnessOf } from './looks';
 import { eyeLook, skinLook } from './skin';
 import { HAIR_PICTURES, SKIN_PARTS, SKIN_PICTURES, SKIN_WINDOWS, SkinPainter, isFaceTriangle, skinPictureKey, type HairPicture, type SkinPart, type SkinPicture } from './skinPainter';
 import { cornerTangents, domeEyeNormals, vertexNormals } from './surface';
@@ -26,6 +29,8 @@ interface SurfaceOptions {
   tangents?: boolean;
   /** Its normals are bent into the clear domes over the eyes' irises. */
   eyes?: boolean;
+  /** How much light reaches each of its vertices, 0 to 1. */
+  light?: Float32Array | null;
   /** Draws its triangles in this many groups, each with a material of its own; the group a triangle's corners are in. */
   groups?: { count: number; of: (a: number, b: number, c: number) => number };
 }
@@ -49,7 +54,7 @@ class SurfaceGeometry {
   private readonly groupOf: Uint8Array | null = null;
   private readonly groupCount: number;
 
-  constructor(surface: KitSurface, vertexCount: number, { tangents = false, eyes = false, groups }: SurfaceOptions = {}) {
+  constructor(surface: KitSurface, vertexCount: number, { tangents = false, eyes = false, light, groups }: SurfaceOptions = {}) {
     this.surface = surface;
     this.vertexCount = vertexCount;
     this.eyes = eyes;
@@ -63,6 +68,11 @@ class SurfaceGeometry {
     this.geometry.setAttribute('position', this.position);
     this.geometry.setAttribute('normal', this.normal);
     this.geometry.setAttribute('uv', new THREE.BufferAttribute(surface.uvs, 2));
+    if (light) {
+      const shades = new Float32Array(corners * 3);
+      surface.corners.forEach((vertex, corner) => shades.fill(light[vertex], corner * 3, corner * 3 + 3));
+      this.geometry.setAttribute('color', new THREE.BufferAttribute(shades, 3));
+    }
     // A copy, as hiding triangles rewrites it.
     this.index = new THREE.BufferAttribute(surface.triangles.slice(), 1);
     this.index.setUsage(THREE.DynamicDrawUsage);
@@ -336,6 +346,8 @@ interface FigurePart {
   mesh: THREE.Mesh;
   fringe: THREE.Mesh | null;
   hair: HairPaint | null;
+  /** The bones it hangs on, four a vertex. */
+  held: { bones: Uint8Array; weights: Float32Array };
   /** The locks grown on hair, once they are. */
   locks: LocksMesh | null;
   grown: HairLocks | null;
@@ -392,6 +404,35 @@ class SurfaceGlow {
   }
 }
 
+/** What the character is doing: how it is held, its face's movements by kit expression id, and where its eyes look. */
+export interface Acting {
+  pose: PoseMix;
+  face: FaceMix;
+  /** Degrees the eyes are turned to its left and up. */
+  gaze: readonly [number, number];
+}
+
+const STANDING: Acting = { pose: [], face: {}, gaze: [0, 0] };
+
+const sameFace = (a: FaceMix, b: FaceMix): boolean => a === b || [...new Set([...Object.keys(a), ...Object.keys(b)])].every((id) => (a[id] ?? 0) === (b[id] ?? 0));
+
+const samePose = (a: PoseMix, b: PoseMix): boolean => a === b || (a.length === b.length && a.every(([pose, share], at) => pose === b[at][0] && share === b[at][1]));
+
+/** Turns each eye about its middle. The left eye is the one with x above 0. */
+const turnEyes = (positions: Float32Array, [left, up]: readonly [number, number]): void => {
+  if (!left && !up) return;
+  const turn = new THREE.Quaternion().setFromEuler(new THREE.Euler(-THREE.MathUtils.degToRad(up), THREE.MathUtils.degToRad(left), 0, 'YXZ'));
+  const point = new THREE.Vector3();
+  for (const side of [1, -1]) {
+    const box = new THREE.Box3();
+    for (let at = 0; at < positions.length; at += 3) if (positions[at] * side > 0) box.expandByPoint(point.fromArray(positions, at));
+    const middle = box.getCenter(new THREE.Vector3());
+    for (let at = 0; at < positions.length; at += 3) {
+      if (box.containsPoint(point.fromArray(positions, at))) point.sub(middle).applyQuaternion(turn).add(middle).toArray(positions, at);
+    }
+  }
+};
+
 /** The editor's accent, laid thinly over the part of the body under the pointer. */
 const GLOW_COLOUR = '#f08a3c';
 const GLOW_STRENGTH = 0.34;
@@ -424,9 +465,13 @@ export class CharacterFigure {
   private readonly textures: FigureTextures;
   private readonly parts = new Map<string, FigurePart>();
   private readonly lifted = new THREE.Group();
-  /** Kit vertex places as shown: the shaped body, plus any face being tried. */
+  /** Kit vertex places as shown: the shaped body with its face moved, bent as its pose has it. */
   private shown: Float32Array;
-  private expression: { id: string; amount: number } | null = null;
+  /** The same before it is bent. */
+  private standing: Float32Array;
+  private acting: Acting = STANDING;
+  private bent: BentBones | null = null;
+  private readonly bodyWeights: Float32Array;
   private recipe: CharacterRecipe | null = null;
   private hiddenKey = '';
   private readonly bodyMesh: THREE.Mesh;
@@ -443,6 +488,8 @@ export class CharacterFigure {
     this.urlOf = urlOf;
     this.shaper = new BodyShaper(kit);
     this.shown = this.shaper.positions;
+    this.standing = this.shaper.positions;
+    this.bodyWeights = Float32Array.from(kit.weightValues, (value) => value / 255);
     this.textures = new FigureTextures(urlOf, () => this.changed());
     this.painter = new SkinPainter(kit, urlOf);
     this.body = new SurfaceGeometry(kit.body, kit.bodyVertexCount, {
@@ -458,8 +505,11 @@ export class CharacterFigure {
     this.root.add(this.lifted);
   }
 
-  /** Where on the body a ray lands, through whatever is worn there but not through hair, or null where it misses. */
-  touch(ray: THREE.Raycaster): { point: BodyPoint; place: THREE.Vector3 } | null {
+  /**
+   * Where on the body a ray lands, through whatever is worn there but not through hair, or null where it misses.
+   * `carry` says where the pose takes what a change of shape does there, if it is posed.
+   */
+  touch(ray: THREE.Raycaster): { point: BodyPoint; place: THREE.Vector3; carry?: Carry } | null {
     if (!this.lifted.visible) return null;
     const clothes = [...this.parts.values()].filter(({ item, mesh }) => mesh.visible && (item.kind === 'clothes' || item.kind === 'eyes'));
     const [hit] = ray.intersectObjects([this.bodyMesh, ...clothes.map(({ mesh }) => mesh)], false);
@@ -484,7 +534,21 @@ export class CharacterFigure {
     });
     const whole = [...total.values()].reduce((sum, share) => sum + share, 0);
     if (!whole) return null;
-    return { point: { vertices: [...total.keys()], weights: [...total.values()].map((share) => share / whole) }, place: hit.point };
+    const point = { vertices: [...total.keys()], weights: [...total.values()].map((share) => share / whole) };
+    return { point, place: hit.point, carry: this.carryAt(point) };
+  }
+
+  private carryAt({ vertices, weights }: BodyPoint): Carry | undefined {
+    const { bent } = this;
+    if (!bent) return undefined;
+    const pulls = new Map<number, number>();
+    vertices.forEach((vertex, at) => {
+      for (let slot = vertex * 4; slot < vertex * 4 + 4; slot += 1) {
+        const bone = this.kit.weightBones[slot];
+        pulls.set(bone, (pulls.get(bone) ?? 0) + weights[at] * this.bodyWeights[slot]);
+      }
+    });
+    return (own, moved) => bent.carry([...pulls], own, moved);
   }
 
   /** Lights up the body, and what is worn over it, by each body vertex's share (0 to 1), or not at all. */
@@ -517,10 +581,27 @@ export class CharacterFigure {
     this.onChange();
   }
 
-  /** Shows a face movement (by kit expression id) at `amount`, or none. */
-  setExpression(id: string | null, amount = 1): void {
-    this.expression = id ? { id, amount } : null;
-    if (this.recipe) this.place(true);
+  /** Has the character do something else, changing only what that changes. */
+  act(acting: Acting): void {
+    const before = this.acting;
+    this.acting = acting;
+    if (!this.recipe || this.disposed) return;
+    if (!samePose(before.pose, acting.pose) || !sameFace(before.face, acting.face)) this.place(true);
+    else if (before.gaze[0] !== acting.gaze[0] || before.gaze[1] !== acting.gaze[1]) {
+      for (const part of this.parts.values()) if (part.item.kind === 'eyes') this.placePart(part);
+      this.changed();
+    }
+  }
+
+  /** Which way a place in the root's space is from between the eyes, in degrees to the character's left and up, for eyes looking ahead at 0 and 0. */
+  wayTo(place: THREE.Vector3): [number, number] | null {
+    const eyes = [...this.parts.values()].find((part) => part.item.kind === 'eyes');
+    if (!eyes) return null;
+    const way = place.clone();
+    way.y -= this.lifted.position.y;
+    way.divideScalar(KIT_METRES).sub(new THREE.Box3().setFromArray(eyes.positions).getCenter(new THREE.Vector3()));
+    if (this.bent) way.applyQuaternion(this.bent.turns[this.bent.boneNamed('Head')].clone().invert());
+    return [THREE.MathUtils.radToDeg(Math.atan2(way.x, way.z)), THREE.MathUtils.radToDeg(Math.atan2(way.y, Math.hypot(way.x, way.z)))];
   }
 
   /** Shows `recipe`, changing only what it changes. */
@@ -590,13 +671,15 @@ export class CharacterFigure {
   /** Stands the character on the floor; `refit` first places the body and fits every add-on again. */
   private place(refit: boolean): void {
     if (refit) {
-      this.shown = this.expression ? this.withExpression(this.expression.id, this.expression.amount) : this.shaper.positions;
-      this.body.update(this.shown);
-      for (const part of this.parts.values()) {
-        fitItem(part.item, this.shown, part.positions, this.shaper.positions);
-        part.surface.update(part.positions);
-        placeLocks(part);
+      this.standing = this.withFace(this.acting.face);
+      this.bent = bendBones(this.kit, this.shaper.positions, this.acting.pose);
+      this.shown = this.standing;
+      if (this.bent) {
+        this.shown = new Float32Array(this.standing.length);
+        bendPoints(this.bent.moves, this.standing, this.kit.weightBones, this.bodyWeights, this.shown);
       }
+      this.body.update(this.shown);
+      for (const part of this.parts.values()) this.placePart(part);
       const { beard } = this;
       beard?.locks.place((into) => placeBeard(beard.grown, this.kit.body, this.shown, this.body.normals, into));
     }
@@ -609,6 +692,15 @@ export class CharacterFigure {
     this.lifted.position.y = -lowest * KIT_METRES;
     this.revision += 1;
     this.changed();
+  }
+
+  /** Fits an add-on over the body as it stands, then bends it with the body. */
+  private placePart(part: FigurePart): void {
+    fitItem(part.item, this.standing, part.positions, this.shaper.positions);
+    if (part.item.kind === 'eyes') turnEyes(part.positions, this.acting.gaze);
+    if (this.bent) bendPoints(this.bent.moves, part.positions, part.held.bones, part.held.weights, part.positions);
+    part.surface.update(part.positions);
+    placeLocks(part);
   }
 
   /** Shows what is ready to be seen, then tells the view. Each add-on appears once its pictures have arrived, so none is ever seen blank. */
@@ -725,27 +817,33 @@ export class CharacterFigure {
     if (this.recipe) this.paintMaterials(this.recipe);
   }
 
-  /** The shaped body with a face movement added. */
-  private withExpression(id: string, amount: number): Float32Array {
+  /** The shaped body with its face moved. */
+  private withFace(face: FaceMix): Float32Array {
+    const moves = Object.entries(face).filter(([, amount]) => amount);
+    if (!moves.length || !this.recipe) return this.shaper.positions;
     const out = new Float32Array(this.shaper.positions);
-    if (this.recipe) addExpression(this.kit, this.recipe.macros, this.shaper.positions, id, amount, out);
+    for (const [id, amount] of moves) addExpression(this.kit, this.recipe.macros, this.shaper.positions, id, amount, out);
     return out;
   }
 
   private makePart(item: KitItem): FigurePart {
     const { material: look } = item;
-    const surface = new SurfaceGeometry(item.surface, item.vertexCount, { tangents: Boolean(look.strands), eyes: item.kind === 'eyes' });
+    const light = mouthLight(this.kit, item);
+    const surface = new SurfaceGeometry(item.surface, item.vertexCount, { tangents: Boolean(look.strands), eyes: item.kind === 'eyes', light });
     const base = { metalness: 0, roughness: roughnessOf(item) };
     const hair = look.strands ? newHairPaint() : null;
     const material = hair
       ? hairMaterial(roughnessOf(item), hair)
       : item.kind === 'eyes'
         ? new THREE.MeshPhysicalMaterial({ ...base, map: this.eyes, clearcoat: EYES.coat, clearcoatRoughness: EYES.coatRoughness })
-        : new THREE.MeshStandardMaterial(base);
+        : light
+          ? new THREE.MeshPhysicalMaterial({ ...base, specularIntensity: MOUTH_SPECULAR[item.kind] })
+          : new THREE.MeshStandardMaterial(base);
     if (look.strands && material instanceof THREE.MeshPhysicalMaterial) {
       material.anisotropyMap = this.textures.get(look.strands, false);
       material.color.setScalar(HAIR_UNDER_SHADE);
     }
+    material.vertexColors = Boolean(light);
     material.side = look.doubleSided ? THREE.DoubleSide : THREE.FrontSide;
     if (look.texture && !look.strands) material.map = this.textures.get(look.texture, true);
     if (item.kind === 'teeth') material.color.setScalar(TEETH_SHADE);
@@ -768,7 +866,7 @@ export class CharacterFigure {
       fringe = softEdge(mesh, material, 3 + item.depth / 1000);
     }
     this.lifted.add(mesh);
-    const part: FigurePart = { item, surface, positions: new Float32Array(item.vertexCount * 3), material, mesh, fringe, hair, locks: null, grown: null, dyed: { texture: null, key: null } };
+    const part: FigurePart = { item, surface, positions: new Float32Array(item.vertexCount * 3), material, mesh, fringe, hair, held: itemSkinWeights(this.kit, item), locks: null, grown: null, dyed: { texture: null, key: null } };
     if (hair) this.attempt(this.growLocks(part));
     return part;
   }

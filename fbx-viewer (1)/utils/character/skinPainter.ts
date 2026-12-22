@@ -1,3 +1,4 @@
+import { AGE_ENDS, AGE_FORMS } from './ageLines';
 import { WHISKERS } from './beard';
 import { cutCloth, type ClothCut } from './clothCut';
 import { CLOTH_PATTERNS, GARMENTS, PLAIN_CLOTH, isUndyed, type ClothLook, type ClothPart, type GarmentPart } from './clothLook';
@@ -34,6 +35,8 @@ export const SKIN_WINDOWS: Readonly<Record<SkinPart, readonly [number, number, n
 
 const PICTURE_SIZES: Readonly<Record<SkinPicture, number>> = { colour: 2048, normal: 2048, surface: 1024 };
 const EYES_SIZE = 1024;
+/** The lists handed to a shader whose entries are four numbers each; every other list's are two. */
+const LISTS_OF_FOUR: ReadonlySet<string> = new Set(['strokes', 'ageEnds', 'ageForms']);
 const HAIR_SIZE = 2048;
 const TUFTS_SIZE = 1024;
 /** Larger than the stored pictures of clothes, so that a pattern printed on one is sharp. */
@@ -176,9 +179,8 @@ class Bench {
         gl.uniform1i(place, unit);
         unit += 1;
       } else if (value instanceof Float32Array) {
-        // Lists are named by how many numbers each of theirs has.
         if (value.length === 0) continue;
-        if (key === 'strokes') gl.uniform4fv(place, value);
+        if (LISTS_OF_FOUR.has(key)) gl.uniform4fv(place, value);
         else gl.uniform2fv(place, value);
       } else if (typeof value === 'number') gl.uniform1f(place, value);
       else if (value.length === 2) gl.uniform2f(place, value[0], value[1]);
@@ -352,9 +354,9 @@ export class SkinPainter {
     if (picture === 'colour' ? !relief.key : relief.key !== reliefKey) {
       const size = PICTURE_SIZES.normal;
       bench.into(relief.texture, size);
-      bench.use(FILL_VERTEX, SPARE_FRAGMENT, { skin: bench.mixed, plain: [0, 0.55, 0, 1], usesSkin: 0, window, rows: 1 });
+      bench.use(FILL_VERTEX, SPARE_FRAGMENT, { skin: bench.mixed, plain: [0, 0.55, 0, 0], usesSkin: 0, window, rows: 1 });
       bench.fill();
-      bench.drawBody(RELIEF_FRAGMENT, size, { skin: bench.mixed, old: look.old, gloss: look.gloss, ...marks, window, rows: 1 });
+      bench.drawBody(RELIEF_FRAGMENT, size, { skin: bench.mixed, old: look.old, gloss: look.gloss, ...marks, ageEnds: AGE_ENDS, ageForms: AGE_FORMS, window, rows: 1 });
       relief.key = reliefKey;
     }
     const size = PICTURE_SIZES[picture];
@@ -501,7 +503,7 @@ export class SkinPainter {
       if (!part || !look || isUndyed(look)) return { picture, dyed: 0, outlineCount: 0, window, rows: -1 };
       const pattern = part.plainOnly ? 0 : Math.max(0, CLOTH_PATTERNS.findIndex(({ id }) => id === look.pattern));
       return {
-        picture, dyed: 1, before: linear(part.colour), ground: linear(look.colour ?? part.colour), second: linear(look.second ?? PLAIN_CLOTH.second), pattern,
+        picture, dyed: 1, before: linear(part.colour), ground: linear(look.colour ?? part.colour), second: linear(look.second), pattern, size: look.size,
         printed: part.printed ? 1 : 0, keepsPale: part.keepsPale ? 1 : 0, outline: new Float32Array(part.outline?.flat() ?? []), outlineCount: part.outline?.length ?? 0, window, rows: -1,
       };
     };

@@ -1,4 +1,5 @@
 import type { CharacterKit, KitSlider } from './kit';
+import { faceShape } from './mouth';
 
 /**
  * How a body is shaped: a few broad settings (the "macros": gender, age, build, height, ancestry)
@@ -259,7 +260,7 @@ export const addExpression = (kit: CharacterKit, macros: BodyMacros, positions: 
   [expression.african, expression.asian, expression.caucasian].forEach((index, at) => {
     const share = total > 0 ? shares[at] / total : 1 / 3;
     if (!(share > 0)) return;
-    const { vertices, offsets } = kit.shape(index);
+    const { vertices, offsets } = faceShape(kit, index);
     const weight = share * scale;
     for (let step = 0; step < vertices.length; step += 1) {
       const vertex = vertices[step] * 3;

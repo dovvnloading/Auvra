@@ -2,8 +2,9 @@ import React, { useRef, useState } from 'react';
 import { ColourField } from '../UI/ColourPicker';
 import { ChevronDownIcon, ResetIcon } from '../UI/Icons';
 import { IconButton, Popover } from '../UI/kit';
-import { CLOTH_PATTERNS, GARMENTS, PLAIN_CLOTH, isUndyed, type ClothLook, type ClothPattern, type GarmentPart } from '../../utils/character/clothLook';
+import { CLOTH_PATTERNS, GARMENTS, PATTERN_SIZES, PLAIN_CLOTH, isUndyed, type ClothLook, type ClothPattern, type GarmentPart } from '../../utils/character/clothLook';
 import type { CharacterRecipe } from '../../utils/character/recipe';
+import { SettingRow } from './controls';
 
 /** The colours and patterns of what a character wears, a row for each part of it. */
 
@@ -64,9 +65,22 @@ const PatternPicker: React.FC<{ label: string; look: ClothLook; ground: string; 
             })}
           </div>
           {look.pattern !== 'plain' && (
-            <div className="mt-2 flex items-center gap-2 border-t border-line pt-2">
-              <ColourField value={look.second} onChange={(second) => onChange({ ...look, second: second.toLowerCase() })} label={`${label} pattern colour`} />
-              <span className="text-2xs text-ink-3">{chosen.label} colour</span>
+            <div className="mt-2 space-y-2 border-t border-line pt-2">
+              <div className="flex items-center gap-2">
+                <ColourField value={look.second} onChange={(second) => onChange({ ...look, second: second.toLowerCase() })} label={`${label} pattern colour`} />
+                <span className="text-2xs text-ink-2">{chosen.label} colour</span>
+              </div>
+              <SettingRow
+                label="Pattern size"
+                value={look.size}
+                min={PATTERN_SIZES.min}
+                max={PATTERN_SIZES.max}
+                step={0.05}
+                shown={`${Math.round(look.size * 100)}%`}
+                changed={look.size !== PLAIN_CLOTH.size}
+                onChange={(size) => onChange({ ...look, size })}
+                onReset={() => onChange({ ...look, size: PLAIN_CLOTH.size })}
+              />
             </div>
           )}
         </div>

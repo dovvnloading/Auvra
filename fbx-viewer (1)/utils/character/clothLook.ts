@@ -5,7 +5,12 @@ export interface ClothLook {
   pattern: ClothPattern;
   /** The pattern's other colour. */
   second: string;
+  /** How large the pattern is printed: 1 as it was drawn. */
+  size: number;
 }
+
+/** The smallest and largest a pattern is printed. */
+export const PATTERN_SIZES = { min: 0.4, max: 2.5 } as const;
 
 export type ClothPattern = 'plain' | 'stripes' | 'pinstripes' | 'checks' | 'tartan' | 'dots' | 'camouflage';
 
@@ -20,7 +25,7 @@ export const CLOTH_PATTERNS: readonly { id: ClothPattern; label: string }[] = [
   { id: 'camouflage', label: 'Camouflage' },
 ];
 
-export const PLAIN_CLOTH: Readonly<ClothLook> = { colour: null, pattern: 'plain', second: '#f2efe8' };
+export const PLAIN_CLOTH: Readonly<ClothLook> = { colour: null, pattern: 'plain', second: '#f2efe8', size: 1 };
 
 /** Whether a part is just as the kit has it. */
 export const isUndyed = (look: ClothLook | undefined): boolean => !look || (look.colour === null && look.pattern === 'plain');
@@ -115,6 +120,6 @@ export const GARMENTS: Readonly<Record<string, Garment>> = {
 /** What a garment is painted from: empty where all of it is as the kit has it. */
 export const clothKey = (itemId: string, cloth: Partial<Record<ClothPart, ClothLook>>): string =>
   (GARMENTS[itemId]?.parts ?? []).filter(({ part }) => !isUndyed(cloth[part])).map(({ part }) => {
-    const { colour, pattern, second } = cloth[part]!;
-    return [part, colour ?? '', pattern, pattern === 'plain' ? '' : second].join(' ');
+    const { colour, pattern, second, size } = cloth[part]!;
+    return [part, colour ?? '', pattern, ...(pattern === 'plain' ? [] : [second, size])].join(' ');
   }).join('|');

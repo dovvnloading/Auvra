@@ -1,5 +1,5 @@
 import { DEFAULT_MACROS, isOneWay, type BodyMacros } from './body';
-import { CLOTH_PARTS, CLOTH_PATTERNS, PLAIN_CLOTH, SLOT_PARTS, isUndyed, type ClothLook, type ClothPart } from './clothLook';
+import { CLOTH_PARTS, CLOTH_PATTERNS, PATTERN_SIZES, PLAIN_CLOTH, SLOT_PARTS, isUndyed, type ClothLook, type ClothPart } from './clothLook';
 import { BEARDS, MAKEUP_COLOURS, PLAIN_SKIN, SCARS, type MakeupColours, type SkinDetails } from './detail';
 import type { CharacterKit, KitItemKind, KitItemSlot } from './kit';
 import { isEyeColour } from './skin';
@@ -101,11 +101,12 @@ const recordOf = (value: unknown): Record<string, unknown> => (value && typeof v
 const readCloth = (stored: unknown): CharacterRecipe['cloth'] => {
   const cloth: CharacterRecipe['cloth'] = {};
   for (const part of CLOTH_PARTS) {
-    const { colour, pattern, second } = recordOf(recordOf(stored)[part]);
+    const { colour, pattern, second, size } = recordOf(recordOf(stored)[part]);
     const look: ClothLook = {
       colour: colourOr(colour, null),
       pattern: CLOTH_PATTERNS.find(({ id }) => id === pattern)?.id ?? 'plain',
       second: colourOr(second, PLAIN_CLOTH.second),
+      size: clamp(size, PATTERN_SIZES.min, PATTERN_SIZES.max, PLAIN_CLOTH.size),
     };
     if (!isUndyed(look)) cloth[part] = look;
   }
@@ -166,7 +167,7 @@ export const wornItemIds = (recipe: CharacterRecipe): string[] => [
 ];
 
 const sameCloth = (a: ClothLook = PLAIN_CLOTH, b: ClothLook = PLAIN_CLOTH): boolean =>
-  a.colour === b.colour && a.pattern === b.pattern && (a.pattern === 'plain' || a.second === b.second);
+  a.colour === b.colour && a.pattern === b.pattern && (a.pattern === 'plain' || (a.second === b.second && a.size === b.size));
 
 /** The settings two recipes differ in, by name. */
 export const changedSettings = (a: CharacterRecipe, b: CharacterRecipe): string[] => [

@@ -6,6 +6,7 @@ const KIT_URL = new URL('../../data/character/body.kit', import.meta.url).href;
 const PEOPLE_URL = new URL('../../data/character/people/people.json', import.meta.url).href;
 const PORTRAIT_URLS = import.meta.glob('../../data/character/people/*.jpg', { eager: true, query: '?url', import: 'default' }) as Record<string, string>;
 const BEARD_URLS = import.meta.glob('../../data/character/beards/*.jpg', { eager: true, query: '?url', import: 'default' }) as Record<string, string>;
+const STAGE_URLS = import.meta.glob('../../data/character/{poses,faces}/*.jpg', { eager: true, query: '?url', import: 'default' }) as Record<string, string>;
 const TEXTURE_URLS = import.meta.glob('../../data/character/textures/*', { eager: true, query: '?url', import: 'default' }) as Record<string, string>;
 
 /** Where a picture of the kit is served from. */
@@ -17,6 +18,9 @@ export const textureUrl = (name: string): string => {
 
 /** Where the picture of a beard style is served from, if there is one. */
 export const beardPicture = (id: string): string | null => BEARD_URLS[`../../data/character/beards/${id}.jpg`] ?? null;
+
+/** Where the picture of a pose or an expression is served from, if there is one. */
+export const stagePicture = (set: 'poses' | 'faces', id: string): string | null => STAGE_URLS[`../../data/character/${set}/${id}.jpg`] ?? null;
 
 let loading: Promise<CharacterKit> | null = null;
 
