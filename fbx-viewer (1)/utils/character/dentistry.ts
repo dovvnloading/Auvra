@@ -3,7 +3,7 @@ import { GUM_COLUMNS, GUM_ROWS, GUM_ROW_DEPTHS, GUM_VERTICES, TOOTH_COLUMNS, gum
 import type { CharacterKit, KitItem } from './kit';
 import { isUpperJaw } from './mouth';
 import { CUT_OUTLINES, Fittings, onSeat, setBox, setStone, setStud, type Seat } from './stones';
-import { GEM_CUTS, PLAIN_TEETH, TEETH, TOOTH_STANDS, breakOf, toothChance, wornTo, type GemCut, type TeethLook, type ToothCare, type ToothStand, type ToothWork } from './teeth';
+import { GEM_CUTS, PLAIN_TEETH, TEETH, TOOTH_STANDS, breakOf, toothChance, wornTo, type TeethLook, type ToothCare, type ToothStand, type ToothWork } from './teeth';
 import { SLICE_HEIGHTS, shapeOfTooth, type Slice } from './toothShapes';
 import { cross, dot, meets, minus, plus, readAt, unit, type Vector } from './vectors';
 
