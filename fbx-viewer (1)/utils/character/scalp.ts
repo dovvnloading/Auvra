@@ -47,6 +47,8 @@ export class Head {
   /** The triangles hair can grow on, by their first corners. */
   readonly triangles: readonly number[];
   private readonly corners: readonly Vector[];
+  /** The middle of each of those, and the square of how far it reaches from there. */
+  private readonly rounds: readonly { middle: Vector; reach: number }[];
   /** The body vertex nearest the middle of each cell, or -1. */
   private readonly nearest: Int32Array;
   /** Body vertices of the neck, the shoulders, the back and the chest. */
@@ -67,6 +69,12 @@ export class Head {
     }
     this.triangles = found;
     this.corners = found.map((triangle) => [0, 1, 2].map((at) => corners[triangles[triangle + at]]) as Vector);
+
+    this.rounds = this.corners.map((triangle) => {
+      const places3 = triangle.map((vertex) => readAt(places, vertex * 3));
+      const middle = plus(plus(places3[0], places3[1]), places3[2]).map((value) => value / 3) as Vector;
+      return { middle, reach: Math.max(...places3.map((place) => dot(minus(place, middle), minus(place, middle)))) * 1.02 };
+    });
 
     const [wide, high, deep] = ROOM.cells;
     this.nearest = new Int32Array(wide * high * deep).fill(-1);
@@ -101,6 +109,10 @@ export class Head {
     let nearest: Rooted | null = null;
     let least = Infinity;
     this.corners.forEach((triangle, at) => {
+      const { middle, reach } = this.rounds[at];
+      const [x, y, z] = [middle[0] - from[0], middle[1] - from[1], middle[2] - from[2]];
+      const along = x * way[0] + y * way[1] + z * way[2];
+      if (along < 0 || x * x + y * y + z * z - along * along > reach) return;
       const met = meets(from, way, [triangle], places);
       if (!met || met.far >= least) return;
       least = met.far;
@@ -151,13 +163,12 @@ export class Head {
     return x < 0 || y < 0 || z < 0 || x >= wide || y >= high || z >= deep ? -1 : this.nearest[(x * high + y) * deep + z];
   }
 
-  /** Moves a place out until it is `clear` of the skin, if it is not. */
-  keepOff(place: Vector, clear: number): Vector {
+  /** Which way the skin nearest a place faces, and how far off it the place is, if any is near. */
+  offSkin(place: Vector): { out: Vector; above: number } | null {
     const vertex = this.skinBy(place);
-    if (vertex < 0) return place;
+    if (vertex < 0) return null;
     const out = readAt(this.normals, vertex * 3);
-    const above = dot(minus(place, readAt(this.kit.basePositions, vertex * 3)), out);
-    return above < clear ? plus(place, out, Math.min(0.12, clear - above)) : place;
+    return { out, above: dot(minus(place, readAt(this.kit.basePositions, vertex * 3)), out) };
   }
 
   /** The vertex of the neck or shoulders nearest a place. */
@@ -213,8 +224,10 @@ const GRID = { from: [6.2, -1], step: 0.02, rows: 160, columns: 162 } as const;
 const measured = new Map<Hairline, Float32Array>();
 
 /** How far inside a hairline a place is (decimetres), and less than 0 outside it. */
-export const insideHairline = (line: Hairline, [, y, z]: Vector): number => {
+export const insideHairline = (line: Hairline, [x, high, z]: Vector): number => {
   const { from, step, rows, columns } = GRID;
+  // As it grew, it is not straight over the forehead: it wanders, and comes a little lower in the middle than beside it.
+  const y = line === 'soft' && z > 0.9 ? high + smooth(0.9, 1.15, z) * (0.07 * (noiseAt([x * 7, 0, 0], 41) - 0.5) + 0.05 * smooth(0.22, 0, Math.abs(x)) - 0.04 * smooth(0.2, 0.4, Math.abs(x)) * smooth(0.62, 0.45, Math.abs(x))) : high;
   let grid = measured.get(line);
   if (!grid) {
     grid = Float32Array.from({ length: rows * columns }, (_, at) => measuredInside(line, from[0] + Math.floor(at / columns) * step, from[1] + (at % columns) * step));
@@ -239,26 +252,95 @@ export const noiseAt = ([x, y, z]: Vector, seed = 0): number => {
   return mix(layer(0), layer(1), tz);
 };
 
-/** Boxes the scalp is parted into, laid like bricks in rings about the crown: the box a place is in, its middle as a way out from the head, and how far inside its edges the place is (decimetres). */
-export interface ScalpBox { id: number; middle: Vector; inside: number }
-export const boxAt = (place: Vector, size: number, turned = 0): ScalpBox => {
+/**
+ * How the scalp is parted into boxes for braids, twists and locs: in rows about a line, a parting that runs from the
+ * forehead (`front`) to the crown (`back`), or if there is none, about the crown. Ways are out from the middle of the head.
+ * Each row's boxes stand over the gaps of the next, as bricks do, so that what hangs from one covers the parting below it.
+ */
+export interface Parting {
+  /** How large a box is, in decimetres. */
+  size: number;
+  back: Vector;
+  front?: Vector;
+}
+/** A box: where its middle is, and how far inside its edges a place is (decimetres). */
+export interface ScalpBox { id: number; row: number; along: number; inside: number }
+
+/** A head is about this far from its middle to its skin. */
+const HEAD_FAR = 0.95;
+interface PartingFrame { step: number; line: boolean; long: number; back: Vector; ahead: Vector; aside: Vector; front: Vector; on: Vector }
+const partingFrames = new WeakMap<Parting, PartingFrame>();
+const frameOf = (parting: Parting): PartingFrame => {
+  let frame = partingFrames.get(parting);
+  if (!frame) {
+    const back = unit(parting.back);
+    const front = parting.front ? unit(parting.front) : back;
+    const ahead = unit(plus(parting.front ? front : [0, 0, 1], back, -dot(parting.front ? front : [0, 0, 1], back)));
+    const long = parting.front ? Math.acos(dot(front, back)) : 0;
+    partingFrames.set(parting, frame = {
+      step: parting.size / HEAD_FAR, line: Boolean(parting.front), long, back, ahead, front,
+      // To the character's left.
+      aside: unit(cross(back, ahead)).map((value, _, all) => value * (Math.sign(all[0]) || 1)) as Vector,
+      on: plus(ahead.map((value) => value * Math.cos(long)) as Vector, back, -Math.sin(long)),
+    });
+  }
+  return frame;
+};
+/** How far a row is from the line, how long the round back end of it and its straight side are, and how wide its boxes are: round the crown so that they go up in it. */
+const rowOf = ({ step, line, long }: PartingFrame, row: number): [down: number, end: number, side: number, wide: number, count: number] => {
+  const down = (row + (line ? 0.5 : 0)) * step;
+  const end = (Math.PI / 2) * Math.sin(down);
+  const count = line ? 0 : Math.max(4, Math.round((4 * end) / step));
+  return [down, end, long * Math.cos(down), line ? step : (4 * end) / count, count];
+};
+
+/** The box a place is in. */
+export const boxAt = (place: Vector, parting: Parting): ScalpBox => {
+  const frame = frameOf(parting);
+  const { step, line, long, back, ahead, aside, front, on } = frame;
   const from = minus(place, HEAD_MIDDLE);
   const far = Math.hypot(...from);
-  const down = Math.acos(Math.min(1, Math.max(-1, from[1] / far)));
-  // A head is about 0.95 dm from its middle to its skin.
-  const step = size / 0.95;
-  const ring = Math.floor(down / step + 0.5);
-  if (ring === 0) return { id: 0, middle: [0, 1, 0], inside: (step / 2 - down) * far };
-  const count = Math.max(4, Math.round((2 * Math.PI * Math.sin(ring * step)) / step));
-  const start = turned + (ring % 2) / 2;
-  const round = (Math.atan2(from[0], from[2]) / (2 * Math.PI)) * count + start;
-  const box = Math.floor(round + 0.5);
-  const angle = ((box - start) / count) * 2 * Math.PI;
-  return {
-    id: ring * 1000 + ((box % count) + count) % count,
-    middle: [Math.sin(ring * step) * Math.sin(angle), Math.cos(ring * step), Math.sin(ring * step) * Math.cos(angle)],
-    inside: Math.min(step / 2 - Math.abs(down - ring * step), ((0.5 - Math.abs(round - box)) / count) * 2 * Math.PI * Math.sin(down)) * far,
-  };
+  const way = from.map((value) => value / far) as Vector;
+  const across = dot(way, aside);
+  const over = Math.atan2(dot(way, ahead), dot(way, back));
+  const beside = line && over >= 0 && over <= long;
+  const behind = !beside && over < 0 && over > long / 2 - Math.PI;
+  const down = beside ? Math.asin(Math.min(1, Math.abs(across))) : Math.acos(Math.min(1, Math.max(-1, dot(way, behind || !line ? back : front))));
+  const row = Math.max(0, Math.floor(down / step + (line ? 0 : 0.5)));
+  const [middle, end, side, wide, count] = rowOf(frame, row);
+  const off = step / 2 - Math.abs(down - middle);
+  if (!row && !line) return { id: 0, row, along: 0, inside: off * far };
+  // How far round from the back of the row.
+  let round = beside ? end + (over / long) * side
+    : behind || !line ? (Math.atan2(Math.abs(across), -dot(way, ahead)) / (Math.PI / 2)) * end
+      : end + side + (Math.atan2(dot(way, on), Math.abs(across)) / (Math.PI / 2)) * end;
+  if (across < 0) round = -round;
+  const shift = (row % 2) / 2;
+  const box = Math.round(round / wide + shift);
+  const along = (box - shift) * wide;
+  return { id: row * 1000 + (count ? ((box % count) + count) % count : box), row, along, inside: Math.min(off, wide / 2 - Math.abs(round - along)) * far };
+};
+
+/** The way out from the middle of the head to a place in a row, `down` from its middle and `round` along it (both in boxes). */
+export const wayToBox = (parting: Parting, { row, along }: Pick<ScalpBox, 'row' | 'along'>, down = 0, round = 0): Vector => {
+  const frame = frameOf(parting);
+  const { step, long, back, ahead, aside, front, on } = frame;
+  const [middle, end, side, wide] = rowOf(frame, row);
+  const far = Math.max(0, middle + down * step);
+  const at = along + round * wide;
+  const [length, hand] = [Math.abs(at), Math.sign(at) || 1];
+  const sum = (a: Vector, by: number, b: Vector, and: number): Vector => plus(a.map((value) => value * by) as Vector, b, and);
+  if (!row && !frame.line) return sum(back, Math.cos(Math.hypot(down, round) * step), unit(sum(ahead, down + 1e-6, aside, round)), Math.sin(Math.hypot(down, round) * step));
+  if (length <= end || !frame.line) {
+    const turn = (length / end) * (Math.PI / 2);
+    return sum(back, Math.cos(far), sum(ahead, -Math.cos(turn), aside, hand * Math.sin(turn)), Math.sin(far));
+  }
+  if (length <= end + side) {
+    const over = ((length - end) / side) * long;
+    return sum(sum(back, Math.cos(over), ahead, Math.sin(over)), Math.cos(far), aside, hand * Math.sin(far));
+  }
+  const turn = ((length - end - side) / end) * (Math.PI / 2);
+  return sum(front, Math.cos(far), sum(aside, hand * Math.cos(turn), on, Math.sin(turn)), Math.sin(far));
 };
 
 /**

@@ -157,7 +157,7 @@ class Bench {
     gl.bindVertexArray(shape);
     gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
     gl.bufferData(gl.ARRAY_BUFFER, corners, gl.STATIC_DRAW);
-    for (const [at, size, from] of [[0, 2, 0], [1, 4, 2], [2, 2, 6]]) {
+    for (const [at, size, from] of [[0, 2, 0], [1, 4, 2], [2, 2, 6], [3, 2, 8]]) {
       gl.enableVertexAttribArray(at);
       gl.vertexAttribPointer(at, size, gl.FLOAT, false, STRAND_CORNER * 4, from * 4);
     }
@@ -210,7 +210,7 @@ class Bench {
         gl.attachShader(handle, shader);
         if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS) && !gl.isContextLost()) throw new Error(`The skin painter could not start: ${gl.getShaderInfoLog(shader) ?? ''}`);
       }
-      for (const [at, attributes] of [['uv'], ['place', 'strand'], ['openness', 'edges']].entries()) for (const attribute of attributes) gl.bindAttribLocation(handle, at, attribute);
+      for (const [at, attributes] of [['uv'], ['place', 'strand'], ['openness', 'edges'], ['leaning']].entries()) for (const attribute of attributes) gl.bindAttribLocation(handle, at, attribute);
       gl.linkProgram(handle);
       if (!gl.getProgramParameter(handle, gl.LINK_STATUS) && !gl.isContextLost()) throw new Error(`The skin painter could not start: ${gl.getProgramInfoLog(handle) ?? ''}`);
       program = { handle, places: new Map() };
