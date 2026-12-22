@@ -15,7 +15,10 @@ export const roughnessOf = (item: KitItem): number => (item.kind === 'eyes' ? EY
 export const EYES = { roughness: 0.42, coat: 1, coatRoughness: 0.025 } as const;
 
 /** Teeth sit in the shade of the mouth, which nothing else tells the light. */
-export const TEETH_SHADE = 0.55;
+export const TEETH_SHADE = 0.92;
+
+/** What is in the mouth has the lips round it, not the sky: it mirrors this much of what it would in the open. */
+export const MOUTH_SPECULAR: Readonly<Record<string, number>> = { teeth: 0.45, tongue: 0.1 };
 
 /** How strong hair's highlights are against another surface's: half its light is lost among the strands. */
 export const HAIR_SPECULAR = 0.85;

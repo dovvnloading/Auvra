@@ -2,6 +2,7 @@ import { Matrix4, Quaternion, Vector3 } from 'three';
 import type { RigJoint } from '../autoRig/bodySkeleton';
 import type { CharacterKit } from './kit';
 import { KIT_METRES, characterSkeleton } from './skeleton';
+import type { Vector } from './vectors';
 
 /**
  * Poses the creator shows a character in. A pose says which way limbs point, in the character's own
@@ -75,14 +76,14 @@ export const POSES: readonly Pose[] = [
   {
     id: 'guard', label: 'On guard', hips: [4, -22, 0], back: [10, -8, 0], head: [2, 26, 0],
     arms: {
-      left: { upper: [0.25, -0.8, 0.62], fore: [-0.12, 0.85, 0.62], twist: 20, curl: 1 },
-      right: { upper: [0.45, -1, 0.1], fore: [-0.3, 0.9, 0.55], twist: 20, curl: 1 },
+      left: { upper: [0.25, -0.8, 0.62], fore: [-0.12, 0.85, 0.62], twist: -60, curl: 1 },
+      right: { upper: [0.45, -1, 0.1], fore: [-0.3, 0.9, 0.55], twist: -60, curl: 1 },
     },
     legs: { left: { thigh: [0.18, -1, 0.42], shin: [0.08, -1, -0.12], foot: [0.1, -0.35, 1] }, right: { thigh: [0.26, -1, -0.12], shin: [0.14, -1, -0.42], foot: [0.5, -0.5, 0.8] } },
   },
   {
-    id: 'reach', label: 'Reaching up', back: [-6, 0, 0], head: [-16, 0, 0],
-    arms: { upper: [0.42, 1, 0.1], fore: [0.16, 1, 0.16], hand: [0.05, 1, 0.1], curl: 0.1, lift: 22 },
+    id: 'cheer', label: 'Cheering', back: [-6, 0, 0], head: [-10, 0, 0],
+    arms: { upper: [1, 0.55, 0.2], fore: [0.12, 1, 0.15], twist: 40, curl: 1, lift: 16 },
   },
   {
     id: 'crouch', label: 'Crouching', hips: [22, 0, 0], back: [24, 0, 0], head: [-34, 0, 0],
@@ -99,9 +100,12 @@ const turned = ([nod, turn, lean]: Turn, share = 1): Quaternion => {
   return about([0, 1, 0], turn).multiply(about([1, 0, 0], nod)).multiply(about([0, 0, 1], -lean));
 };
 
-/** How far each joint of a closed finger bends, from the hand out, in degrees; a thumb folds over them. */
-const FINGER_BENDS = [72, 92, 58] as const;
-const THUMB_BENDS = [18, 28, 42] as const;
+/** How far each joint of a closed finger bends, from the hand out, in degrees. */
+const FINGER_BENDS = [76, 92, 44] as const;
+/** Which way a thumb's bones point in a fist, over the closed fingers: along the hand, towards the first finger's side, out of the palm. */
+const THUMB_FOLDED: readonly Direction[] = [[1.7, 0.8, 1.9], [2.4, -2.2, 1.3], [0.2, -2.2, -0.3]];
+/** How much of their spread fingers lose as soon as they close at all; the rest goes as they close further. */
+const FINGERS_GATHER = 0.45;
 
 /** Each joint's turn from how the body stands to how the pose has it, against its parent's, for joints standing as `joints`. */
 const poseTurns = (joints: readonly RigJoint[], pose: Pose): Quaternion[] => {
@@ -145,16 +149,32 @@ const poseTurns = (joints: readonly RigJoint[], pose: Pose): Quaternion[] => {
         const index = place(`${side}HandIndex1`).sub(hand);
         const little = place(`${side}HandPinky1`).sub(hand);
         const palm = little.clone().cross(index).multiplyScalar(out).normalize();
-        for (const finger of ['Thumb', 'Index', 'Middle', 'Ring', 'Pinky']) {
-          const bends = finger === 'Thumb' ? THUMB_BENDS : FINGER_BENDS;
-          bends.forEach((bend, joint) => {
+        const straight = place(`${side}HandMiddle2`).sub(place(`${side}HandMiddle1`)).normalize();
+        const gather = Math.min(1, FINGERS_GATHER + arm.curl);
+        for (const finger of ['Index', 'Middle', 'Ring', 'Pinky']) {
+          FINGER_BENDS.forEach((bend, joint) => {
             const name = `${side}Hand${finger}${joint + 1}`;
             const along = place(`${side}Hand${finger}${joint + 2}`).sub(place(name)).normalize();
-            // A thumb folds across the palm as well as towards it.
-            const towards = finger === 'Thumb' ? palm.clone().addScaledVector(little.clone().sub(index).normalize(), 0.8) : palm;
-            local[at.get(name)!].setFromAxisAngle(along.cross(towards).normalize(), bend * arm.curl! * RADIANS);
+            const turn = local[at.get(name)!];
+            turn.identity();
+            if (joint === 0) {
+              const gathered = along.clone().lerp(straight, gather).normalize();
+              turn.setFromUnitVectors(along, gathered);
+              along.copy(gathered);
+            }
+            turn.premultiply(new Quaternion().setFromAxisAngle(along.cross(palm).normalize(), bend * arm.curl! * RADIANS));
           });
         }
+        const length = place(`${side}HandMiddle1`).sub(hand).normalize();
+        const across = index.clone().sub(little).projectOnPlane(length).normalize();
+        const outward = palm.projectOnPlane(length).projectOnPlane(across).normalize();
+        const held = above(`${side}HandThumb1`);
+        THUMB_FOLDED.forEach(([along, over, out], joint) => {
+          const name = `${side}HandThumb${joint + 1}`;
+          const end = `${side}HandThumb${joint + 2}`;
+          const folded = length.clone().multiplyScalar(along).addScaledVector(across, over).addScaledVector(outward, out).normalize();
+          point(name, end, place(end).sub(place(name)).normalize().lerp(folded, arm.curl!).applyQuaternion(held));
+        });
       }
     }
     const leg = pose.legs && sided<LegPose>(pose.legs);
@@ -178,6 +198,12 @@ export interface BentBones {
   turns: readonly Quaternion[];
   /** The number of the kit bone with a name. */
   boneNamed: (name: string) => number;
+  /**
+   * How far a change to the body's shape moves a point of it as posed. The change moves the point by `own` on the body as
+   * it stands, and `moved` says how far it moves the middle of some of that body's vertices: a longer upper arm takes a
+   * raised hand up, not down. `held` are the bones that hold the point, and by how much.
+   */
+  carry: (held: readonly (readonly [bone: number, weight: number])[], own: Readonly<Vector>, moved: (vertices: ArrayLike<number>) => Readonly<Vector>) => Vector;
 }
 
 /** The bones of a body shaped to `positions` (kit vertex places, standing) held in a mix of poses; null for standing as made. */
@@ -199,6 +225,7 @@ export const bendBones = (kit: CharacterKit, positions: Float32Array, mix: PoseM
   }
   const turns: Quaternion[] = [];
   const places: Vector3[] = [];
+  const boneNamed = (name: string) => kit.bones.findIndex((bone) => bone.name === name);
   const matrices = joints.map((joint, index) => {
     const { x, y, z, w } = sums[index];
     const rest = new Vector3(...joint.position).divideScalar(KIT_METRES);
@@ -218,7 +245,32 @@ export const bendBones = (kit: CharacterKit, positions: Float32Array, mix: PoseM
     const { elements } = matrices[joint];
     for (let row = 0; row < 3; row += 1) for (let column = 0; column < 4; column += 1) moves[bone * 12 + row * 4 + column] = elements[column * 4 + row];
   });
-  return { moves, turns: [...jointOfBone].map((joint) => turns[joint]), boneNamed: (name) => kit.bones.findIndex((bone) => bone.name === name) };
+  const carry: BentBones['carry'] = (held, own, moved) => {
+    // How far each joint on the way to the point goes, standing and as posed: with its parent, and further from it or nearer.
+    const known = new Map<number, { standing: Vector3; posed: Vector3 }>();
+    const goes = (joint: number): { standing: Vector3; posed: Vector3 } => {
+      const before = known.get(joint);
+      if (before) return before;
+      const { name, parent } = joints[joint];
+      const standing = new Vector3(...moved(kit.bones[boneNamed(name)].head));
+      const posed = standing.clone();
+      if (parent >= 0) {
+        const from = goes(parent);
+        posed.sub(from.standing).applyQuaternion(turns[parent]).add(from.posed);
+      }
+      const both = { standing, posed };
+      known.set(joint, both);
+      return both;
+    };
+    const sum = new Vector3();
+    for (const [bone, weight] of held) {
+      const joint = jointOfBone[bone];
+      const { standing, posed } = goes(joint);
+      sum.addScaledVector(new Vector3(...own).sub(standing).applyQuaternion(turns[joint]).add(posed), weight);
+    }
+    return sum.toArray();
+  };
+  return { moves, turns: [...jointOfBone].map((joint) => turns[joint]), boneNamed, carry };
 };
 
 /** Moves points hung on bones, four bones and weights a point, to where the bones have taken them. `points` and `out` may be the same. */

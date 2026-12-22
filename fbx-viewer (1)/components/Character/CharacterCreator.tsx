@@ -3,9 +3,11 @@ import { useScene } from '../../context/SceneContext';
 import type { LoadedModelData } from '../../types';
 import { appConfirm } from '../../utils/appDialogs';
 import { buildCharacterGlb, isCharacterModel, recipeOfModel } from '../../utils/character/characterGlb';
+import { EXPRESSIONS, type FaceMix } from '../../utils/character/expressions';
 import { CharacterFigure } from '../../utils/character/figure';
 import type { CharacterKit, KitSlider } from '../../utils/character/kit';
 import { loadCharacterKit, textureUrl } from '../../utils/character/loadKit';
+import { POSES } from '../../utils/character/pose';
 import type { RollPart } from '../../utils/character/random';
 import { changedSettings, sameRecipe, startingRecipe, type CharacterRecipe } from '../../utils/character/recipe';
 import { BodyPulls } from '../../utils/character/shaping';
@@ -17,6 +19,8 @@ import type { StageLighting } from '../Tools/Retexture/RetextureStage';
 import { CharacterSettings, type SettingsPage } from './CharacterSettings';
 import { CharacterStage, type CharacterView } from './CharacterStage';
 import { PeopleSettings, rollAgain } from './PeopleSettings';
+import { RoleBar } from './RoleBar';
+import { StageBoundary } from './StageBoundary';
 import { groupOfSliders, partOfSlider } from './sliderWords';
 
 const PAGES: readonly { value: SettingsPage; label: string; hint: string }[] = [
@@ -231,15 +235,26 @@ export const CharacterCreator: React.FC = () => {
   const [heightCm, setHeightCm] = useState<number | null>(null);
   useEffect(() => {
     if (!figure) return;
-    figure.update(draft.recipe);
-    setHeightCm(Math.round(figure.height() * 100));
+    try {
+      figure.update(draft.recipe);
+      setHeightCm(Math.round(figure.height() * 100));
+    } catch (error) {
+      setMessage(`The character could not be shown. ${error instanceof Error ? error.message : String(error)}`);
+    }
   }, [figure, draft.recipe]);
 
   // A face movement shown while the face page is open.
   const [movement, setMovement] = useState<string | null>(null);
   const [movementAmount, setMovementAmount] = useState(1);
   useEffect(() => { if (page !== 'face') setMovement(null); }, [page]);
-  useEffect(() => { figure?.setExpression(movement, movementAmount); }, [figure, movement, movementAmount]);
+  const [pose, setPose] = useState(POSES[0]);
+  const [expression, setExpression] = useState(EXPRESSIONS[0]);
+  const [lively, setLively] = useState(true);
+  // One movement of the face is shown by itself.
+  const role = useMemo(() => {
+    const face: FaceMix = movement ? { [movement]: movementAmount } : expression.moves;
+    return { pose, face, lively };
+  }, [expression, lively, movement, movementAmount, pose]);
 
   const characters = useMemo(
     () => models.filter((model) => model.category !== 'Animation' && isCharacterModel(model.object)).sort((a, b) => a.name.localeCompare(b.name)),
@@ -345,6 +360,7 @@ export const CharacterCreator: React.FC = () => {
       if (event.key.toLowerCase() === 'f') frame();
       else if (event.key.toLowerCase() === 't') setTurntable((value) => !value);
       else if (event.key.toLowerCase() === 'h') toggleByHand();
+      else if (event.key.toLowerCase() === 'l') setLively((value) => !value);
       else if (event.key.toLowerCase() === 'r') rollNow.current(PAGE_ROLL[page].part);
     };
     window.addEventListener('keydown', onKey);
@@ -397,7 +413,7 @@ export const CharacterCreator: React.FC = () => {
       <main className="flex min-w-0 flex-1 flex-col gap-px">
         <div className="relative min-h-0 flex-1 overflow-hidden">
           {figure ? (
-            <>
+            <StageBoundary>
               <CharacterStage
                 figure={figure}
                 view={view}
@@ -405,6 +421,7 @@ export const CharacterCreator: React.FC = () => {
                 floor={floor}
                 turntable={turntable}
                 frameSignal={frameSignal}
+                role={role}
                 partName={partOfSlider}
                 hand={pulls && {
                   pulls,
@@ -426,10 +443,25 @@ export const CharacterCreator: React.FC = () => {
                 <IconButton label="Redo" shortcut="Ctrl+Y" disabled={!history.canRedo} onClick={history.redo}><RedoIcon size={14} /></IconButton>
               </div>
               {byHand && handHint && (
-                <p className="pointer-events-none absolute bottom-3 left-1/2 -translate-x-1/2 whitespace-nowrap rounded bg-ground/80 px-2.5 py-1 text-2xs text-ink-2">
+                <p className="pointer-events-none absolute bottom-12 left-1/2 -translate-x-1/2 whitespace-nowrap rounded bg-ground/80 px-2.5 py-1 text-2xs text-ink-2">
                   Pull any part of the character to shape it, or click it for its settings. Drag beside it to turn the view.
                 </p>
               )}
+              <RoleBar
+                pose={pose}
+                onPose={(next) => {
+                  setPose(next);
+                  // Hardly anything of a pose shows with the view on the face.
+                  if (view === 'face') setView('body');
+                }}
+                expression={expression}
+                onExpression={(next) => {
+                  setMovement(null);
+                  setExpression(next);
+                }}
+                lively={lively}
+                onLively={() => setLively((value) => !value)}
+              />
               <div role="toolbar" aria-label="View" className="absolute right-2 top-2 flex items-center gap-0.5 rounded bg-ground/80 p-0.5">
                 <Segmented label="Look at" value={view} onChange={setView} options={VIEWS} className="!bg-transparent" />
                 <span className="mx-0.5 h-4 w-px bg-line" />
@@ -439,7 +471,7 @@ export const CharacterCreator: React.FC = () => {
                 <IconButton label="Turntable" shortcut="T" active={turntable} onClick={() => setTurntable((value) => !value)}><RotateIcon size={14} /></IconButton>
                 <IconButton label="Frame the character" shortcut="F" onClick={frame}><FrameIcon size={14} /></IconButton>
               </div>
-            </>
+            </StageBoundary>
           ) : (
             <div className="flex h-full flex-col items-center justify-center gap-2 bg-panel text-ink-3">
               {kitProblem ? (

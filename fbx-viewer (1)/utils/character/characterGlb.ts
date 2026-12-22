@@ -10,7 +10,8 @@ import { clothKey } from './clothLook';
 import { BEARDS } from './detail';
 import { growHairLocks, growsInCoils, lockSkinWeights, placeHairLocks, readStrandField, roomForLocks, type GrownLocks, type PlacedLocks } from './hairLocks';
 import type { CharacterKit, KitItem, KitSurface } from './kit';
-import { BEARD_ROUGHNESS, BEARD_SPECULAR, EYES, HAIR_DRAWN_OUT, HAIR_SPECULAR, HAIR_UNDER_SHADE, TEETH_SHADE, hairHighlight, roughnessOf } from './looks';
+import { BEARD_ROUGHNESS, BEARD_SPECULAR, EYES, HAIR_DRAWN_OUT, HAIR_SPECULAR, HAIR_UNDER_SHADE, MOUTH_SPECULAR, TEETH_SHADE, hairHighlight, roughnessOf } from './looks';
+import { mouthLight } from './mouth';
 import { readRecipe, wornItemIds, type CharacterRecipe } from './recipe';
 import { KIT_METRES, characterSkeleton } from './skeleton';
 import { eyeLook, skinLook } from './skin';
@@ -540,6 +541,7 @@ export const buildCharacterGlb = async (kit: CharacterKit, recipe: CharacterReci
       extensions.KHR_materials_anisotropy = { anisotropyStrength: HAIR_DRAWN_OUT, anisotropyTexture: { index: addTexture(await storedPicture(urlOf, look.strands)) } };
       extensions.KHR_materials_specular = highlightOf(hairColour);
     }
+    if (item.kind in MOUTH_SPECULAR) extensions.KHR_materials_specular = { specularFactor: MOUTH_SPECULAR[item.kind] };
     const normal = hairTextures.get(item)?.sheets.normal ?? (look.normal ? addTexture(await storedPicture(urlOf, look.normal)) : undefined);
     const shade = item.kind === 'teeth' ? TEETH_SHADE : look.strands ? HAIR_UNDER_SHADE : 1;
     const fine = item.kind === 'eyebrows' || item.kind === 'eyelashes';
@@ -560,6 +562,7 @@ export const buildCharacterGlb = async (kit: CharacterKit, recipe: CharacterReci
       ...(item.kind === 'hair' ? shadedAs('hair') : {}),
     });
     const { bones, weights } = itemSkinWeights(kit, item);
+    const light = mouthLight(kit, item);
     meshSources.push({
       name: MESH_NAMES[item.slot ?? item.kind] ?? item.label,
       surface: item.surface,
@@ -569,6 +572,7 @@ export const buildCharacterGlb = async (kit: CharacterKit, recipe: CharacterReci
       weights,
       hidden: null,
       eyes: item.kind === 'eyes',
+      ...(light ? { tints: Uint8Array.from({ length: item.vertexCount * 4 }, (_, at) => (at % 4 === 3 ? 255 : Math.round(light[at >> 2] * 255))) } : {}),
       tangents: Boolean(look.strands),
       moved: expressed.map(({ name, items: movedItems }) => ({ name, positions: movedItems[index] })),
       material: materials.length - 1,

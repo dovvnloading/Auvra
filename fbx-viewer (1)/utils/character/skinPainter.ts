@@ -501,7 +501,7 @@ export class SkinPainter {
       if (!part || !look || isUndyed(look)) return { picture, dyed: 0, outlineCount: 0, window, rows: -1 };
       const pattern = part.plainOnly ? 0 : Math.max(0, CLOTH_PATTERNS.findIndex(({ id }) => id === look.pattern));
       return {
-        picture, dyed: 1, before: linear(part.colour), ground: linear(look.colour ?? part.colour), second: linear(look.second ?? PLAIN_CLOTH.second), pattern,
+        picture, dyed: 1, before: linear(part.colour), ground: linear(look.colour ?? part.colour), second: linear(look.second), pattern, size: look.size,
         printed: part.printed ? 1 : 0, keepsPale: part.keepsPale ? 1 : 0, outline: new Float32Array(part.outline?.flat() ?? []), outlineCount: part.outline?.length ?? 0, window, rows: -1,
       };
     };

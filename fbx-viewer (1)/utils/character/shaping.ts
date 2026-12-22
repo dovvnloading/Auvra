@@ -94,6 +94,9 @@ const pointOffset = (shapes: readonly SparseShape[], point: BodyPoint): Vector =
   return out;
 };
 
+/** Where a pose takes what a slider does to a place: `own` is how far it moves the place on the standing body, `moved` how far the middle of other vertices. */
+export type Carry = (own: Vector, moved: (vertices: ArrayLike<number>) => Vector) => Vector;
+
 /** Everything a pull can move on a kit's body. */
 export class BodyPulls {
   private readonly pulls: readonly Pull[];
@@ -135,8 +138,8 @@ export class BodyPulls {
     return { size, spread: Math.sqrt(Math.max(1e-4, squares / whole - middle)) };
   }
 
-  /** Takes hold of a place, or null where nothing would answer. */
-  hold(point: BodyPoint): Hold | null {
+  /** Takes hold of a place, or null where nothing would answer. With `carry`, on a body held in a pose. */
+  hold(point: BodyPoint, carry?: Carry): Hold | null {
     const near = this.pulls.flatMap((pull) => {
       if (!pull.size) return [];
       const more = pointOffset(pull.more, point);
@@ -151,7 +154,15 @@ export class BodyPulls {
     }));
     const reluctance = ({ pull, cost }: Way) => cost / pull.size ** 2;
     ways.sort((a, b) => reluctance(a) - reluctance(b));
-    return { ways: ways.slice(0, MOST_WAYS), lead: ways[0].pull.slider };
+    const answering = ways.slice(0, MOST_WAYS);
+    if (!carry) return { ways: answering, lead: ways[0].pull.slider };
+    const posed = (own: Vector, shapes: readonly SparseShape[]) => carry(own, (vertices) => (
+      pointOffset(shapes, { vertices: Array.from(vertices), weights: Array.from(vertices, () => 1 / vertices.length) })
+    ));
+    return {
+      ways: answering.map((way) => ({ ...way, more: posed(way.more, way.pull.more), less: posed(way.less, way.pull.less) })),
+      lead: ways[0].pull.slider,
+    };
   }
 
   /** How much of each body vertex would move with a hold, 0 to 1. */

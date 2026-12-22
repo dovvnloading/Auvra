@@ -9,6 +9,7 @@ import { StageLight, type StageLighting } from '../Tools/Retexture/RetextureStag
 import type { CharacterFigure } from '../../utils/character/figure';
 import type { KitSlider } from '../../utils/character/kit';
 import { ShapeByHand, type HandAt, type ShapeByHandProps } from './ShapeByHand';
+import { StageActor, type Role } from './StageActor';
 
 export type CharacterView = 'body' | 'face';
 
@@ -221,6 +222,7 @@ export interface CharacterStageProps {
   floor: boolean;
   turntable: boolean;
   frameSignal: number;
+  role: Role;
   /** Shaping by hand, while it is on. */
   hand: Omit<ShapeByHandProps, 'figure' | 'holding' | 'onHand'> | null;
   /** The name of the part of the body a slider shapes. */
@@ -228,7 +230,7 @@ export interface CharacterStageProps {
 }
 
 /** The character on a lit stage with a floor. */
-export const CharacterStage: React.FC<CharacterStageProps> = ({ figure, view, lighting, floor, turntable, frameSignal, hand, partName }) => {
+export const CharacterStage: React.FC<CharacterStageProps> = ({ figure, view, lighting, floor, turntable, frameSignal, role, hand, partName }) => {
   const rig = PORTRAIT[lighting];
   const holding = useRef(false);
   const label = useRef<HTMLDivElement>(null);
@@ -273,6 +275,7 @@ export const CharacterStage: React.FC<CharacterStageProps> = ({ figure, view, li
         <OrbitControls makeDefault enableDamping autoRotate={turntable} autoRotateSpeed={1.1} minDistance={0.15} maxDistance={40} minPolarAngle={0} maxPolarAngle={Math.PI / 2.02} />
         <CameraRig figure={figure} view={view} frameSignal={frameSignal} holding={holding} />
         <DrawOnChange figure={figure} lighting={lighting} floor={floor} turntable={turntable} />
+        <StageActor figure={figure} {...role} />
         {hand && <ShapeByHand {...hand} figure={figure} holding={holding} onHand={nameBeside} />}
       </AuvraCanvas>
       <div ref={label} aria-hidden style={{ opacity: 0 }} className="pointer-events-none absolute left-0 top-0 whitespace-nowrap rounded bg-ground/90 px-1.5 py-0.5 text-2xs text-ink" />

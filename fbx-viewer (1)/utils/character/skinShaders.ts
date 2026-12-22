@@ -465,6 +465,9 @@ void main() {
     colour = mix(colour, beardColour * mix(0.42, 0.7, lightOf(beardColour)), (0.85 - 0.5 * lightOf(beardColour)) * behind * smoothstep(0.02, 0.3, bearded));
   }
 
+  // The lining of the mouth goes into the dark towards the throat (its place in the pictures is that in mouth.ts).
+  if (vUv.x > 0.755 && vUv.y > 0.855 && vPlace.y > 6.0) colour *= mix(0.14, 0.78, smoothstep(0.75, 1.4, vPlace.z));
+
   // Make-up, in the order it is put on.
   if (blush.a > 0.0) {
     vec3 at = oneSide(vPlace);
@@ -829,6 +832,8 @@ uniform vec3 ground;
 uniform vec3 second;
 /** Which of CLOTH_PATTERNS. */
 uniform float pattern;
+/** How large it is printed. */
+uniform float size;
 uniform float printed;
 uniform float keepsPale;
 /** Where only a part inside an outline is drawn, its corners. */
@@ -889,7 +894,7 @@ vec3 printedOn(vec2 at) {
 void main() {
   if (outlineCount > 0.5 && !outlined()) discard;
   vec3 stored = toLinear(texture(picture, vUv).rgb);
-  vec3 cloth = printedOn(vPlace.xy);
+  vec3 cloth = printedOn(vPlace.xy / size);
   if (dyed < 0.5) {
     result = vec4(toSrgb(stored), 1.0);
     return;

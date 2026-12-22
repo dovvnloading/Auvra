@@ -260,7 +260,13 @@ export const rollRecipe = (kit: CharacterKit, recipe: CharacterRecipe, { part, r
     next.hat = random() < 0.3 && !next.hair ? oneOf(worn('clothes', 'hat'))?.id ?? null : null;
     next.cloth = {};
     const parts = new Set([next.outfit, next.shoes, next.hat].flatMap((id) => (id ? GARMENTS[id]?.parts ?? [] : []).map((of) => of.part)));
-    const dye = (colour: string, pattern: ClothPattern = 'plain') => ({ colour, pattern, second: oneOf(TOP_COLOURS.filter((other) => other !== colour)) });
+    const dye = (colour: string, pattern: ClothPattern = 'plain') => ({
+      colour,
+      pattern,
+      second: oneOf(TOP_COLOURS.filter((other) => other !== colour)),
+      // Dots are worn small, other patterns anything from fine to bold.
+      size: pattern === 'plain' ? PLAIN_CLOTH.size : Math.round((pattern === 'dots' ? 0.45 + 0.35 * random() : 0.7 + 0.7 * random()) * 20) / 20,
+    });
     if (parts.has('tie')) {
       if (random() < 0.7) {
         const cloth = { ...PLAIN_CLOTH, colour: oneOf(SUIT_COLOURS), pattern: random() < 0.3 ? 'pinstripes' as const : 'plain' as const, second: '#9aa3b5' };

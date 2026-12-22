@@ -8,11 +8,12 @@ import { BEARDS } from './detail';
 import { growHairLocks, growsInCoils, placeHairLocks, readStrandField, roomForLocks, type GrownLocks, type HairLocks, type PlacedLocks } from './hairLocks';
 import type { FaceMix } from './expressions';
 import type { CharacterKit, KitItem, KitSurface } from './kit';
+import { mouthLight } from './mouth';
 import { bendBones, bendPoints, type BentBones, type PoseMix } from './pose';
 import { wornItemIds, type CharacterRecipe } from './recipe';
-import type { BodyPoint } from './shaping';
+import type { BodyPoint, Carry } from './shaping';
 import { KIT_METRES } from './skeleton';
-import { BEARD_ROUGHNESS, BEARD_SPECULAR, EYES, HAIR_DRAWN_OUT, HAIR_SPECULAR, HAIR_UNDER_SHADE, TEETH_SHADE, hairHighlight, roughnessOf } from './looks';
+import { BEARD_ROUGHNESS, BEARD_SPECULAR, EYES, HAIR_DRAWN_OUT, HAIR_SPECULAR, HAIR_UNDER_SHADE, MOUTH_SPECULAR, TEETH_SHADE, hairHighlight, roughnessOf } from './looks';
 import { eyeLook, skinLook } from './skin';
 import { HAIR_PICTURES, SKIN_PARTS, SKIN_PICTURES, SKIN_WINDOWS, SkinPainter, isFaceTriangle, skinPictureKey, type HairPicture, type SkinPart, type SkinPicture } from './skinPainter';
 import { cornerTangents, domeEyeNormals, vertexNormals } from './surface';
@@ -28,6 +29,8 @@ interface SurfaceOptions {
   tangents?: boolean;
   /** Its normals are bent into the clear domes over the eyes' irises. */
   eyes?: boolean;
+  /** How much light reaches each of its vertices, 0 to 1. */
+  light?: Float32Array | null;
   /** Draws its triangles in this many groups, each with a material of its own; the group a triangle's corners are in. */
   groups?: { count: number; of: (a: number, b: number, c: number) => number };
 }
@@ -51,7 +54,7 @@ class SurfaceGeometry {
   private readonly groupOf: Uint8Array | null = null;
   private readonly groupCount: number;
 
-  constructor(surface: KitSurface, vertexCount: number, { tangents = false, eyes = false, groups }: SurfaceOptions = {}) {
+  constructor(surface: KitSurface, vertexCount: number, { tangents = false, eyes = false, light, groups }: SurfaceOptions = {}) {
     this.surface = surface;
     this.vertexCount = vertexCount;
     this.eyes = eyes;
@@ -65,6 +68,11 @@ class SurfaceGeometry {
     this.geometry.setAttribute('position', this.position);
     this.geometry.setAttribute('normal', this.normal);
     this.geometry.setAttribute('uv', new THREE.BufferAttribute(surface.uvs, 2));
+    if (light) {
+      const shades = new Float32Array(corners * 3);
+      surface.corners.forEach((vertex, corner) => shades.fill(light[vertex], corner * 3, corner * 3 + 3));
+      this.geometry.setAttribute('color', new THREE.BufferAttribute(shades, 3));
+    }
     // A copy, as hiding triangles rewrites it.
     this.index = new THREE.BufferAttribute(surface.triangles.slice(), 1);
     this.index.setUsage(THREE.DynamicDrawUsage);
@@ -499,9 +507,9 @@ export class CharacterFigure {
 
   /**
    * Where on the body a ray lands, through whatever is worn there but not through hair, or null where it misses.
-   * `turn` is how far the pose has turned the body there from how it stands.
+   * `carry` says where the pose takes what a change of shape does there, if it is posed.
    */
-  touch(ray: THREE.Raycaster): { point: BodyPoint; place: THREE.Vector3; turn: THREE.Quaternion } | null {
+  touch(ray: THREE.Raycaster): { point: BodyPoint; place: THREE.Vector3; carry?: Carry } | null {
     if (!this.lifted.visible) return null;
     const clothes = [...this.parts.values()].filter(({ item, mesh }) => mesh.visible && (item.kind === 'clothes' || item.kind === 'eyes'));
     const [hit] = ray.intersectObjects([this.bodyMesh, ...clothes.map(({ mesh }) => mesh)], false);
@@ -527,12 +535,12 @@ export class CharacterFigure {
     const whole = [...total.values()].reduce((sum, share) => sum + share, 0);
     if (!whole) return null;
     const point = { vertices: [...total.keys()], weights: [...total.values()].map((share) => share / whole) };
-    return { point, place: hit.point, turn: this.turnAt(point) };
+    return { point, place: hit.point, carry: this.carryAt(point) };
   }
 
-  /** The pose's turn of the bone that holds a point of the body most. */
-  private turnAt({ vertices, weights }: BodyPoint): THREE.Quaternion {
-    if (!this.bent) return new THREE.Quaternion();
+  private carryAt({ vertices, weights }: BodyPoint): Carry | undefined {
+    const { bent } = this;
+    if (!bent) return undefined;
     const pulls = new Map<number, number>();
     vertices.forEach((vertex, at) => {
       for (let slot = vertex * 4; slot < vertex * 4 + 4; slot += 1) {
@@ -540,8 +548,7 @@ export class CharacterFigure {
         pulls.set(bone, (pulls.get(bone) ?? 0) + weights[at] * this.bodyWeights[slot]);
       }
     });
-    const [[strongest]] = [...pulls].sort((a, b) => b[1] - a[1]);
-    return this.bent.turns[strongest].clone();
+    return (own, moved) => bent.carry([...pulls], own, moved);
   }
 
   /** Lights up the body, and what is worn over it, by each body vertex's share (0 to 1), or not at all. */
@@ -821,18 +828,22 @@ export class CharacterFigure {
 
   private makePart(item: KitItem): FigurePart {
     const { material: look } = item;
-    const surface = new SurfaceGeometry(item.surface, item.vertexCount, { tangents: Boolean(look.strands), eyes: item.kind === 'eyes' });
+    const light = mouthLight(this.kit, item);
+    const surface = new SurfaceGeometry(item.surface, item.vertexCount, { tangents: Boolean(look.strands), eyes: item.kind === 'eyes', light });
     const base = { metalness: 0, roughness: roughnessOf(item) };
     const hair = look.strands ? newHairPaint() : null;
     const material = hair
       ? hairMaterial(roughnessOf(item), hair)
       : item.kind === 'eyes'
         ? new THREE.MeshPhysicalMaterial({ ...base, map: this.eyes, clearcoat: EYES.coat, clearcoatRoughness: EYES.coatRoughness })
-        : new THREE.MeshStandardMaterial(base);
+        : light
+          ? new THREE.MeshPhysicalMaterial({ ...base, specularIntensity: MOUTH_SPECULAR[item.kind] })
+          : new THREE.MeshStandardMaterial(base);
     if (look.strands && material instanceof THREE.MeshPhysicalMaterial) {
       material.anisotropyMap = this.textures.get(look.strands, false);
       material.color.setScalar(HAIR_UNDER_SHADE);
     }
+    material.vertexColors = Boolean(light);
     material.side = look.doubleSided ? THREE.DoubleSide : THREE.FrontSide;
     if (look.texture && !look.strands) material.map = this.textures.get(look.texture, true);
     if (item.kind === 'teeth') material.color.setScalar(TEETH_SHADE);

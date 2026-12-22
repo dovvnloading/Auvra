@@ -89,7 +89,7 @@ export const ShapeByHand: React.FC<ShapeByHandProps> = (props) => {
       const { vertices, weights } = touched.point;
       const vertex = vertices[weights.indexOf(Math.max(...weights))];
       if (over?.vertex !== vertex) {
-        const hold = latest.current.pulls.hold(touched.point);
+        const hold = latest.current.pulls.hold(touched.point, touched.carry);
         show(hold && { hold, vertex });
       }
       if (!over) return null;
