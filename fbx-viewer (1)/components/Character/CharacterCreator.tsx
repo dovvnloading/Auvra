@@ -8,7 +8,8 @@ import { CharacterFigure } from '../../utils/character/figure';
 import type { CharacterKit, KitSlider } from '../../utils/character/kit';
 import { loadCharacterKit, textureUrl } from '../../utils/character/loadKit';
 import { spotOf, twinOf, type PiercingId } from '../../utils/character/piercings';
-import { POSES } from '../../utils/character/pose';
+import type { Movement } from '../../utils/character/movements';
+import { POSES, type Pose } from '../../utils/character/pose';
 import type { RollPart } from '../../utils/character/random';
 import { changedSettings, sameRecipe, startingRecipe, type CharacterRecipe } from '../../utils/character/recipe';
 import { BodyPulls } from '../../utils/character/shaping';
@@ -345,6 +346,18 @@ export const CharacterCreator: React.FC = () => {
   const [movementAmount, setMovementAmount] = useState(1);
   useEffect(() => { if (page !== 'face') setMovement(null); }, [page]);
   const [pose, setPose] = useState(POSES[0]);
+  // It keeps moving but for work that needs it to hold still, where it goes back to its pose.
+  const [moves, setMoves] = useState<Movement | null>(null);
+  const heldStill = onTeeth || onPiercings || (onSkin && work.tab !== 'over');
+  const moving = heldStill ? null : moves;
+  const doing = moving ?? pose;
+  const act = (next: Pose | Movement) => {
+    if ('at' in next) setMoves(next);
+    else {
+      setMoves(null);
+      setPose(next);
+    }
+  };
   const [expression, setExpression] = useState(EXPRESSIONS[0]);
   const [lively, setLively] = useState(true);
   // One movement of the face is shown by itself, and the mouth is held open for work on the teeth and the tongue.
@@ -352,8 +365,8 @@ export const CharacterCreator: React.FC = () => {
   const role = useMemo(() => {
     const teethShown = MOUTH_POSES.find(({ value }) => value === mouth)!.face;
     const face: FaceMix = onTeeth ? teethShown : onTongue ? TONGUE_SHOWN : movement ? { [movement]: movementAmount } : expression.moves;
-    return { pose, face, lively };
-  }, [expression, lively, mouth, movement, movementAmount, onTeeth, onTongue, pose]);
+    return { doing, face, lively, breathes: lively && !heldStill };
+  }, [doing, expression, heldStill, lively, mouth, movement, movementAmount, onTeeth, onTongue]);
 
   const characters = useMemo(
     () => models.filter((model) => model.category !== 'Animation' && isCharacterModel(model.object)).sort((a, b) => a.name.localeCompare(b.name)),
@@ -452,19 +465,28 @@ export const CharacterCreator: React.FC = () => {
     }
   };
 
+  // It holds still to be shaped by hand.
+  const shapes = byHand && !moving;
+  const toggleShaping = () => {
+    if (moving) setMoves(null);
+    if (!moving || !byHand) toggleByHand();
+  };
+  const toggleShapingNow = useRef(toggleShaping);
+  toggleShapingNow.current = toggleShaping;
+
   const frame = useCallback(() => setFrameSignal((value) => value + 1), []);
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (isEditableTarget(event.target) || event.ctrlKey || event.metaKey || event.altKey) return;
       if (event.key.toLowerCase() === 'f') frame();
       else if (event.key.toLowerCase() === 't') setTurntable((value) => !value);
-      else if (event.key.toLowerCase() === 'h' && page !== 'skin') toggleByHand();
+      else if (event.key.toLowerCase() === 'h' && page !== 'skin') toggleShapingNow.current();
       else if (event.key.toLowerCase() === 'l') setLively((value) => !value);
       else if (event.key.toLowerCase() === 'r') rollNow.current(PAGE_ROLL[page].part);
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [frame, page, toggleByHand]);
+  }, [frame, page]);
 
   const status = saving
     ? 'Making the model'
@@ -522,7 +544,7 @@ export const CharacterCreator: React.FC = () => {
                 frameSignal={frameSignal}
                 role={role}
                 partName={partOfSlider}
-                hand={pulls && {
+                hand={pulls && !moving ? {
                   pulls,
                   details: () => draft.recipe.details,
                   onStart: () => {
@@ -533,7 +555,7 @@ export const CharacterCreator: React.FC = () => {
                   onShape: (details) => setDraft((current) => ({ ...current, recipe: { ...current.recipe, details } })),
                   onEnd: () => undefined,
                   onPick: pickPart,
-                }}
+                } : null}
                 teeth={onTeeth ? { over: toothOver, onOver: setToothOver, onPick: (id, add) => pickTeeth([id], add ? 'toggle' : 'only') } : null}
                 piercings={onPiercings ? { worn: draft.recipe.piercings, picked: pickedPlaces, over: placeOver, marks: byHand, onOver: setPlaceOver, onPick: (id, add) => pickPlace(id, add ? 'toggle' : 'only') } : null}
                 marks={onSkin && work.tab !== 'over' ? {
@@ -569,7 +591,7 @@ export const CharacterCreator: React.FC = () => {
                 )}
                 {!onTeeth && !onPiercings && !onSkin && (
                   <>
-                    <IconButton label="Shape by hand: pull a part of the character, or click it for its settings" shortcut="H" active={byHand} onClick={toggleByHand}><HandIcon size={14} /></IconButton>
+                    <IconButton label="Shape by hand: pull a part of the character, or click it for its settings" shortcut="H" active={shapes} onClick={toggleShaping}><HandIcon size={14} /></IconButton>
                     <span className="mx-0.5 h-4 w-px bg-line" />
                   </>
                 )}
@@ -583,18 +605,19 @@ export const CharacterCreator: React.FC = () => {
                     : work.held ? 'Click on the skin to put it there. Esc lets go of it.' : 'Pick a design, then click where it goes. Drag one to move it, and its corner to turn and size it.'}
                 </p>
               )}
-              {byHand && handHint && !onTeeth && !onSkin && (
+              {byHand && !moving && handHint && !onTeeth && !onSkin && (
                 <p className="pointer-events-none absolute bottom-12 left-1/2 -translate-x-1/2 whitespace-nowrap rounded bg-ground/80 px-2.5 py-1 text-2xs text-ink-2">
                   {onPiercings ? 'Click a mark on the character to choose where to pierce. Drag to turn the view.' : 'Pull any part of the character to shape it, or click it for its settings. Drag beside it to turn the view.'}
                 </p>
               )}
               <RoleBar
-                pose={pose}
-                onPose={(next) => {
-                  setPose(next);
-                  // Hardly anything of a pose shows with the view on the face.
-                  if (view !== 'body') setView('body');
+                doing={doing}
+                onDoing={(next) => {
+                  act(next);
+                  // Hardly anything of a pose shows with the view on the face, but for how it talks.
+                  if (view !== 'body' && next.id !== 'talking') setView('body');
                 }}
+                canMove={!heldStill}
                 expression={expression}
                 onExpression={(next) => {
                   setMovement(null);

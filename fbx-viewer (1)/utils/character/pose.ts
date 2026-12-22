@@ -1,7 +1,7 @@
 import { Matrix4, Quaternion, Vector3 } from 'three';
 import type { RigJoint } from '../autoRig/bodySkeleton';
 import type { CharacterKit } from './kit';
-import { KIT_METRES, characterSkeleton } from './skeleton';
+import { KIT_METRES, characterSkeleton, type CharacterSkeleton } from './skeleton';
 import type { Vector } from './vectors';
 
 /**
@@ -18,7 +18,13 @@ type Turn = readonly [number, number, number];
 
 /** How a limb is held: which way each of its bones points. Written for the left side; the right is its mirror. */
 interface ArmPose { upper: Direction; fore: Direction; hand?: Direction; /** The forearm and hand turned about their length, thumb towards the front. */ twist?: number; /** How far the fingers are closed, 0 to 1. */ curl?: number; /** The shoulder raised, in degrees. */ lift?: number }
-interface LegPose { thigh: Direction; shin: Direction; foot?: Direction }
+interface LegPose {
+  thigh: Direction;
+  shin: Direction;
+  foot?: Direction;
+  /** The foot turned from how it stands, in place of a way to point it: outward, its front lifted, and the toes lifted, in degrees. */
+  step?: { out: number; lift: number; toes: number };
+}
 
 export interface Pose {
   id: string;
@@ -30,6 +36,10 @@ export interface Pose {
   head?: Turn;
   arms?: ArmPose | { left: ArmPose; right: ArmPose };
   legs?: LegPose | { left: LegPose; right: LegPose };
+  /** How far the hips are moved to its left, up and forward, in decimetres. */
+  shift?: Direction;
+  /** How high the floor is, against the body standing as made, in decimetres; for a pose without one the floor is under its lowest point. */
+  floor?: number;
 }
 
 export const POSES: readonly Pose[] = [
@@ -58,7 +68,7 @@ export const POSES: readonly Pose[] = [
     },
   },
   {
-    id: 'walk', label: 'Walking', hips: [2, -6, 0], back: [3, 12, 0], head: [-3, -5, 0],
+    id: 'walk', label: 'Mid-step', hips: [2, -6, 0], back: [3, 12, 0], head: [-3, -5, 0],
     arms: {
       left: { upper: [0.2, -1, -0.42], fore: [0.1, -1, -0.05], curl: 0.35 },
       right: { upper: [0.2, -1, 0.36], fore: [0.02, -0.8, 0.62], curl: 0.35 },
@@ -66,7 +76,7 @@ export const POSES: readonly Pose[] = [
     legs: { left: { thigh: [0.04, -1, 0.42], shin: [0.02, -1, 0.2], foot: [0.12, 0.12, 1] }, right: { thigh: [0.04, -1, -0.24], shin: [0.02, -1, -0.62], foot: [0.12, -0.72, 0.8] } },
   },
   {
-    id: 'run', label: 'Running', hips: [8, -10, 0], back: [10, 18, 0], head: [-14, -8, 0],
+    id: 'run', label: 'Mid-run', hips: [8, -10, 0], back: [10, 18, 0], head: [-14, -8, 0],
     arms: {
       left: { upper: [0.3, -0.72, -0.9], fore: [0.05, -0.75, 0.7], curl: 0.75 },
       right: { upper: [0.22, -1, 0.42], fore: [-0.2, 0.5, 0.95], curl: 0.75 },
@@ -181,7 +191,11 @@ const poseTurns = (joints: readonly RigJoint[], pose: Pose): Quaternion[] => {
     if (leg) {
       point(`${side}UpLeg`, `${side}Leg`, way(leg.thigh));
       point(`${side}Leg`, `${side}Foot`, way(leg.shin));
-      if (leg.foot) point(`${side}Foot`, `${side}ToeBase`, way(leg.foot));
+      if (leg.step) {
+        const { out: outward, lift, toes } = leg.step;
+        local[at.get(`${side}Foot`)!].copy(turned([-lift, outward * out, 0])).premultiply(above(`${side}Foot`).invert());
+        local[at.get(`${side}ToeBase`)!].copy(turned([lift - toes, 0, 0]));
+      } else if (leg.foot) point(`${side}Foot`, `${side}ToeBase`, way(leg.foot));
       else local[at.get(`${side}Foot`)!].copy(above(`${side}Foot`).invert());
     }
   }
@@ -195,7 +209,9 @@ export type PoseMix = readonly (readonly [Pose, number])[];
 export interface BentBones {
   /** Twelve numbers a bone: the top three rows of its matrix, row by row. */
   moves: Float32Array;
+  /** How each kit bone is turned from how it stands, and each joint of the skeleton. */
   turns: readonly Quaternion[];
+  jointTurns: readonly Quaternion[];
   /** The number of the kit bone with a name. */
   boneNamed: (name: string) => number;
   /**
@@ -206,12 +222,18 @@ export interface BentBones {
   carry: (held: readonly (readonly [bone: number, weight: number])[], own: Readonly<Vector>, moved: (vertices: ArrayLike<number>) => Readonly<Vector>) => Vector;
 }
 
+/** How high the floor is under a mix of poses whose lowest point is at `lowest`. */
+export const floorUnder = (mix: PoseMix, lowest: number): number => {
+  const total = mix.reduce((sum, [, share]) => sum + Math.max(0, share), 0);
+  return total ? mix.reduce((sum, [pose, share]) => sum + (pose.floor ?? lowest) * Math.max(0, share), 0) / total : lowest;
+};
+
 /** The bones of a body shaped to `positions` (kit vertex places, standing) held in a mix of poses; null for standing as made. */
-export const bendBones = (kit: CharacterKit, positions: Float32Array, mix: PoseMix): BentBones | null => {
-  const poses = mix.filter(([pose, share]) => share > 0 && (pose.arms || pose.legs || pose.back || pose.head || pose.hips));
+export const bendBones = (kit: CharacterKit, positions: Float32Array, mix: PoseMix, skeleton: CharacterSkeleton = characterSkeleton(kit, positions)): BentBones | null => {
+  const poses = mix.filter(([pose, share]) => share > 0 && (pose.arms || pose.legs || pose.back || pose.head || pose.hips || pose.shift));
   const total = mix.reduce((sum, [, share]) => sum + Math.max(0, share), 0);
   if (!poses.length || !total) return null;
-  const { joints, jointOfBone } = characterSkeleton(kit, positions);
+  const { joints, jointOfBone } = skeleton;
   const sums = joints.map(() => ({ x: 0, y: 0, z: 0, w: total - poses.reduce((sum, [, share]) => sum + share, 0) }));
   for (const [pose, share] of poses) {
     poseTurns(joints, pose).forEach((turn, joint) => {
@@ -223,6 +245,8 @@ export const bendBones = (kit: CharacterKit, positions: Float32Array, mix: PoseM
       sum.w += turn.w * weight;
     });
   }
+  const shifted = new Vector3();
+  for (const [{ shift }, share] of poses) if (shift) shifted.addScaledVector(new Vector3(...shift), share / total);
   const turns: Quaternion[] = [];
   const places: Vector3[] = [];
   const boneNamed = (name: string) => kit.bones.findIndex((bone) => bone.name === name);
@@ -235,7 +259,7 @@ export const bendBones = (kit: CharacterKit, positions: Float32Array, mix: PoseM
       turn.premultiply(turns[joint.parent]);
       const parentRest = new Vector3(...joints[joint.parent].position).divideScalar(KIT_METRES);
       place.sub(parentRest).applyQuaternion(turns[joint.parent]).add(places[joint.parent]);
-    }
+    } else place.add(shifted);
     turns.push(turn);
     places.push(place);
     return new Matrix4().makeRotationFromQuaternion(turn).setPosition(place.clone().sub(rest.applyQuaternion(turn)));
@@ -254,7 +278,8 @@ export const bendBones = (kit: CharacterKit, positions: Float32Array, mix: PoseM
       const { name, parent } = joints[joint];
       const standing = new Vector3(...moved(kit.bones[boneNamed(name)].head));
       const posed = standing.clone();
-      if (parent >= 0) {
+      if (parent < 0) posed.add(shifted);
+      else {
         const from = goes(parent);
         posed.sub(from.standing).applyQuaternion(turns[parent]).add(from.posed);
       }
@@ -270,7 +295,7 @@ export const bendBones = (kit: CharacterKit, positions: Float32Array, mix: PoseM
     }
     return sum.toArray();
   };
-  return { moves, turns: [...jointOfBone].map((joint) => turns[joint]), boneNamed, carry };
+  return { moves, turns: [...jointOfBone].map((joint) => turns[joint]), jointTurns: turns, boneNamed, carry };
 };
 
 /** Moves points hung on bones, four bones and weights a point, to where the bones have taken them. `points` and `out` may be the same. */

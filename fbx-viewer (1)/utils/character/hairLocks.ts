@@ -457,6 +457,13 @@ export const lockSkinWeights = (locks: Pick<HairLocks, 'count' | 'on' | 'at'>, s
   const out = { bones: new Uint8Array(locks.count * 4), weights: new Float32Array(locks.count * 4) };
   const sums = new Map<number, number>();
   for (let point = 0; point < locks.count; point += 1) {
+    // Most hair hangs on the head alone.
+    const [a, b, c] = [0, 1, 2].map((corner) => surface.corners[surface.triangles[locks.on[point] + corner]] * 4);
+    if (weights[a] === 1 && weights[b] === 1 && weights[c] === 1 && bones[a] === bones[b] && bones[a] === bones[c]) {
+      out.bones[point * 4] = bones[a];
+      out.weights[point * 4] = 1;
+      continue;
+    }
     sums.clear();
     const s = locks.at[point * 2];
     const t = locks.at[point * 2 + 1];

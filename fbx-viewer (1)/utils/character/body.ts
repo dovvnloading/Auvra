@@ -1,4 +1,4 @@
-import type { CharacterKit, KitSlider } from './kit';
+import type { CharacterKit, KitItem, KitSlider } from './kit';
 import { faceShape, keepTongueIn } from './mouth';
 import { NO_PIERCINGS, type Piercings } from './piercings';
 import { stretchKey, stretchLobes } from './stretchedLobes';
@@ -251,6 +251,23 @@ export const faceScale = (kit: CharacterKit, positions: Float32Array): number =>
   };
   const base = span(kit.basePositions);
   return base > 0 ? span(positions) / base : 1;
+};
+
+/** Every vertex of the body a face movement can move. */
+const movedByFace = new WeakMap<CharacterKit, Uint8Array>();
+
+/** Whether an add-on hangs, by any of its vertices, on skin that moves with the face. */
+export const isOnFace = (kit: CharacterKit, { anchorVertices, anchorWeights }: Pick<KitItem, 'anchorVertices' | 'anchorWeights'>): boolean => {
+  let moved = movedByFace.get(kit);
+  if (!moved) {
+    moved = new Uint8Array(kit.basePositions.length / 3);
+    for (const { african, asian, caucasian } of kit.expressions) {
+      for (const index of [african, asian, caucasian]) for (const vertex of faceShape(kit, index).vertices) moved[vertex] = 1;
+    }
+    movedByFace.set(kit, moved);
+  }
+  for (let anchor = 0; anchor < anchorVertices.length; anchor += 1) if (anchorWeights[anchor] && moved[anchorVertices[anchor]]) return true;
+  return false;
 };
 
 /**

@@ -14,6 +14,8 @@ import { jewelleryPictures } from './jewellery';
 import type { CharacterKit, KitItem, KitSurface } from './kit';
 import { BEARD_ROUGHNESS, BEARD_SPECULAR, COILS_RELIEF, EYES, HAIR_DRAWN_OUT, HAIR_SPECULAR, HAIR_UNDER_SHADE, JEWELLERY_COAT, MOUTH_SPECULAR, SPIT, TEETH_SHADE, coilsRoughness, hairHighlight, roughnessOf } from './looks';
 import { mouthLight } from './mouth';
+import { movementClips, type MovementClip } from './movementClips';
+import { buildOf } from './movements';
 import { readRecipe, type CharacterRecipe } from './recipe';
 import { KIT_METRES, characterSkeleton } from './skeleton';
 import { eyeLook, skinLook } from './skin';
@@ -22,6 +24,7 @@ import { SKIN_PARTS, SKIN_PICTURES, SKIN_WINDOWS, isFaceTriangle, type SkinPart,
 import { cornerTangents, domeEyeNormals, vertexNormals } from './surface';
 import { markOpened } from './stretchedLobes';
 import { wornItems } from './worn';
+import { drawnIn, insideLegs, movedBy } from './underClothes';
 
 /**
  * Writes a character as one rigged GLB: its body and everything it wears skinned to a 65-joint
@@ -260,6 +263,31 @@ const writeMesh = (chunk: Chunk, source: MeshSource, lift: number): Record<strin
   };
 };
 
+/** A movement as an animation of the model: its joints' turns, where its hips go, and what its face does on every mesh that has the movements for it. */
+const writeClip = (chunk: Chunk, { name, times, turns, hips: moved, face }: MovementClip, { meshes, jointStart, hips, hipsAt }: {
+  meshes: readonly Record<string, unknown>[]; jointStart: number; hips: number; hipsAt: readonly number[];
+}): Record<string, unknown> => {
+  const samplers: Record<string, unknown>[] = [];
+  const channels: Record<string, unknown>[] = [];
+  const whole = chunk.accessor(times, FLOAT, 'SCALAR', undefined, { min: [0], max: [times[times.length - 1]] });
+  const start = chunk.accessor(times.slice(0, 1), FLOAT, 'SCALAR', undefined, { min: [0], max: [0] });
+  const move = (node: number, path: 'rotation' | 'translation' | 'weights', keys: Float32Array, type: AccessorType, still = false) => {
+    samplers.push({ input: still ? start : whole, output: chunk.accessor(keys, FLOAT, type), interpolation: 'LINEAR' });
+    channels.push({ sampler: samplers.length - 1, target: { node, path } });
+  };
+  turns.forEach((keys, joint) => move(jointStart + joint, 'rotation', keys, 'VEC4', keys.length === 4));
+  move(jointStart + hips, 'translation', moved.map((value, at) => value + hipsAt[at % 3]), 'VEC3');
+  const amounts = new Map([...face].map(([id, values]) => [faceMovementName(id), values]));
+  meshes.forEach((mesh, node) => {
+    const names = (mesh.extras as { targetNames?: string[] } | undefined)?.targetNames ?? [];
+    if (!names.some((target) => amounts.has(target))) return;
+    const keys = new Float32Array(times.length * names.length);
+    names.forEach((target, at) => amounts.get(target)?.forEach((amount, key) => { keys[key * names.length + at] = amount; }));
+    move(node, 'weights', keys, 'SCALAR');
+  });
+  return { name, samplers, channels };
+};
+
 interface GltfNode {
   name: string;
   mesh?: number;
@@ -387,7 +415,9 @@ export const buildCharacterGlb = async (kit: CharacterKit, recipe: CharacterReci
   for (const places of fitted) for (let at = 1; at < places.length; at += 3) lowest = Math.min(lowest, places[at]);
   const lift = -lowest * KIT_METRES;
 
-  const { joints, jointOfBone } = characterSkeleton(kit, positions);
+  const skeleton = characterSkeleton(kit, positions);
+  const clips = movementClips(kit, positions, skeleton, buildOf(recipe.macros, skeleton, lowest));
+  const { joints, jointOfBone } = skeleton;
   for (const joint of joints) joint.position = [joint.position[0], joint.position[1] + lift, joint.position[2]];
 
   // Each face movement, made on the body and on what it carries along (lashes, brows, teeth, tongue).
@@ -469,17 +499,21 @@ export const buildCharacterGlb = async (kit: CharacterKit, recipe: CharacterReci
   const hidden = coveredBodyVertices(kit, items);
   markOpened(kit, recipe.piercings, hidden);
   const { triangles: bodyTriangles, uvs: bodyUvs } = kit.body;
+  const outfit = items.find(({ slot }) => slot === 'outfit');
+  const drawn = drawnIn(kit, items, positions);
+  const drawnBody = movedBy(positions, drawn);
+  const drawnMoves = expressed.map(({ name, body }) => ({ name, positions: movedBy(body, drawn) }));
   const meshSources: MeshSource[] = SKIN_PARTS.map((part, material) => ({
     name: SKIN_NAMES[part],
     surface: kit.body,
     vertexCount: kit.bodyVertexCount,
-    positions,
+    positions: drawnBody,
     joints: bodyJoints,
     weights: bodyWeights,
     hidden,
     only: (at) => isFaceTriangle(bodyUvs, bodyTriangles[at], bodyTriangles[at + 1], bodyTriangles[at + 2]) === (part === 'face'),
     window: SKIN_WINDOWS[part],
-    moved: expressed.map(({ name, body }) => ({ name, positions: body })),
+    moved: drawnMoves,
     material,
   }));
 
@@ -594,7 +628,7 @@ export const buildCharacterGlb = async (kit: CharacterKit, recipe: CharacterReci
       positions: fitted[index],
       joints: skinJoints(bones, item.vertexCount),
       weights,
-      hidden: null,
+      hidden: item.slot === 'shoes' && outfit ? insideLegs(kit, item, outfit) : null,
       eyes: item.kind === 'eyes',
       ...(item.grown ? { normals: item.grown.normals } : {}),
       ...(tintOf ? { tints: Uint8Array.from({ length: item.vertexCount * 4 }, (_, at) => (at % 4 === 3 ? 255 : Math.round(tintOf(at)))) } : {}),
@@ -642,6 +676,7 @@ export const buildCharacterGlb = async (kit: CharacterKit, recipe: CharacterReci
   const one = new THREE.Vector3(1, 1, 1);
   joints.forEach((_, index) => bind.compose(worldPlaces[index], worldTurns[index], one).invert().toArray(inverseBinds, index * 16));
   const hips = joints.findIndex((joint) => joint.parent < 0);
+  const animations = clips.map((clip) => writeClip(chunk, clip, { meshes, jointStart, hips, hipsAt: worldPlaces[hips].toArray() }));
 
   const json = {
     asset: { version: '2.0', generator: 'Auvra character creator' },
@@ -650,6 +685,7 @@ export const buildCharacterGlb = async (kit: CharacterKit, recipe: CharacterReci
     nodes,
     meshes,
     skins: [{ name: 'Armature', joints: joints.map((_, index) => jointStart + index), inverseBindMatrices: chunk.accessor(inverseBinds, FLOAT, 'MAT4'), skeleton: jointStart + Math.max(0, hips) }],
+    animations,
     materials,
     extensionsUsed: [...new Set(materials.flatMap((material) => Object.keys((material.extensions as object | undefined) ?? {})))],
     textures,
