@@ -10,10 +10,10 @@ import { wearing, type CharacterRecipe, type RecipeItemKey } from '../../utils/c
 import { EYE_COLOURS, irisColours } from '../../utils/character/skin';
 import { ItemPicker, SettingGroup, SettingRow, type PickerChoice } from './controls';
 import { ClothColours } from './ClothSettings';
-import { FacialHair, FollowingColour, MakeupGroup, ScarGroup, SkinGroup } from './LookSettings';
+import { FacialHair, FollowingColour, MakeupGroup } from './LookSettings';
 import { DETAIL_GROUPS, SLIDER_ORDER, SLIDER_WORDS, type DetailPage } from './sliderWords';
 
-export type SettingsPage = 'people' | 'body' | 'face' | 'teeth' | 'piercings' | 'hair' | 'clothes';
+export type SettingsPage = 'people' | 'body' | 'face' | 'skin' | 'teeth' | 'piercings' | 'hair' | 'clothes';
 
 /** Words for a setting by where it stands: the ends, the middle, and between. */
 type FiveWords = readonly [string, string, string, string, string];
@@ -24,7 +24,6 @@ const MUSCLE_WORDS: FiveWords = ['Very soft', 'Soft', 'Average', 'Toned', 'Very 
 const PROPORTION_WORDS: FiveWords = ['Far from ideal', 'Less ideal', 'Average', 'More ideal', 'Ideal'];
 const CUP_WORDS: FiveWords = ['Very small', 'Small', 'Average', 'Large', 'Very large'];
 const FIRMNESS_WORDS: FiveWords = ['Very soft', 'Soft', 'Average', 'Firm', 'Very firm'];
-const TONE_WORDS: FiveWords = ['Very light', 'Light', 'Medium', 'Dark', 'Very dark'];
 
 const ANCESTRIES = [
   { key: 'african', label: 'African' },
@@ -61,7 +60,7 @@ export interface CharacterSettingsProps {
   kit: CharacterKit;
   recipe: CharacterRecipe;
   onChange: (recipe: CharacterRecipe) => void;
-  page: Exclude<SettingsPage, 'people' | 'teeth' | 'piercings'>;
+  page: Exclude<SettingsPage, 'people' | 'skin' | 'teeth' | 'piercings'>;
   /** A group of shape settings to open and bring into view. */
   reveal: { group: string } | null;
   /** The body's height as made, in centimetres, once known. */
@@ -270,10 +269,7 @@ export const CharacterSettings: React.FC<CharacterSettingsProps> = ({ kit, recip
               />
             ))}
           </div>
-          <p className="mt-2 text-2xs leading-4 text-ink-3">Blends the shape of the face and body. Skin tone is its own setting below.</p>
-        </Section>
-        <Section title="Skin">
-          <SettingRow label="Tone" value={recipe.skinTone} min={0} max={1} shown={band(recipe.skinTone, TONE_WORDS)} changed={false} onChange={(skinTone) => onChange({ ...recipe, skinTone })} onReset={() => undefined} />
+          <p className="mt-2 text-2xs leading-4 text-ink-3">Blends the shape of the face and body. Skin tone is on the Skin page.</p>
         </Section>
         <h3 className="px-3 pb-1.5 pt-3 text-2xs font-medium text-ink-3">Shape</h3>
         {shapeGroups('body')}
@@ -315,10 +311,7 @@ export const CharacterSettings: React.FC<CharacterSettingsProps> = ({ kit, recip
         <Section title="Lashes">
           <ItemPicker label="Lashes" choices={choices('eyelashes')} value={recipe.lashes} onChange={(id) => setItem('lashes', id)} columns={4} />
         </Section>
-        <h3 className="px-3 pb-1.5 pt-3 text-2xs font-medium text-ink-3">Skin and make-up</h3>
-        <SkinGroup recipe={recipe} onChange={onChange} open={openGroups.has('skin')} onToggle={() => toggleGroup('skin')} />
         <MakeupGroup recipe={recipe} onChange={onChange} open={openGroups.has('makeup')} onToggle={() => toggleGroup('makeup')} />
-        <ScarGroup recipe={recipe} onChange={onChange} open={openGroups.has('scars')} onToggle={() => toggleGroup('scars')} />
         <h3 className="px-3 pb-1.5 pt-3 text-2xs font-medium text-ink-3">Shape</h3>
         {shapeGroups('face')}
         <SettingGroup label="Face movements" open={openGroups.has('movements')} onToggle={() => toggleGroup('movements')} changed={0} onReset={() => undefined}>

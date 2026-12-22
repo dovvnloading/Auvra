@@ -1,8 +1,9 @@
 import { designOf, designShape } from './designs';
-import { otherSide, type MarkLayer, type Placed, type Stroke, type SubstanceId } from './skinMarks';
+import type { CharacterKit } from './kit';
+import { NO_MARKS, otherSide, type MarkLayer, type Placed, type Stroke, type SubstanceId } from './skinMarks';
 import { SKIN_PARTS, type SkinPart, type SkinPicture } from './skinParts';
-import type { Round, SkinReach, Spot } from './skinReach';
-import { cross, plus, type Vector } from './vectors';
+import { reachOf, type Round, type SkinReach, type Spot } from './skinReach';
+import { cross, dot, minus, plus, readAt, type Vector } from './vectors';
 
 /**
  * Where each mark on the skin is in the body's pictures: the triangles it is drawn by, and the squares of the pictures
@@ -48,14 +49,9 @@ const sideOf = (reach: SkinReach, triangles: Iterable<number>, side: 1 | -1): Ma
 /** The stroke last looked at: while it is being drawn only its new places are looked at. */
 const growing = new WeakMap<SkinReach, { stroke: Stroke; sets: Set<number>[] }>();
 
-const placeStroke = (reach: SkinReach, stroke: Stroke): MarkPlace => {
-  const { points, size, both } = stroke;
-  const before = growing.get(reach);
-  const last = before?.stroke;
-  const goesOn = last && last.size === size && last.both === both && last.points.length <= points.length && last.points.every((point, at) => point === points[at]);
-  const sets = goesOn ? before.sets : [new Set<number>(), ...(both ? [new Set<number>()] : [])];
-  let from = goesOn ? last.points.length : 0;
-  for (; from < points.length; from += 1) {
+/** Adds the triangles a stroke covers from one of its places on, on its own side and, for one on both, the other. */
+const addPoints = (reach: SkinReach, { points, size, both }: Stroke, start: number, sets: readonly Set<number>[]): void => {
+  for (let from = start; from < points.length; from += 1) {
     const [x, y, z] = points[from];
     // Between two places it goes straight: far enough to take in the way from the last one.
     const gap = from ? Math.hypot(x - points[from - 1][0], y - points[from - 1][1], z - points[from - 1][2]) : 0;
@@ -67,6 +63,21 @@ const placeStroke = (reach: SkinReach, stroke: Stroke): MarkPlace => {
       if (both) reach.addAround(otherSide(place), wide, sets[1]);
     }
   }
+};
+
+/** Whether a stroke is another one gone on with. */
+const goesOnFrom = (last: Stroke, stroke: Stroke): boolean => (
+  last.size === stroke.size && last.both === stroke.both && last.soft === stroke.soft && last.flow === stroke.flow && last.colour === stroke.colour && last.rub === stroke.rub
+  && last.points.length <= stroke.points.length && last.points.every((point, at) => point === stroke.points[at])
+);
+
+const placeStroke = (reach: SkinReach, stroke: Stroke): MarkPlace => {
+  const { both } = stroke;
+  const before = growing.get(reach);
+  const last = before?.stroke;
+  const goesOn = last && goesOnFrom(last, stroke);
+  const sets = goesOn ? before.sets : [new Set<number>(), ...(both ? [new Set<number>()] : [])];
+  addPoints(reach, stroke, goesOn ? last.points.length : 0, sets);
   growing.set(reach, { stroke, sets });
   return { sides: sets.map((set, at) => sideOf(reach, set, at ? -1 : 1)), spot: null, round: null };
 };
@@ -115,11 +126,103 @@ const RAISES: ReadonlySet<SubstanceId> = new Set(['scar', 'cut', 'burn', 'vein',
 const SHINES: ReadonlySet<SubstanceId> = new Set([...RAISES, 'paint', 'blood', 'dirt']);
 
 /** The layers that show in one of a part's pictures. */
-export const layersIn = (reach: SkinReach, layers: readonly MarkLayer[], part: SkinPart, picture: SkinPicture): readonly MarkLayer[] => layers.filter((layer) => (
+export const layersIn = (kit: CharacterKit, layers: readonly MarkLayer[], part: SkinPart, picture: SkinPicture): readonly MarkLayer[] => (layers.length ? layers.filter((layer) => (
   !layer.hidden && layer.strength > 0
   && (picture === 'colour' || (picture === 'normal' ? RAISES : SHINES).has(layer.kind))
-  && marksOf(layer).some((mark) => placeOf(reach, mark).sides.some(({ corners }) => corners[part].length > 0))
-));
+  && marksOf(layer).some((mark) => placeOf(reachOf(kit), mark).sides.some(({ corners }) => corners[part].length > 0))
+)) : NO_MARKS);
+
+/**
+ * Where on a design a place is: -1 at its left and lower edges, 1 at its right and upper ones, and beyond those beside it.
+ * One that goes round a limb has no left or right. Reckoned as the shaders do (DESIGN_FRAGMENT, BAND_FRAGMENT).
+ */
+const onDesign = ({ spot, round }: MarkPlace, placed: Placed, place: Vector, facing: Vector): readonly [number, number] => {
+  const half = placed.size / 200;
+  if (round) return [0, dot(minus(place, round.middle), round.axis) / half];
+  let off = minus(place, spot!.at);
+  const toward = Math.max(-1, Math.min(1, dot(facing, spot!.out)));
+  const bend = plus(facing, spot!.out, -toward);
+  const away = Math.hypot(...bend);
+  if (away > 1e-3) {
+    const angle = Math.atan2(away, toward);
+    const gone = dot(off, bend) / away;
+    const far = Math.min(1, Math.max(0, angle - 1.2));
+    const behind = far * far * (3 - 2 * far);
+    const round = (gone / away) * (1 - behind) - (behind ? (dot(off, spot!.out) / (1 - toward)) * behind : 0);
+    off = plus(off, bend, (round * angle - gone) / away);
+  }
+  return [dot(off, spot!.right) / half, dot(off, spot!.up) / (half / designShape(placed))];
+};
+
+/** A place on one of the body's triangles, by the shares of its corners, and where on a design it is. */
+export interface EdgePlace { triangle: number; shares: Vector; on: readonly [number, number] }
+
+/** The edge of a design as it lies on the skin, `room` times as far out as it is: lines, two places each, one in each triangle it crosses. */
+export const designEdge = (kit: CharacterKit, placed: Placed, room: number): readonly EdgePlace[] => {
+  const reach = reachOf(kit);
+  const place = placeOf(reach, placed);
+  const out: EdgePlace[] = [];
+  const covered = place.spot ? reach.within(place.spot.at, (placed.size / 200) * room * Math.hypot(1, 1 / designShape(placed)) * 1.12 + 0.12) : reach.aroundLimb(place.round!, placed.at as Vector, (placed.size / 100) * room * 1.2);
+  for (const triangle of covered) {
+    const face = reach.faces[triangle];
+    const facings = face.map((vertex) => readAt(reach.facing, vertex * 3));
+    if (place.spot) {
+      const { out: ahead, right, up } = place.spot;
+      // On the far side of a limb its two ends come together: that is no edge.
+      const back = facings.some((facing) => dot(facing, ahead) < 0);
+      const splits = (way: Vector) => facings.some((facing) => dot(facing, way) < 0) && facings.some((facing) => dot(facing, way) > 0);
+      if (back && (splits(right) || splits(up))) continue;
+    }
+    const on = face.map((vertex, corner) => onDesign(place, placed, readAt(kit.basePositions, vertex * 3), facings[corner]));
+    for (const axis of place.round ? [1] as const : [0, 1] as const) {
+      for (const side of [-room, room]) {
+        const crossed: EdgePlace[] = [];
+        for (let corner = 0; corner < 3; corner += 1) {
+          const next = (corner + 1) % 3;
+          const [from, to] = [on[corner][axis] - side, on[next][axis] - side];
+          if (from < 0 === to < 0) continue;
+          const share = from / (from - to);
+          const shares: [number, number, number] = [0, 0, 0];
+          shares[corner] = 1 - share;
+          shares[next] = share;
+          crossed.push({ triangle, shares, on: [0, 1].map((way) => on[corner][way] + (on[next][way] - on[corner][way]) * share) as [number, number] });
+        }
+        if (crossed.length !== 2) continue;
+        // Only as far as the corners, where the next side goes on.
+        const other = 1 - axis;
+        const [a, b] = crossed;
+        const cut = (one: EdgePlace, two: EdgePlace): EdgePlace | null => {
+          if (place.round || Math.abs(one.on[other]) <= room) return one;
+          const limit = Math.sign(one.on[other]) * room;
+          const share = (one.on[other] - limit) / (one.on[other] - two.on[other]);
+          if (!(share >= 0 && share <= 1)) return null;
+          const between = <T extends readonly number[]>(from: T, to: T) => from.map((value, at) => value + (to[at] - value) * share) as unknown as T;
+          return { triangle, shares: between(one.shares, two.shares), on: between(one.on, two.on) };
+        };
+        const [first, last] = [cut(a, b), cut(b, a)];
+        if (first && last) out.push(first, last);
+      }
+    }
+  }
+  return out;
+};
+
+/** The topmost design a place on the skin is on, by number, or null. */
+export const designUnder = (kit: CharacterKit, marks: readonly MarkLayer[], place: Vector): number | null => {
+  const reach = reachOf(kit);
+  for (let at = marks.length - 1; at >= 0; at -= 1) {
+    const { placed, hidden } = marks[at];
+    if (!placed || hidden) continue;
+    const found = placeOf(reach, placed);
+    for (const own of placed.both ? [place, otherSide(place)] : [place]) {
+      if (Math.hypot(...minus(own, placed.at as Vector)) > (placed.size / 100) * Math.hypot(1, 1 / designShape(placed)) + (found.round ? found.round.length / 3 : 0)) continue;
+      const { at: near, out } = reach.spot(own);
+      const [x, y] = onDesign(found, placed, near, out);
+      if (Math.abs(x) <= 1 && Math.abs(y) <= 1) return at;
+    }
+  }
+  return null;
+};
 
 export const sameLayers = (a: readonly MarkLayer[], b: readonly MarkLayer[]): boolean => a.length === b.length && a.every((layer, at) => layer === b[at]);
 
@@ -139,6 +242,13 @@ const changedTiles = (reach: SkinReach, before: readonly MarkLayer[], after: rea
     const [a, b] = [old[0].strokes, now[0].strokes];
     let same = 0;
     while (same < Math.min(a.length, b.length) && a[same] === b[same]) same += 1;
+    const [last, grown] = [a[same], b[same]];
+    if (a.length === same + 1 && b.length === same + 1 && goesOnFrom(last, grown) && last.points.length > 1) {
+      // The one being painted: only where it has gone since.
+      const sets = [new Set<number>(), ...(grown.both ? [new Set<number>()] : [])];
+      addPoints(reach, grown, last.points.length - 1, sets);
+      return new Set(sets.flatMap((set) => [...sideOf(reach, set, 1).tiles[part]]));
+    }
     marks = [...a.slice(same), ...b.slice(same)];
   }
   const tiles = new Set<number>();

@@ -1,6 +1,7 @@
-import { designOf, designPicture, designShape, designKey } from './designs';
+import { designPicture } from './designPictures';
+import { designKey, designOf, designShape } from './designs';
 import { BAND_FRAGMENT, DESIGN_FRAGMENT, LAYER_FRAGMENT, MARK_VERTEX, STROKE_FRAGMENT, TRACK_ACROSS, TRACK_STEP } from './markShaders';
-import { placeOf, type Area } from './markReach';
+import { TILES, placeOf, type Area } from './markReach';
 import type { MarkLayer, Placed, Stroke, SubstanceId } from './skinMarks';
 import type { Bench } from './skinPainter';
 import { SKIN_WINDOWS, type SkinPart } from './skinParts';
@@ -12,8 +13,10 @@ import type { SkinReach } from './skinReach';
  * skin's own shaders read. Only what is asked for is drawn, so a brush can be followed.
  */
 
-/** Marks are drawn at most this many texels across at a time. */
-export const MARKS_SIZE = 2048;
+/** The marks of at most this many texels across are drawn at a time, and this many more round them for what is spread past an edge of the skin. */
+export const MARKS_ACROSS = 1024;
+export const MARKS_ROUND = 8;
+const MARKS_SIZE = MARKS_ACROSS + 2 * MARKS_ROUND;
 
 type Picture = 'ink' | 'coat' | 'flesh' | 'tone';
 const PICTURES: readonly Picture[] = ['ink', 'coat', 'flesh', 'tone'];
@@ -36,7 +39,7 @@ const KEPT: Readonly<Record<SubstanceId, readonly [Picture, readonly [number, nu
 };
 
 const GRAINS: Readonly<Partial<Record<SubstanceId, number>>> = { birthmark: 1, blood: 2, dirt: 3, paint: 4 };
-export const BLOOD_COLOUR = '#5c0b08';
+export const BLOOD_COLOUR = '#a5130b';
 
 const STROKES = STROKE_FRAGMENT(TOOLS);
 
@@ -169,6 +172,12 @@ export class MarkPainter {
     };
     outline();
     let turn = 0;
+    // Marks elsewhere on this part are passed over.
+    const [columns, lines] = [[area.x, area.width], [area.y, area.height]].map(([from, long]) => [Math.max(0, from), Math.min(size, from + long) - 1].map((at) => Math.floor((at / size) * TILES)));
+    const here = (tiles: ReadonlySet<number>): boolean => {
+      for (let line = lines[0]; line <= lines[1]; line += 1) for (let column = columns[0]; column <= columns[1]; column += 1) if (tiles.has(line * TILES + column)) return true;
+      return false;
+    };
 
     for (const layer of layers) {
       into(this.layer);
@@ -178,9 +187,9 @@ export class MarkPainter {
       gl.blendEquation(gl.FUNC_ADD);
       for (const mark of layer.placed ? [layer.placed] : layer.strokes) {
         const place = placeOf(this.reach, mark);
-        for (const { side, corners } of place.sides) {
+        for (const { side, corners, tiles } of place.sides) {
           const own = corners[part];
-          if (!own.length) continue;
+          if (!own.length || !here(tiles[part])) continue;
           const rubs = 'rub' in mark && mark.rub;
           gl.blendFunc(rubs ? gl.ZERO : gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
           const [fragment, values] = 'points' in mark ? this.strokeValues(mark, layer.kind) : this.designValues(mark, layer.kind);
@@ -246,7 +255,7 @@ export class MarkPainter {
     const coloured = kind === 'ink' || kind === 'paint' || kind === 'birthmark';
     const laid = {
       design: design.texture, across: design.across, turned: [placed.flip ? 1 : 0, 0], flow: 1,
-      ownColours: coloured ? 1 : 0, tint: kept(kind === 'blood' ? BLOOD_COLOUR : placed.colours[0] ?? '#3a2b1e'),
+      ownColours: coloured ? 1 : 0, tint: kept(kind === 'blood' ? BLOOD_COLOUR : placed.colours[0] ?? '#4a3522'),
     };
     if (round) {
       const high = placed.size / 100;

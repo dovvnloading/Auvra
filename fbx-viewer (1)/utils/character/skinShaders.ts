@@ -1,5 +1,6 @@
 import { AGE_PIECES } from './ageLines';
 import { MOST_STROKES } from './detail';
+import { MARKED } from './markShaders';
 import { MOST_HOLES } from './piercedSkin';
 
 /**
@@ -322,7 +323,7 @@ uniform float gloss;
 uniform vec4 ageEnds[${AGE_PIECES}];
 uniform vec4 ageForms[${AGE_PIECES}];
 out vec4 result;
-${TOOLS}${MARKS}${HOLES}
+${TOOLS}${MARKS}${HOLES}${MARKED}
 /** What lines of age do here: how far the skin stands in or out (mm), and how deep in a line it is, 0 to 1. */
 vec2 agedAt(vec3 place, vec3 mm) {
   if (old < 0.02 || place.y < 5.2 || place.z < 0.25 || place.y > 8.0) return vec2(0.0);
@@ -408,6 +409,37 @@ void main() {
   vec2 scar = scarAt(vPlace);
   height = mix(height, 0.0, 0.8 * scar.y) + 0.12 * scar.y * (1.0 - scar.x) - 0.3 * scar.x;
   rough = mix(rough, 0.4, 0.8 * scar.y);
+  // What was put on the skin by hand (markShaders.ts).
+  if (marked > 0.5) {
+    vec4 flesh = markedBy(markFlesh);
+    vec4 under = markedBy(markTone);
+    float coat = markedBy(markCoat).a;
+    if (flesh.r > 0.0) {
+      height = mix(height, 0.0, 0.85 * flesh.r) + flesh.r * (0.78 + 0.4 * (noise(mm * 0.33) - 0.5) + 0.12 * noise(mm * 0.9));
+      rough = mix(rough, 0.36, 0.8 * flesh.r);
+    }
+    if (flesh.g > 0.0) {
+      // Its edges are drawn up a little round it.
+      height = mix(height, 0.0, 0.7 * flesh.g) - 0.75 * flesh.g * flesh.g + 0.5 * flesh.g * (1.0 - flesh.g);
+      rough = mix(rough, 0.42, 0.6 * flesh.g);
+    }
+    float burnt = burntAt(mm, flesh.b);
+    if (burnt > 0.0) {
+      float web = webAt(mm);
+      height = mix(height, 0.25 * height, burnt) + burnt * (0.8 * web + 0.5 * (clouds(mm * 0.1 + 90.0) - 0.5) - 0.15);
+      rough = mix(rough, 0.33 + 0.22 * noise(mm * 0.3 + 12.0) - 0.05 * web, 0.9 * burnt);
+    }
+    height += 0.34 * under.b * under.b;
+    // Paint and dirt fill the skin's lines and have no shine of their own.
+    height *= 1.0 - 0.45 * coat;
+    rough = mix(rough, 0.74, coat);
+    float wet = flesh.a;
+    if (wet > 0.0) {
+      float drop = dropsAt(mm, wet) * shown(0.3, texel);
+      height = mix(height, 0.5 * height, 0.7 * wet) + 0.55 * drop;
+      rough = mix(rough, 0.2, max(drop, smoothstep(0.0, 0.7, wet) * (0.82 + 0.18 * noise(mm * 0.2 + 8.0))));
+    }
+  }
   // Healed skin round a piercing is smooth, and swollen skin is drawn tight.
   Pierced pierced = piercedAt(vPlace, texel);
   height = mix(height, 0.0, 0.7 * max(pierced.healed, pierced.inside)) + pierced.height;
@@ -487,7 +519,7 @@ uniform vec4 eyeshadow;
 uniform vec4 blush;
 uniform float eyeliner;
 out vec4 result;
-${TOOLS}${MARKS}${GROWTH}${HOLES}
+${TOOLS}${MARKS}${GROWTH}${HOLES}${MARKED}
 /** A patch of forehead, in the picture: plain skin, to stand in for the painted scalp. */
 const vec2 FOREHEAD = vec2(0.795, 0.5176);
 
@@ -578,6 +610,57 @@ void main() {
     colour = mix(colour, mix(beside, healed, smoothstep(0.1, 0.8, scar.x)), scar.y * (0.55 + 0.35 * noise(mm * 0.4)));
   }
 
+  // What was put on it by hand and is of the skin (markShaders.ts).
+  vec4 flesh = markedBy(markFlesh);
+  if (marked > 0.5) {
+    vec4 under = markedBy(markTone);
+    // How light the skin is here against plain skin: its own light and dark is kept by whatever recolours it.
+    float shade = clamp(lightOf(colour) / max(lightOf(plain), 1e-3), 0.3, 1.6);
+    if (under.r > 0.0) {
+      // Skin without its colour, in patches with an uneven edge.
+      float ragged = 1.1 * (clouds(mm * 0.13 + 14.0) - 0.5) + 0.35 * (noise(mm * 0.75) - 0.5);
+      float bare = smoothstep(0.4, 0.58, under.r + ragged * smoothstep(0.0, 0.3, under.r) * (1.0 - 0.55 * smoothstep(0.7, 1.0, under.r)));
+      // Here and there a freckle of it is left.
+      bare *= 1.0 - 0.85 * smoothstep(0.76, 0.84, noise(mm * 0.42 + 5.0));
+      colour = mix(colour, vec3(0.74, 0.46, 0.36) * mix(1.0, shade, 0.5), 0.94 * bare);
+    }
+    if (under.g > 0.0) {
+      // Blood under the skin: purple where there is most, going green and yellow at the edges as it clears.
+      float deep = clamp(under.g * (0.72 + 0.56 * clouds(mm * 0.13 + 33.0)), 0.0, 1.0);
+      vec3 old = mix(vec3(0.94, 0.86, 0.5), vec3(0.6, 0.62, 0.45), smoothstep(0.15, 0.45, deep));
+      vec3 fresh = mix(vec3(0.5, 0.27, 0.4), vec3(0.3, 0.17, 0.33), smoothstep(0.6, 1.0, deep));
+      colour *= mix(vec3(1.0), mix(old, fresh, smoothstep(0.35, 0.72, deep)), smoothstep(0.02, 0.4, under.g) * mix(0.95, 0.75, tone));
+    }
+    if (under.b > 0.0) colour *= mix(vec3(1.0), mix(vec3(0.4, 0.68, 0.84), vec3(0.5, 0.58, 0.72), tone), 0.8 * under.b);
+    if (flesh.r > 0.0) {
+      vec3 healed = mix(plain * vec3(1.08, 0.86, 0.84), plain * vec3(1.12, 0.92, 0.9), tone);
+      colour = mix(colour, healed * (0.88 + 0.24 * noise(mm * 0.28)), 0.8 * flesh.r);
+      // Pink where it meets the skin about it.
+      colour *= mix(vec3(1.0), mix(vec3(1.02, 0.76, 0.74), vec3(0.74, 0.66, 0.66), tone), 4.0 * flesh.r * (1.0 - flesh.r) * 0.7);
+    }
+    if (flesh.g > 0.0) {
+      vec3 healed = mix(plain * vec3(1.06, 0.84, 0.82), plain * vec3(0.72, 0.6, 0.6), tone);
+      colour = mix(colour, healed * mix(vec3(1.0), vec3(0.72, 0.52, 0.5), flesh.g * flesh.g), 0.85 * flesh.g);
+    }
+    float burnt = burntAt(mm, flesh.b);
+    if (burnt > 0.0) {
+      float web = webAt(mm);
+      vec3 raw = mix(plain * vec3(0.95, 0.6, 0.66), plain * vec3(1.0, 0.7, 0.8), tone);
+      vec3 mended = mix(plain * vec3(1.1, 1.0, 1.06), plain * vec3(1.55, 1.45, 1.55), tone);
+      vec3 mottled = mix(raw, mended, clamp(0.5 * web + 1.3 * (clouds(mm * 0.07 + 51.0) - 0.4), 0.0, 1.0));
+      mottled *= mix(1.0, 0.6, smoothstep(0.52, 0.74, clouds(mm * 0.11 + 77.0)) * mix(0.35, 0.7, tone));
+      colour = mix(colour, mottled, 0.92 * burnt);
+    }
+    vec4 ink = markedBy(markInk);
+    if (ink.a > 0.0) {
+      // Ink lies in the skin, under its clear outer layer: light goes through that, off the ink and out again, so ink
+      // takes from the skin's own colour, and what is black is never quite black.
+      vec3 dye = pow(ink.rgb / ink.a, vec3(2.0));
+      vec3 inked = colour * min(dye / vec3(0.78, 0.55, 0.45), vec3(1.25)) * 0.93 + mix(vec3(0.0125, 0.0128, 0.0145), vec3(0.0065, 0.006, 0.0065), tone);
+      colour = mix(colour, inked, ink.a * (0.965 + 0.035 * noise(mm * 0.8)));
+    }
+  }
+
   // Shaved or short hair on the face: the skin over its roots is duller, and each hair that shows is a dark fleck lying downward.
   float shaven = beardCover(stubbleUpper, stubbleLower, vPlace);
   float bearded = beardCover(beardUpper, beardLower, vPlace);
@@ -649,6 +732,15 @@ void main() {
   // Its walls are flesh.
   colour = mix(colour, colour * vec3(0.8, 0.42, 0.38) + vec3(0.012, 0.0, 0.0), pierced.inside);
   colour = mix(colour, vec3(0.016, 0.005, 0.004), 0.94 * pierced.dark);
+
+  // Paint, blood and dirt lie over all of it, and wet skin is a little darker.
+  vec4 coat = markedBy(markCoat);
+  if (coat.a > 0.0) {
+    vec3 laid = pow(coat.rgb / coat.a, vec3(2.0));
+    float shade = clamp(lightOf(colour) / max(lightOf(plain), 1e-3), 0.5, 1.4);
+    colour = mix(colour, laid * mix(1.0, shade, 0.35), min(1.0, coat.a * 1.02));
+  }
+  colour *= 1.0 - 0.13 * flesh.a;
 
   result = vec4(toSrgb(colour), 1.0);
 }`;

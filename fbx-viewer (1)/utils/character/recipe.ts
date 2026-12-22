@@ -3,6 +3,7 @@ import { CLOTH_PARTS, CLOTH_PATTERNS, PATTERN_SIZES, PLAIN_CLOTH, SLOT_PARTS, is
 import { BEARDS, MAKEUP_COLOURS, PLAIN_SKIN, SCARS, type MakeupColours, type SkinDetails } from './detail';
 import type { CharacterKit, KitItemKind, KitItemSlot } from './kit';
 import { isEyeColour } from './skin';
+import { NO_MARKS, readMarks, sameMarks, type MarkLayer } from './skinMarks';
 import { NO_PIERCINGS, changedPiercings, readPiercings, type Piercings } from './piercings';
 import { PLAIN_TEETH, changedTeeth, readTeeth, type TeethLook } from './teeth';
 
@@ -44,6 +45,8 @@ export interface CharacterRecipe {
   teeth: TeethLook;
   /** Where the skin is pierced, and what is worn there. */
   piercings: Piercings;
+  /** Tattoos, scars, paint and the like put on the skin by hand, the lowest first. */
+  marks: readonly MarkLayer[];
 }
 
 export const RECIPE_VERSION = 1;
@@ -96,6 +99,7 @@ export const startingRecipe = (body: 'female' | 'male'): CharacterRecipe => ({
   cloth: {},
   teeth: PLAIN_TEETH,
   piercings: NO_PIERCINGS,
+  marks: NO_MARKS,
 });
 
 const clamp = (value: unknown, low: number, high: number, fallback: number): number => (
@@ -167,6 +171,7 @@ export const readRecipe = (kit: CharacterKit, stored: unknown): CharacterRecipe 
     cloth: readCloth(source.cloth),
     teeth: readTeeth(source.teeth),
     piercings: readPiercings(source.piercings),
+    marks: readMarks(source.marks),
   };
 };
 
@@ -190,6 +195,7 @@ export const changedSettings = (a: CharacterRecipe, b: CharacterRecipe): string[
   ...CLOTH_PARTS.filter((part) => !sameCloth(a.cloth[part], b.cloth[part])).map((part) => `cloth ${part}`),
   ...changedTeeth(a.teeth, b.teeth),
   ...changedPiercings(a.piercings, b.piercings),
+  ...(sameMarks(a.marks, b.marks) ? [] : ['marks']),
 ];
 
 /** Whether two recipes make the same character. */

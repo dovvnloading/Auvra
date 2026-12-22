@@ -66,6 +66,8 @@ void main() {
     float reach = grain < 1.5 ? 0.6 : 0.42;
     vec3 way = vec3(clouds(at * (0.55 / size) + 3.0), clouds(at * (0.55 / size) + 41.0), clouds(at * (0.55 / size) + 77.0)) - 0.5;
     at += way * size * reach;
+    // Skin of another colour has a coast, not an outline: bays and points within its bends.
+    if (grain < 1.5) at += (vec3(clouds(at * (1.7 / size) + 13.0), clouds(at * (1.7 / size) + 51.0), clouds(at * (1.7 / size) + 87.0)) - 0.5) * size * 0.55;
   }
   // Finer than a texel it only gets fainter.
   float wide = max(size, texel * 0.75);
@@ -92,11 +94,13 @@ void main() {
   vec3 shade = colour;
   if (grain > 3.5) cover *= 0.94 + 0.06 * noise(mm * 1.4);
   else if (grain > 2.5) {
-    // Dirt is caught in the skin here and rubbed off there.
-    float caught = 0.6 * clouds(mm * 0.16 + 9.0) + 0.4 * noise(mm * 0.9);
-    cover *= smoothstep(0.62 - 0.6 * cover, 0.95 - 0.4 * cover, caught);
-    shade *= 0.8 + 0.4 * noise(mm * 0.35 + 5.0);
-  } else if (grain > 1.5) shade *= mix(1.25, 0.8, smoothstep(0.2, 1.0, cover)) * (0.9 + 0.2 * clouds(mm * 0.2));
+    // Dirt is smeared thick here and thin there, and caught in the skin's grain where it is thin.
+    float smeared = 0.55 * clouds(mm * 0.055 + 9.0) + 0.45 * clouds(mm * 0.21 + 50.0);
+    float grained = noise(mm * 1.3) * 0.6 + noise(mm * 2.7 + 8.0) * 0.4;
+    float thick = cover * (0.45 + 0.8 * smoothstep(0.22, 0.78, smeared));
+    cover = clamp(thick - 0.4 * grained * (1.0 - 0.7 * thick), 0.0, 0.88);
+    shade *= 0.8 + 0.6 * smeared;
+  } else if (grain > 1.5) shade *= mix(1.3, 0.78, smoothstep(0.2, 1.0, cover)) * (0.82 + 0.36 * clouds(mm * 0.2));
   else if (grain > 0.5) cover *= 0.72 + 0.4 * clouds(mm * 0.35 + 23.0);
   cover = clamp(cover, 0.0, 1.0) * flow;
   result = vec4(shade * cover, cover);
@@ -135,8 +139,11 @@ void main() {
   float away = length(bend);
   if (away > 1e-3) {
     bend /= away;
-    float angle = min(atan(away, toward), 2.5);
-    off += bend * dot(off, bend) * (angle / sin(angle) - 1.0);
+    float angle = atan(away, toward);
+    float gone = dot(off, bend);
+    // How round the skin is there: from how far aside it is in front, and from how far behind on the far side.
+    float round_ = mix(gone / away, -dot(off, ahead) / (1.0 - toward), smoothstep(1.2, 2.2, angle));
+    off += bend * (round_ * angle - gone);
   }
   vec2 at = vec2(dot(off, right), dot(off, up)) / extent;
   if (max(abs(at.x), abs(at.y)) > 1.0) discard;
@@ -204,9 +211,9 @@ float burntAt(vec3 mm, float burnt) { return burnt <= 0.0 ? 0.0 : smoothstep(0.3
 /** The webs of burnt skin: 1 on their strands. */
 float webAt(vec3 mm) {
   vec3 bent = mm + 5.0 * (vec3(noise(mm * 0.12), noise(mm * 0.12 + 30.0), noise(mm * 0.12 + 60.0)) - 0.5);
-  float wide = 1.0 - abs(noise(bent * 0.2) * 2.0 - 1.0);
-  float fine = 1.0 - abs(noise(bent * 0.52 + 17.0) * 2.0 - 1.0);
-  return smoothstep(0.62, 1.0, max(wide, 0.92 * fine));
+  float wide = 1.0 - abs(noise(bent * 0.13) * 2.0 - 1.0);
+  float fine = 1.0 - abs(noise(bent * 0.31 + 17.0) * 2.0 - 1.0);
+  return smoothstep(0.5, 1.0, wide) * 0.75 + smoothstep(0.55, 1.0, fine) * 0.4;
 }
 /** The drops on wet skin: how high each stands (0 to 1). */
 float dropsAt(vec3 mm, float wet) {

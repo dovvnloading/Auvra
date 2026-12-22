@@ -179,6 +179,20 @@ export class TexturePool {
     return made ?? entry ?? null;
   }
 
+  /** Writes a picture over part of a texture that is on the card already. False where it is not. */
+  patch(texture: THREE.Texture, picture: ImageBitmap, x: number, y: number): boolean {
+    const entry = this.entries.get(texture);
+    const image = entry?.image;
+    if (!image || entry.version !== texture.version || x + picture.width > image.width || y + picture.height > image.height) return false;
+    this.device.queue.copyExternalImageToTexture(
+      { source: picture },
+      { texture: image.texture, origin: [x, y], premultipliedAlpha: texture.premultiplyAlpha, colorSpace: "srgb" },
+      [picture.width, picture.height],
+    );
+    if (image.mips > 1) this.generateMips(image.texture, image.texture.format, image.mips);
+    return true;
+  }
+
   private readonly onDispose = (event: { target?: unknown }): void => {
     this.release(event.target as THREE.Texture);
   };

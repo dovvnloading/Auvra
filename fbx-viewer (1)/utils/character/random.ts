@@ -3,7 +3,9 @@ import type { CharacterKit, KitItemKind, KitItemSlot } from './kit';
 import { GARMENTS, PLAIN_CLOTH, type ClothPattern } from './clothLook';
 import { MAKEUP_COLOURS, PLAIN_SKIN, SCARS } from './detail';
 import { NO_PIERCINGS, spotOf, twinOf, withPiercing, type FinishId, type JewelId, type Piercing, type PiercingId, type Piercings } from './piercings';
+import { randomTattoos } from './markSets';
 import type { CharacterRecipe } from './recipe';
+import { MOST_LAYERS, NO_MARKS } from './skinMarks';
 import { GEM_COLOURS, GUM_COLOURS, MOST_SEED, TEETH, TOOTH_COLOURS, withCare, type TeethLook, type ToothWork } from './teeth';
 
 /**
@@ -15,7 +17,7 @@ import { GEM_COLOURS, GUM_COLOURS, MOST_SEED, TEETH, TOOTH_COLOURS, withCare, ty
  */
 
 /** What a roll changes; the rest of the character stays as it is. */
-export type RollPart = 'person' | 'face' | 'body' | 'hair' | 'clothes' | 'teeth' | 'piercings';
+export type RollPart = 'person' | 'face' | 'body' | 'hair' | 'clothes' | 'teeth' | 'piercings' | 'tattoos';
 
 export interface RollOptions {
   part: RollPart;
@@ -370,6 +372,16 @@ export const rollRecipe = (kit: CharacterKit, recipe: CharacterRecipe, { part, r
       pierce(twin && (site.startsWith('lobe') || site === 'cheek' || random() < 0.2) ? [id, twin] : [id], oneOf(jewels), { fresh: random() < 0.06 ? share(between(0.4, 0.9)) : 0 });
     }
     next.piercings = worn;
+  }
+
+  if (part === 'tattoos') {
+    // What was painted by hand stays.
+    const painted = recipe.marks.filter(({ placed, kind: made }) => !placed || made !== 'ink');
+    next.marks = [...painted, ...randomTattoos(2 + Math.floor(random() * 6 * strength), random)].slice(0, MOST_LAYERS);
+  } else if (whole) {
+    // Some people have tattoos, and few have many. Nobody new has the last one's.
+    const years = ageInYears(macros.age);
+    next.marks = years >= 18 && random() < 0.26 * strength ? randomTattoos(1 + Math.floor(4 * random() ** 2 * strength), random) : NO_MARKS;
   }
   return next;
 };

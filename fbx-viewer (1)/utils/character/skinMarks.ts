@@ -29,10 +29,10 @@ export const SUBSTANCES: readonly Substance[] = [
   { id: 'burn', label: 'Burn scar', hint: 'Webbed, shiny, patchy skin', colour: null, size: 16, soft: 0.6, flow: 1 },
   { id: 'bruise', label: 'Bruise', hint: 'Purple in the middle and yellow at the edges', colour: null, size: 16, soft: 1, flow: 0.8 },
   { id: 'pale', label: 'Pale patch', hint: 'Skin that has lost its colour', colour: null, size: 14, soft: 0.4, flow: 1 },
-  { id: 'birthmark', label: 'Birthmark', hint: 'Skin of another colour, with an uneven edge', colour: '#7a3f2c', size: 8, soft: 0.3, flow: 0.8 },
+  { id: 'birthmark', label: 'Birthmark', hint: 'Skin of another colour, with an uneven edge', colour: '#7a3f2c', size: 8, soft: 0.3, flow: 0.65 },
   { id: 'vein', label: 'Vein', hint: 'Under the skin and a little raised', colour: null, size: 2, soft: 0.8, flow: 0.8 },
   { id: 'blood', label: 'Blood', hint: 'Wet and dark red', colour: null, size: 6, soft: 0.2, flow: 1 },
-  { id: 'dirt', label: 'Dirt', hint: 'Mud, soot or dust', colour: '#3a2b1e', size: 20, soft: 0.8, flow: 0.8 },
+  { id: 'dirt', label: 'Dirt', hint: 'Mud, soot or dust', colour: '#4a3522', size: 20, soft: 0.8, flow: 0.8 },
   { id: 'wet', label: 'Sweat', hint: 'A shine, with drops where there is most of it', colour: null, size: 20, soft: 0.9, flow: 0.9 },
 ];
 
@@ -67,7 +67,7 @@ export interface Placed {
   size: number;
   /** Degrees it is turned to the right. */
   turn: number;
-  /** Its lines' colour, then that of each thing in it that can be filled in, null for those left as skin. */
+  /** One colour for all of it, or none for its own. */
   colours: readonly (string | null)[];
   flip: boolean;
   both: boolean;
@@ -199,6 +199,20 @@ export const sameMarks = (a: readonly MarkLayer[], b: readonly MarkLayer[]): boo
 export const withLayer = (marks: readonly MarkLayer[], at: number, change: Partial<MarkLayer> | null): readonly MarkLayer[] => (
   change ? marks.map((layer, index) => (index === at ? { ...layer, ...change } : layer)) : marks.filter((_, index) => index !== at)
 );
+
+/**
+ * The marks with strokes painted on: on the layer `on` if it is painted with the same, or else on a new one over the
+ * rest. Says which layer they are on, or null where no more fit.
+ */
+export const withStrokes = (marks: readonly MarkLayer[], on: number | null, kind: SubstanceId, strokes: readonly Stroke[]): { marks: readonly MarkLayer[]; at: number } | null => {
+  const layer = on === null ? undefined : marks[on];
+  if (layer && !layer.placed && layer.kind === kind && layer.strokes.length + strokes.length <= MOST_STROKES_IN_LAYER) {
+    // Painting on a layer that was hidden shows it.
+    return { marks: withLayer(marks, on!, { strokes: [...layer.strokes, ...strokes], hidden: false }), at: on! };
+  }
+  if (marks.length >= MOST_LAYERS || strokes.some(({ rub }) => rub)) return null;
+  return { marks: [...marks, { kind, name: null, strength: 1, hidden: false, strokes, placed: null }], at: marks.length };
+};
 
 /** The marks with a layer moved to another place among them. */
 export const movedLayer = (marks: readonly MarkLayer[], from: number, to: number): readonly MarkLayer[] => {
