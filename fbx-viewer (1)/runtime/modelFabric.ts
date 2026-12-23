@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { geometryAsMade, hangsInPlaceOf } from '../utils/hungGeometry';
 import { shareMeshLodChain } from '../utils/meshLod';
 import { FabricSimulation, FabricSurface, type Fabrics, type LaidOn } from './fabric';
 import { CLOTH_ATTRIBUTE, CLOTH_PARTS, FABRIC_KEY, readFabrics } from './fabricData';
@@ -23,8 +24,6 @@ const LEARNS = 0.04;
 /** How far off each model is that is near. */
 const near = new Map<ModelFabric, number>();
 
-/** The geometry a model came with, by a copy's own, and by the places of that, which its lighter versions have too. */
-const cameWith = new WeakMap<object, THREE.BufferGeometry>();
 /** What a model's data and vertices say of its cloth, alike for all its copies. */
 const known = new WeakMap<THREE.BufferGeometry, Fabrics | null>();
 const lain = new WeakMap<object, readonly { on: LaidOn; like: FabricSurface | null }[]>();
@@ -60,7 +59,15 @@ interface Hung {
   hanging: readonly Hanging[];
   /** By mesh. */
   own: readonly THREE.BufferGeometry[];
+  /** By mesh, what the vertices it came with were held by when these were copied. */
+  held: readonly Holding[];
 }
+
+/** A geometry's bones and their shares, as last changed. */
+interface Holding { skinIndex: unknown; skinWeight: unknown; version: number }
+const holdingOf = ({ attributes: { skinIndex, skinWeight } }: THREE.BufferGeometry): Holding => (
+  { skinIndex, skinWeight, version: (skinIndex as THREE.BufferAttribute).version + (skinWeight as THREE.BufferAttribute).version }
+);
 
 const _move = new THREE.Matrix4();
 const _into = new THREE.Matrix4();
@@ -89,8 +96,7 @@ export class ModelFabric {
     root.traverse((node) => {
       const mesh = node as THREE.SkinnedMesh;
       if (!mesh.isSkinnedMesh) return;
-      // One copied from a model that hangs has that one's vertices.
-      const geometry = cameWith.get(mesh.geometry) ?? cameWith.get(mesh.geometry.attributes.position) ?? mesh.geometry;
+      const geometry = geometryAsMade(mesh);
       const { position, normal, skinIndex, skinWeight } = geometry.attributes;
       if (geometry.attributes[CLOTH] && geometry.index && [position, normal, skinIndex, skinWeight].every(isWhole)) worn.push({ mesh, geometry });
     });
@@ -121,6 +127,11 @@ export class ModelFabric {
   /** Goes on by some seconds, the model being posed as it is to be seen. */
   update(seconds: number, wind: SwingWind | null): void {
     if (this.hasNone) return;
+    // Weights painted since are not in the copies.
+    if (this.hung?.held.some((was, index) => {
+      const { skinIndex, skinWeight, version } = holdingOf(this.worn[index].geometry);
+      return was.skinIndex !== skinIndex || was.skinWeight !== skinWeight || was.version !== version;
+    })) this.takeDown();
     this.hung ??= this.hangUp();
     const { hung } = this;
     if (!hung) {
@@ -137,6 +148,8 @@ export class ModelFabric {
       simulation.put(moves);
       this.worn.forEach(({ mesh }, index) => { mesh.geometry = own[index]; });
     }
+    // Someone had it wear what it came with.
+    this.worn.forEach(({ mesh, geometry }, index) => { if (mesh.geometry === geometry) mesh.geometry = own[index]; });
     const { elements } = bones[0].matrixWorld;
     if (wind) wind(elements[12], elements[13], elements[14], _wind);
     else _wind.x = _wind.y = _wind.z = 0;
@@ -163,6 +176,10 @@ export class ModelFabric {
   /** Leaves the model as it was. */
   restore(): void {
     near.delete(this);
+    this.takeDown();
+  }
+
+  private takeDown(): void {
     this.rest();
     this.hung?.own.forEach((geometry) => geometry.dispose());
     this.hung = null;
@@ -210,13 +227,12 @@ export class ModelFabric {
         position.setUsage(THREE.DynamicDrawUsage);
         normal.setUsage(THREE.DynamicDrawUsage);
         Object.assign(attributes, { position, normal, skinIndex, skinWeight });
-        cameWith.set(position, geometry);
         made.set(rest.position, attributes);
         if (surfaces.length) hanging.push({ surfaces, position, normal, first: from, count: to - from + 1 });
       }
       const copy = new THREE.BufferGeometry();
-      cameWith.set(copy, geometry);
       for (const [name, attribute] of Object.entries(attributes)) copy.setAttribute(name, attribute);
+      hangsInPlaceOf(copy, geometry);
       copy.setIndex(alike(geometry.index!) as THREE.BufferAttribute);
       copy.morphAttributes = Object.fromEntries(Object.entries(geometry.morphAttributes).map(([name, targets]) => [name, targets!.map((target) => alike(target))])) as typeof geometry.morphAttributes;
       copy.morphTargetsRelative = geometry.morphTargetsRelative;
@@ -230,6 +246,6 @@ export class ModelFabric {
       shareMeshLodChain(copy, geometry);
       return copy;
     });
-    return { simulation, bones: joints.map((joint) => skeleton.bones[joint]), inverses: joints.map((joint) => skeleton.boneInverses[joint]), moves: new Float32Array(joints.length * 12), hanging, own };
+    return { simulation, bones: joints.map((joint) => skeleton.bones[joint]), inverses: joints.map((joint) => skeleton.boneInverses[joint]), moves: new Float32Array(joints.length * 12), hanging, own, held: worn.map(({ geometry }) => holdingOf(geometry)) };
   }
 }

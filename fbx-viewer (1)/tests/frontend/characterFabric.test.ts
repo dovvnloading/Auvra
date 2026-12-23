@@ -18,6 +18,9 @@ import { StageFabric } from '../../utils/character/stageFabric';
 import { openShop } from '../../utils/character/tailor/shop';
 import { freshPiece } from '../../utils/character/tailor/wardrobe';
 import { stoodOn, wornFabrics } from '../../utils/character/wornFabric';
+import { cloneCharacterModel } from '../../utils/mountedParts';
+import { boneInfluences } from '../../utils/skeletonView';
+import { readModelSkin } from '../../utils/skinPaint/modelSkin';
 
 /** A square of cloth is so many points a side, so far apart, in metres. */
 const SIDE = 9;
@@ -193,6 +196,27 @@ describe('a model with cloth', () => {
     copied.restore();
     expect(other.mesh.geometry.attributes._cloth).toBeDefined();
     expect(seenAt(root, mesh, HEM).y).toBeLessThan(1.7);
+  });
+
+  it('shows whoever copies it, or reads or paints its weights, the vertices it came with', () => {
+    const { root, mesh } = model();
+    const { geometry } = mesh;
+    const fabric = ModelFabric.of(root)!;
+    for (let picture = 0; picture < 60; picture += 1) fabric.update(1 / 60, null);
+    expect((cloneCharacterModel(root).children[1] as THREE.SkinnedMesh).geometry).toBe(geometry);
+    expect(boneInfluences(root).get('Hips')).toBe(POINTS);
+    expect(mesh.geometry).not.toBe(geometry);
+    expect(readModelSkin(root).parts[0].geometry).toBe(geometry);
+    fabric.update(1 / 60, null);
+    expect(mesh.geometry).not.toBe(geometry);
+    expect(seenAt(root, mesh, HEM).y).toBeLessThan(1.7);
+    // Weights changed meanwhile are in what hangs from then on.
+    const before = mesh.geometry;
+    geometry.attributes.skinWeight.needsUpdate = true;
+    fabric.update(1 / 60, null);
+    expect(mesh.geometry).not.toBe(before);
+    fabric.restore();
+    expect(mesh.geometry).toBe(geometry);
   });
 
   it('is left alone when it names a bone that is not there', () => {

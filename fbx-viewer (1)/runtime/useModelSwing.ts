@@ -20,8 +20,8 @@ const isShown = (object: THREE.Object3D): boolean => {
   return true;
 };
 
-/** Swings the loose parts of a shown model that carries how they do (swing.ts), and hangs its clothes (modelFabric.ts), in the level's wind; does nothing for others. */
-export const useModelSwing = (model: THREE.Object3D | null | undefined, priority = SWING_FRAME_PRIORITY): void => {
+/** Swings the loose parts of a shown model that carries how they do (swing.ts), and hangs its clothes (modelFabric.ts), in the level's wind; does nothing for others. Clothes that are not to hang go with its bones. */
+export const useModelSwing = (model: THREE.Object3D | null | undefined, priority = SWING_FRAME_PRIORITY, clothesHang = true): void => {
   const swing = useMemo(() => (model ? ModelSwing.of(model) : null), [model]);
   const fabric = useMemo(() => (model ? ModelFabric.of(model) : null), [model]);
   useEffect(() => () => swing?.restore(), [swing]);
@@ -31,7 +31,7 @@ export const useModelSwing = (model: THREE.Object3D | null | undefined, priority
     const far = isShown(model) ? camera.position.distanceTo(model.getWorldPosition(_at)) : Infinity;
     if (far > SEEN_FROM) swing?.restore();
     else swing?.update(delta, levelWind);
-    fabric?.seen(far, delta, levelWind);
+    fabric?.seen(clothesHang ? far : Infinity, delta, levelWind);
   }, priority);
 };
 

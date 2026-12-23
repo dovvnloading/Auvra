@@ -316,6 +316,7 @@ const EXEMPT = new Map(Object.entries({
   'utils/retargeting.ts': 'pure-utility',
   'utils/latestWriter.ts': 'pure-utility',
   'utils/mountedParts.ts': 'pure-utility',
+  'utils/hungGeometry.ts': 'pure-utility',
   'utils/viewerModel.ts': 'pure-utility',
   'utils/meshLod.ts': 'pure-utility',
   'utils/instanceCulling.ts': 'hot-loop',
