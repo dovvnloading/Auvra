@@ -101,7 +101,7 @@ const unitOf = ([x, y, z]: Triple): Triple => {
 };
 
 /** Puts a cut garment on a body, as an add-on that hangs from that body's skin. `over` is the body as large as it is with what is worn under the garment, and `shoes` those it wears. */
-export const wear = (kit: TailorsKit, { making, cut, puts, flat, strip, hides }: Cut, positions: Float32Array, name: Pick<KitItem, 'id' | 'label' | 'slot'>, over: Float32Array = positions, shoes: readonly Solid[] = []): KitItem => {
+export const wear = ({ making, cut, puts, flat, strip, hides }: Cut, positions: Float32Array, name: Pick<KitItem, 'id' | 'label' | 'slot'>, over: Float32Array = positions, shoes: readonly Solid[] = []): KitItem => {
   const { mesh, rims } = cut;
   const at = puts(over, shoes);
   const { count, triangles } = mesh;

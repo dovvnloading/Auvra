@@ -1,6 +1,6 @@
 import { fitItem } from './fit';
 import type { JewelleryPictures } from './jewellery';
-import type { CharacterKit, KitItem } from './kit';
+import type { KitItem } from './kit';
 import { FINISHES } from './piercings';
 import { Relief } from './relief';
 import { mix } from './scalp';

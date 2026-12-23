@@ -72,7 +72,7 @@ export const openShop = (kit: TailorsKit): ((order: TailorOrder) => TailorsWork)
       below = `${below}|${cut}${own ? ' looped' : ''}`;
       const inside = layers.slice();
       layers.push(worn(below, () => ({
-        ...wear(kit, making, positions, { id: `tailored-${slot}`, label: known.label }, padded(kit, positions, inside, making.making.round !== 'under'), shoes.map((item) => solidOf(kit, positions, item))),
+        ...wear(making, positions, { id: `tailored-${slot}`, label: known.label }, padded(kit, positions, inside, making.making.round !== 'under'), shoes.map((item) => solidOf(kit, positions, item))),
         tailored: { slot, garment, cut, cloth: own ? withoutLoops(cloth) : cloth },
       })));
     }

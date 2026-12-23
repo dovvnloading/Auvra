@@ -5,7 +5,7 @@ import { piercedPlace, type PiercedEnd, type PiercedPlace } from './piercedSkin'
 import { tunnelOf, type Tunnel } from './stretchedLobes';
 import { ball, outwards, seatFacing, turn, wire, type Smith } from './smithing';
 import { CUT_OUTLINES, Fittings, onSeat, setStone, type Flat2, type Seat } from './stones';
-import { cross, dot, minus, plus, readAt, unit, type Vector } from './vectors';
+import { dot, minus, plus, readAt, unit, type Vector } from './vectors';
 
 /**
  * Makes the jewellery a character is pierced with: every piece sits on the skin as that body has it and goes through
