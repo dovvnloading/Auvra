@@ -94,7 +94,7 @@ describe('swinging', () => {
 
   it('has a tail sway and an ear flick by themselves, both as long as time goes on', () => {
     const [sways, flicks] = [false, true].map((ear) => {
-      const swing = new Swing([lock({ firm: 3, damp: 5, life: { side: [1, 0, 0], by: 0.15, every: 3, lag: 0.05, flicks: ear } })], [], 1);
+      const swing = new Swing([lock({ firm: 3, damp: 5, life: { side: [1, 0, 0], by: 0.15, every: 3, lag: 0.05, ...(ear && { flicks: true as const }) } })], [], 1);
       swing.settle([holderAt()]);
       let [least, most, still] = [0, 0, 0];
       for (let frame = 0; frame < 60 * 30; frame += 1) {
