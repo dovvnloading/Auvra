@@ -1,4 +1,5 @@
 import type { ClothPattern } from '../clothLook';
+import type { FinishId } from '../piercings';
 import type { CutCloth, Edge, EdgeName, Pattern, SeamName } from './cutting';
 import { fabricNamed, type FabricId } from './fabrics';
 import type { Loose } from './fitting';
@@ -592,6 +593,8 @@ export interface GarmentLook {
   thread?: string;
   washed?: number;
   creased?: number;
+  /** What its buckle is made of, if it has one. */
+  metal?: FinishId;
 }
 
 export interface TailoredGarment {
