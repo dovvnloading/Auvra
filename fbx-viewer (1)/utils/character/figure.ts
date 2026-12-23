@@ -10,6 +10,8 @@ import { beardCoils } from './coilyHair';
 import { growHairLocks, lockSkinWeights, placeHairLocks, readStrandField, roomForLocks, type GrownLocks, type HairLocks, type PlacedLocks, type StrandField } from './hairLocks';
 import type { FaceMix } from './expressions';
 import type { CharacterKit, GrownHair, KitItem, KitSurface } from './kit';
+import { grownSettingOf, type GrownSetting } from './grownParts';
+import { furLook, furPaint } from './pelt';
 import { beadPictureKey, beadPictures } from './beadwork';
 import { gearPictureKey, gearPictures } from './gear';
 import { TONGUE_AT, jewelleryPictureKey, jewelleryPictures, pieceAt, type JewelleryPictures } from './jewellery';
@@ -22,7 +24,7 @@ import type { CharacterRecipe } from './recipe';
 import type { BodyPoint, Carry } from './shaping';
 import { spotOnBody } from './piercedSkin';
 import { PIERCING_SPOTS, areaOf, spotOf, type PiercingId, type PiercingSpot } from './piercings';
-import { BEARD_ROUGHNESS, BEARD_SPECULAR, COILS_RELIEF, EYES, EYES_BRIGHTEST, HAIR_DRAWN_OUT, HAIR_SPECULAR, HAIR_UNDER_SHADE, JEWELLERY_COAT, LENSES, MOUTH_SPECULAR, SPIT, TEETH_SHADE, coilsRoughness, hairHighlight, isPolished, roughnessOf } from './looks';
+import { BEARD_ROUGHNESS, BEARD_SPECULAR, COILS_RELIEF, EYES, EYES_BRIGHTEST, FUR_SPECULAR, HAIR_DRAWN_OUT, HAIR_SPECULAR, HAIR_UNDER_SHADE, JEWELLERY_COAT, LENSES, MOUTH_SPECULAR, SPIT, TEETH_SHADE, coilsRoughness, hairHighlight, isPolished, roughnessOf } from './looks';
 import { eyeLook, skinLook, type SkinLook } from './skin';
 import { changedAreas, designEdge, designUnder, layersIn, sameLayers, type EdgePlace } from './markReach';
 import type { MarkLayer, Placed } from './skinMarks';
@@ -235,23 +237,27 @@ const paintedTexture = (colour: boolean): THREE.Texture => {
 };
 
 /** A picture of plain colours in squares, as RGBA bytes. */
-const squaresTexture = (colour: boolean): THREE.DataTexture => {
+const squaresTexture = (colour: boolean, fine: boolean): THREE.DataTexture => {
   const texture = new THREE.DataTexture(new Uint8Array(4), 1, 1, THREE.RGBAFormat);
   texture.colorSpace = colour ? THREE.SRGBColorSpace : THREE.NoColorSpace;
   texture.magFilter = THREE.LinearFilter;
-  texture.minFilter = THREE.LinearFilter;
+  texture.minFilter = fine ? THREE.LinearMipmapLinearFilter : THREE.LinearFilter;
+  texture.generateMipmaps = fine;
+  if (fine) texture.anisotropy = 8;
   return texture;
 };
 
 /** Plain colours in squares, with how rough and how much of a metal each is, and what they were made from. */
-interface Squares { colour: THREE.DataTexture; surface: THREE.DataTexture; key: string | null }
-const newSquares = (): Squares => ({ colour: squaresTexture(true), surface: squaresTexture(false), key: null });
+interface Squares { colour: THREE.DataTexture; surface: THREE.DataTexture; normal: THREE.DataTexture; key: string | null }
+/** What will be made; `fine` for pictures with more in them than squares. */
+const newSquares = (fine = false): Squares => ({ colour: squaresTexture(true, fine), surface: squaresTexture(false, fine), normal: squaresTexture(false, fine), key: null });
 
 /** Has squares show what is `made` for a key, unless they do. */
 const takeSquares = (squares: Squares, key: string, made: () => JewelleryPictures): void => {
   if (key === squares.key) return;
-  const { width, height, colour, surface } = made();
-  for (const [texture, data] of [[squares.colour, colour], [squares.surface, surface]] as const) {
+  const { width, height, colour, surface, normal } = made();
+  for (const [texture, data] of [[squares.colour, colour], [squares.surface, surface], [squares.normal, normal]] as const) {
+    if (!data) continue;
     const sized = texture.image.width === width && texture.image.height === height;
     texture.image = { data, width, height };
     // A picture of another size needs a new place on the graphics card.
@@ -674,6 +680,8 @@ export class CharacterFigure {
   private aside: Aside = { hair: false, clothes: false };
   /** The picture every lock of hair wears, whatever the style. */
   private readonly tufts = newHairPaint();
+  /** The same tufts in the colour of its fur. */
+  private readonly fur = newHairPaint();
   /** What coily hair is made of. */
   private readonly coils = newHairPaint(true);
   /** The locks of each hair style worn so far. */
@@ -1202,6 +1210,7 @@ export class CharacterFigure {
         && (part.item.kind !== 'teeth' || this.paintedTeeth.size === SKIN_PICTURES.length)
         && (part.dyed.key !== null || !this.recipe || !clothKey(part.item.id, (this.dressed ?? this.recipe).cloth))
         && (!part.item.material.coils || this.coils.painted.size === HAIR_PICTURES.length)
+        && (!part.item.material.fur || this.fur.painted.size === HAIR_PICTURES.length)
         && (!part.hair || (part.locks !== null && [part.hair, this.tufts].every(({ painted }) => painted.size === HAIR_PICTURES.length)));
     }
     if (this.beard) this.beard.locks.mesh.visible = this.beard.paint.painted.size === HAIR_PICTURES.length;
@@ -1230,6 +1239,7 @@ export class CharacterFigure {
         const tufts = [
           ...([...this.parts.values()].some((part) => part.hair) ? [{ paint: this.tufts, colour: hairColour, kind: 'paintTufts' as const }] : []),
           ...([...this.parts.values()].some((part) => part.item.material.coils) ? [{ paint: this.coils, colour: hairColour, kind: 'paintCoils' as const }] : []),
+          ...([...this.parts.values()].some((part) => part.item.material.fur) ? [{ paint: this.fur, colour: furPaint(this.recipe), kind: 'paintTufts' as const }] : []),
           ...(this.beard ? [{ paint: this.beard.paint, colour: paintedFor(beardLook(this.recipe)), kind: 'paintWhiskers' as const }] : []),
         ];
         const tuft = tufts.find(({ paint, colour }) => unpainted(paint, colour));
@@ -1440,8 +1450,8 @@ export class CharacterFigure {
   }
 
   private surfaceOf(item: KitItem): SurfaceGeometry {
-    const { strands, coils } = item.material;
-    return new SurfaceGeometry(item.surface, item.vertexCount, { tangents: Boolean(strands), eyes: item.kind === 'eyes', light: mouthLight(this.kit, item), hair: Boolean(strands ?? coils), grown: item.grown });
+    const { strands, coils, fur } = item.material;
+    return new SurfaceGeometry(item.surface, item.vertexCount, { tangents: Boolean(strands), eyes: item.kind === 'eyes', light: mouthLight(this.kit, item), hair: Boolean(strands ?? coils ?? fur), grown: item.grown });
   }
 
   private makePart(item: KitItem): FigurePart {
@@ -1450,11 +1460,11 @@ export class CharacterFigure {
     const surface = this.surfaceOf(item);
     const base = { metalness: 0, roughness: roughnessOf(item) };
     const hair = look.strands ? newHairPaint() : null;
-    const material = hair || look.coils
-      ? hairMaterial(look.coils ? coilsRoughness(look.coils) : roughnessOf(item), hair ?? this.coils)
+    const material = hair || look.coils || look.fur
+      ? hairMaterial(look.coils ? coilsRoughness(look.coils) : roughnessOf(item), hair ?? (look.fur ? this.fur : this.coils))
       : item.kind === 'eyes'
         ? new THREE.MeshPhysicalMaterial({ ...base, map: this.eyes, clearcoat: EYES.coat, clearcoatRoughness: EYES.coatRoughness })
-        : light || item.kind === 'jewellery' || item.kind === 'gear' || item.kind === 'lenses'
+        : light || item.kind === 'jewellery' || item.kind === 'gear' || item.kind === 'lenses' || item.kind === 'part'
           ? new THREE.MeshPhysicalMaterial({ ...base, specularIntensity: MOUTH_SPECULAR[item.kind], ...(item.kind === 'teeth' ? { clearcoat: SPIT.coat, clearcoatRoughness: SPIT.coatRoughness } : {}) })
           : new THREE.MeshStandardMaterial(base);
     if (look.strands && material instanceof THREE.MeshPhysicalMaterial) {
@@ -1467,7 +1477,11 @@ export class CharacterFigure {
       material.specularIntensity = look.coils;
       material.normalScale.set(COILS_RELIEF, -COILS_RELIEF);
     }
-    material.vertexColors = Boolean(light) || Boolean(look.strands) || Boolean(look.coils);
+    if (look.fur && material instanceof THREE.MeshPhysicalMaterial) {
+      material.anisotropy = 0;
+      material.specularIntensity = FUR_SPECULAR;
+    }
+    material.vertexColors = Boolean(light) || Boolean(look.strands) || Boolean(look.coils) || Boolean(look.fur);
     material.side = look.doubleSided ? THREE.DoubleSide : THREE.FrontSide;
     if (look.texture && !look.strands) material.map = this.textures.get(look.texture, true);
     if (item.kind === 'teeth') {
@@ -1481,8 +1495,12 @@ export class CharacterFigure {
       material.roughness = 1;
       material.metalness = 1;
     }
-    const squares = item.kind === 'jewellery' ? this.jewels : item.kind === 'beads' ? this.beads : item.kind === 'gear' || item.kind === 'lenses' ? this.gearSquares(item.id) : null;
+    const squares = item.kind === 'jewellery' ? this.jewels : item.kind === 'beads' ? this.beads : item.kind === 'gear' || item.kind === 'lenses' || item.kind === 'part' ? this.gearSquares(item) : null;
     if (squares) {
+      if (item.kind === 'part') {
+        material.normalMap = squares.normal;
+        material.normalScale.set(1, -1);
+      }
       material.map = squares.colour;
       material.roughnessMap = squares.surface;
       material.metalnessMap = squares.surface;
@@ -1560,10 +1578,10 @@ export class CharacterFigure {
     this.attempt(this.growLocks(part));
   }
 
-  private gearSquares(id: string): Squares {
+  private gearSquares({ id, kind }: Pick<KitItem, 'id' | 'kind'>): Squares {
     let squares = this.gear.get(id);
     if (!squares) {
-      squares = newSquares();
+      squares = newSquares(kind === 'part');
       this.gear.set(id, squares);
     }
     return squares;
@@ -1574,7 +1592,7 @@ export class CharacterFigure {
     const { piercings, hairBeads } = recipe;
     for (const { id, kind } of worn) {
       const pictures = () => gearPictures(id, recipe)!;
-      if (kind === 'gear' || kind === 'lenses') takeSquares(this.gearSquares(id), gearPictureKey(id, recipe), pictures);
+      if (kind === 'gear' || kind === 'lenses' || kind === 'part') takeSquares(this.gearSquares({ id, kind }), gearPictureKey(id, recipe), pictures);
     }
     takeSquares(this.jewels, jewelleryPictureKey(piercings), () => jewelleryPictures(piercings));
     takeSquares(this.beads, beadPictureKey(hairBeads), () => beadPictures(hairBeads));
@@ -1735,6 +1753,17 @@ export class CharacterFigure {
     return { distance: hit.distance, piercing: vertex === null ? null : pieceAt(jewellery!.item, vertex) };
   }
 
+  /** The horns, claws, tail or other thing no person has that a ray lands on, or null where there is none or anything else is before it. */
+  grownAt(ray: THREE.Raycaster): GrownSetting | null {
+    const shown = [...this.parts.values()].filter(({ mesh }) => mesh.visible);
+    const grown = shown.filter(({ item }) => item.kind === 'part' || item.kind === 'fur');
+    if (!grown.length || !this.lifted.visible) return null;
+    const solids = grown.map((part) => this.solidOf(part));
+    const [hit] = ray.intersectObjects([this.solidBody(), ...shown.filter(({ item }) => item.kind === 'clothes').map((part) => this.solidOf(part)), ...solids], false);
+    const part = hit && grown[solids.indexOf(hit.object as THREE.Mesh)];
+    return part ? grownSettingOf(part.item.id) : null;
+  }
+
   /** The tooth a ray lands on, or null where the lips or anything else is before it. */
   toothAt(ray: THREE.Raycaster): ToothId | null {
     const teeth = [...this.parts.values()].find((part) => part.item.kind === 'teeth');
@@ -1774,11 +1803,12 @@ export class CharacterFigure {
   private tintHair(recipe: CharacterRecipe): void {
     const paintedIn = (paint: HairPaint, look: HairLook): HairPainted => paint.colour ?? paintedFor(look);
     const keyOf = (painted: HairPainted, look: HairLook): string => paintedKey(painted) + (isDyed(look) ? JSON.stringify(look) : look.colour);
-    const look = hairLook(recipe);
     for (const part of this.parts.values()) {
       const { item, hair, locks, grown } = part;
-      if (!hair && !item.material.coils) continue;
-      const [painted, tufts] = [paintedIn(hair ?? this.coils, look), paintedIn(this.tufts, look)];
+      const { coils, fur } = item.material;
+      if (!hair && !coils && !fur) continue;
+      const look = fur ? furLook(recipe, item.id) : hairLook(recipe);
+      const [painted, tufts] = [paintedIn(hair ?? (fur ? this.fur : this.coils), look), paintedIn(this.tufts, look)];
       const key = `${keyOf(painted, look)} ${locks ? keyOf(tufts, look) : ''}`;
       if (key === part.tinted) continue;
       part.tinted = key;
@@ -1801,6 +1831,7 @@ export class CharacterFigure {
       const { kind } = part.item;
       const materials = [part.material, ...(part.fringe ? [part.fringe.material as THREE.MeshStandardMaterial] : []), ...(part.locks?.materials ?? [])];
       if (kind === 'hair') tintHighlight(materials, recipe.hairColour);
+      else if (kind === 'fur') tintHighlight(materials, furLook(recipe, part.item.id).colour);
       else if (kind === 'eyebrows' || kind === 'eyelashes') {
         for (const material of materials) material.color.copy(linearColour(recipe.browColour ?? naturalHair(recipe)));
       }
@@ -1870,6 +1901,16 @@ export class CharacterFigure {
     return { head: middle, headSize: centre.distanceTo(top) * KIT_METRES, box };
   }
 
+  /** How far horns and an animal's ears stand over the top of its head, in metres. */
+  grownOver(): number {
+    let [head, over] = [-Infinity, -Infinity];
+    for (let vertex = 0; vertex < this.kit.bodyVertexCount; vertex += 1) head = Math.max(head, this.standing[vertex * 3 + 1]);
+    for (const { item, standing } of this.parts.values()) {
+      if (item.kind === 'part') for (let at = 1; at < standing.length; at += 3) over = Math.max(over, standing[at]);
+    }
+    return Math.max(0, over - head) * KIT_METRES;
+  }
+
   /** The body's height from its lowest point to the top of its head, in metres. */
   height(): number {
     let low = Infinity;
@@ -1892,13 +1933,15 @@ export class CharacterFigure {
     for (const part of SKIN_PARTS) this.skins[part].dispose();
     disposeHairPaint(this.tufts);
     disposeHairPaint(this.coils);
+    disposeHairPaint(this.fur);
     if (this.beard) {
       this.beard.locks.dispose();
       disposeHairPaint(this.beard.paint);
     }
-    for (const { colour, surface } of [this.jewels, this.beads, ...this.gear.values()]) {
+    for (const { colour, surface, normal } of [this.jewels, this.beads, ...this.gear.values()]) {
       colour.dispose();
       surface.dispose();
+      normal.dispose();
     }
     for (const texture of [this.eyes, this.eyesGlow, ...Object.values(this.teeth)]) {
       texture.dispose();

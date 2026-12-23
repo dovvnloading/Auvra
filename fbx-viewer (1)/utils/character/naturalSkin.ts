@@ -7,7 +7,7 @@
  */
 
 /** The nails, thumb first: the middle of each, which way it faces and which way its tip is, and half its length and width. */
-const NAILS = [
+export const NAILS = [
   { middle: [3.919, 2.05, 2.848], out: [-0.453, 0.742, 0.494], tip: [-0.205, -0.626, 0.753], half: [0.076, 0.066] },
   { middle: [4.558, 1.658, 3.158], out: [0.727, 0.411, 0.549], tip: [-0.102, -0.727, 0.679], half: [0.073, 0.052] },
   { middle: [4.806, 1.39, 2.988], out: [0.839, 0.405, 0.363], tip: [0.104, -0.775, 0.623], half: [0.068, 0.054] },

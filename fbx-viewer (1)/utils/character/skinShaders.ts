@@ -441,6 +441,11 @@ void main() {
     pit *= 1.0 - scale.x;
   }
   if (patternForm.x > 5.5) height -= 0.5 * patternAt(vPlace, at, limb);
+  // Thick folds round the roots of horns.
+  if (rootCount > 0.0) {
+    vec2 horn = besideHorn(at);
+    if (horn.x > 0.0) height += horn.x * (0.3 * sin(horn.y * 15.0 + 9.0 * noise(mm * 0.16)) + 0.9 * (noise(mm * 0.42) - 0.5) + 0.45 * (noise(mm * 1.3) - 0.5));
+  }
   vec2 nail = nailAt(at);
   height = mix(height, 0.12 * polish.a, nail.x);
   rough = mix(rough, mix(0.4, 0.2, polish.a), nail.x);
@@ -658,6 +663,10 @@ void main() {
       // Dark between them, and lightest along the far edge of each.
       colour = mix(colour, own * mix(0.36, 1.12, smoothstep(0.05, 0.95, scale.y)), scale.x * (1.0 - covered));
     }
+  }
+  if (rootCount > 0.0) {
+    vec2 horn = besideHorn(at);
+    if (horn.x > 0.0) colour *= mix(vec3(1.0), mix(vec3(0.6, 0.42, 0.37), vec3(0.5, 0.46, 0.46), tone) * (0.7 + 0.6 * noise(mm * 0.6)), 0.8 * horn.x * horn.x);
   }
   if (weather.x > 0.0) colour *= mix(vec3(1.0), mix(vec3(0.73, 0.53, 0.41), vec3(0.68, 0.62, 0.6), tone), clamp(weather.x * sunnedAt(at, limb), 0.0, 1.0) * skinOnly);
   float joint = jointsAt(at, limb) * worn.x * (0.75 + 0.5 * blood);

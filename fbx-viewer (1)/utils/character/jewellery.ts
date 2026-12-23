@@ -333,7 +333,7 @@ export const jewelleryOf = (kit: CharacterKit, worn: Piercings, positions: Float
   return item;
 };
 
-export interface JewelleryPictures { width: number; height: number; colour: Uint8Array; surface: Uint8Array }
+export interface JewelleryPictures { width: number; height: number; colour: Uint8Array; surface: Uint8Array; /** Its relief, if it has any. */ normal?: Uint8Array }
 
 /** What jewellery's pictures are made from: they are the same while this is. */
 export const jewelleryPictureKey = (worn: Piercings): string => stonesOf(worn).join();

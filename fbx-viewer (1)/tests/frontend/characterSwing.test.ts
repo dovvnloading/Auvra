@@ -83,6 +83,42 @@ describe('swinging', () => {
     swing.update(1 / 60, [holderAt(40)]);
     expect(endOf(swing).distanceTo(new THREE.Vector3(40, 1.7, 0))).toBeLessThan(1e-6);
   });
+
+  it('holds up what stands on its holder as well as what hangs from it', () => {
+    const up = lock({ firm: 4, bones: [0, 1, 2].map((bone) => ({ at: [0, bone ? 0.1 : 0, 0] as Triple, turn: [0, 0, 0, 1] as const })), end: [0, 0.1, 0] });
+    const swing = new Swing([up], [], 1);
+    swing.settle([holderAt()]);
+    for (let frame = 0; frame < 120; frame += 1) swing.update(1 / 60, [holderAt()]);
+    expect(endOf(swing, up.end).distanceTo(new THREE.Vector3(0, 2.3, 0))).toBeLessThan(0.002);
+  });
+
+  it('has a tail sway and an ear flick by themselves, both as long as time goes on', () => {
+    const [sways, flicks] = [false, true].map((ear) => {
+      const swing = new Swing([lock({ firm: 3, damp: 5, life: { side: [1, 0, 0], by: 0.15, every: 3, lag: 0.05, flicks: ear } })], [], 1);
+      swing.settle([holderAt()]);
+      let [least, most, still] = [0, 0, 0];
+      for (let frame = 0; frame < 60 * 30; frame += 1) {
+        swing.update(1 / 60, [holderAt()]);
+        const { x } = endOf(swing);
+        [least, most] = [Math.min(least, x), Math.max(most, x)];
+        if (Math.abs(x) < 0.002) still += 1;
+      }
+      expect(swing.swings).toBe(true);
+      expect(Math.max(-least, most)).toBeLessThan(0.15);
+      return { least, most, still: still / (60 * 30) };
+    });
+    expect(sways.least).toBeLessThan(-0.01);
+    expect(sways.most).toBeGreaterThan(0.01);
+    expect(sways.still).toBeLessThan(0.3);
+    expect(flicks.most).toBeGreaterThan(0.01);
+    expect(flicks.still).toBeGreaterThan(0.6);
+    // Held in a pose, nothing moves.
+    const held = new Swing([lock({ life: { side: [1, 0, 0], by: 0.15, every: 3, lag: 0.05 } })], [], 1);
+    held.settle([holderAt()]);
+    for (let frame = 0; frame < 60; frame += 1) held.update(1 / 60, [holderAt()], null, false);
+    expect(held.swings).toBe(false);
+    expect(Math.abs(endOf(held).x)).toBeLessThan(1e-6);
+  });
 });
 
 /** A model of a head with a lock on it, so many units to a metre, carrying how it swings. */

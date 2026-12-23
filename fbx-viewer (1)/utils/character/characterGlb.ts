@@ -10,15 +10,16 @@ import { growBeard, placeBeard } from './beard';
 import { clothKey } from './clothLook';
 import { BEARDS } from './detail';
 import { beardCoils } from './coilyHair';
-import { beardLook, dyedTints, hairLook, isDyed, naturalHair, paintedFor, type HairLook } from './hairDye';
+import { beardLook, dyedTints, hairLook, isDyed, naturalHair, paintedFor, paintedKey, type HairLook } from './hairDye';
 import { sheetStrands, type StrandPlaces } from './hairStrands';
 import { growHairLocks, lockSkinWeights, placeHairLocks, readStrandField, roomForLocks, type GrownLocks, type PlacedLocks } from './hairLocks';
 import { beadPictures } from './beadwork';
 import { gearPictures } from './gear';
 import { jewelleryPictures } from './jewellery';
 import type { CharacterKit, KitItem, KitSurface } from './kit';
-import { BEARD_ROUGHNESS, BEARD_SPECULAR, COILS_RELIEF, EYES, EYES_BRIGHTEST, HAIR_DRAWN_OUT, HAIR_SPECULAR, HAIR_UNDER_SHADE, JEWELLERY_COAT, LENSES, MOUTH_SPECULAR, SPIT, TEETH_SHADE, coilsRoughness, hairHighlight, isPolished, roughnessOf } from './looks';
+import { BEARD_ROUGHNESS, BEARD_SPECULAR, COILS_RELIEF, EYES, EYES_BRIGHTEST, FUR_SPECULAR, HAIR_DRAWN_OUT, HAIR_SPECULAR, HAIR_UNDER_SHADE, JEWELLERY_COAT, LENSES, MOUTH_SPECULAR, SPIT, TEETH_SHADE, coilsRoughness, hairHighlight, isPolished, roughnessOf } from './looks';
 import { mouthLight } from './mouth';
+import { furLook, furPaint } from './pelt';
 import { movementClips, type MovementClip } from './movementClips';
 import { buildOf } from './movements';
 import { readRecipe, type CharacterRecipe } from './recipe';
@@ -127,11 +128,11 @@ class Chunk {
 }
 
 /** The colours of hair as a model holds them: finer numbers where there are several, as a dark one may be a hundredth of a fair one. */
-const hairTints = (places: StrandPlaces, tints: Uint8Array | null, look: HairLook): Uint8Array | Uint16Array => {
+const hairTints = (places: StrandPlaces, tints: Uint8Array | null, look: HairLook, painted = paintedFor(look)): Uint8Array | Uint16Array => {
   const count = places.along.length;
-  const dyed = isDyed(look);
+  const dyed = isDyed(look) || paintedKey(painted) !== paintedKey(paintedFor(look));
   const [out, most] = dyed ? [new Uint16Array(count * 4), 65535] : [new Uint8Array(count * 4), 255];
-  const values = dyed ? dyedTints(places, tints, look) : null;
+  const values = dyed ? dyedTints(places, tints, look, painted) : null;
   for (let at = 0; at < count * 4; at += 1) out[at] = at % 4 === 3 ? most : values ? Math.round(Math.min(1, values[(at >> 2) * 3 + (at % 4)]) * most) : tints ? tints[(at >> 2) * 3 + (at % 4)] : most;
   return out;
 };
@@ -502,6 +503,7 @@ export const buildCharacterGlb = async (kit: CharacterKit, recipe: CharacterReci
   const beardStyle = BEARDS.find(({ id }) => id === recipe.beard);
   let whiskers = { colour: 0, normal: 0 };
   let coils = { colour: 0, normal: 0 };
+  let fur = { colour: 0, normal: 0 };
   try {
     const look = skinLook(kit, recipe, positions);
     if (!(await painter.prepare(look))) throw new Error('The skin could not be painted.');
@@ -545,6 +547,7 @@ export const buildCharacterGlb = async (kit: CharacterKit, recipe: CharacterReci
       tailoredTextures.set(item, pictures);
     }
     if (items.some((item) => item.material.coils)) coils = await written((picture) => painter.paintCoils(picture, hairPaint));
+    if (items.some((item) => item.material.fur)) fur = await written((picture) => painter.paintTufts(picture, furPaint(recipe)));
     if (beardStyle) whiskers = await written((picture) => painter.paintWhiskers(picture, paintedFor(beard)));
   } finally {
     painter.dispose();
@@ -629,6 +632,8 @@ export const buildCharacterGlb = async (kit: CharacterKit, recipe: CharacterReci
     let texture: number | undefined;
     /** A picture of how rough it is and what of it is metal. */
     let surface: number | undefined;
+    /** The relief of something grown. */
+    let grownRelief: number | undefined;
     const extensions: Record<string, unknown> = {};
     if (item.kind === 'eyes') {
       texture = eyesTexture;
@@ -638,10 +643,11 @@ export const buildCharacterGlb = async (kit: CharacterKit, recipe: CharacterReci
       texture = teethTextures.colour;
       surface = teethTextures.surface;
       extensions.KHR_materials_clearcoat = { clearcoatFactor: SPIT.coat, clearcoatRoughnessFactor: SPIT.coatRoughness };
-    } else if (item.kind === 'jewellery' || item.kind === 'beads' || item.kind === 'gear' || item.kind === 'lenses') {
-      const { width, height, colour, surface: made } = item.kind === 'beads' ? beadPictures(recipe.hairBeads) : item.kind === 'jewellery' ? jewelleryPictures(recipe.piercings) : gearPictures(item.id, recipe)!;
+    } else if (item.kind === 'jewellery' || item.kind === 'beads' || item.kind === 'gear' || item.kind === 'lenses' || item.kind === 'part') {
+      const { width, height, colour, surface: made, normal: relief } = item.kind === 'beads' ? beadPictures(recipe.hairBeads) : item.kind === 'jewellery' ? jewelleryPictures(recipe.piercings) : gearPictures(item.id, recipe)!;
       texture = addTexture(await pngOf(colour, width, height));
       surface = addTexture(await pngOf(made, width, height));
+      if (relief) grownRelief = addTexture(await pngOf(relief, width, height));
       if (isPolished(item)) extensions.KHR_materials_clearcoat = { clearcoatFactor: JEWELLERY_COAT.coat, clearcoatRoughnessFactor: JEWELLERY_COAT.coatRoughness };
       if (item.kind === 'lenses') {
         extensions.KHR_materials_clearcoat = { clearcoatFactor: LENSES.coat, clearcoatRoughnessFactor: LENSES.coatRoughness };
@@ -652,6 +658,9 @@ export const buildCharacterGlb = async (kit: CharacterKit, recipe: CharacterReci
     } else if (look.coils) {
       texture = coils.colour;
       extensions.KHR_materials_specular = highlightOf(hairColour, look.coils);
+    } else if (look.fur) {
+      texture = fur.colour;
+      extensions.KHR_materials_specular = highlightOf(furLook(recipe, item.id).colour, FUR_SPECULAR);
     } else if (hairTextures.has(item)) {
       texture = hairTextures.get(item)!.sheets.colour;
     } else if (tailoredTextures.has(item)) {
@@ -666,10 +675,10 @@ export const buildCharacterGlb = async (kit: CharacterKit, recipe: CharacterReci
       extensions.KHR_materials_specular = highlightOf(hairColour);
     }
     if (item.kind in MOUTH_SPECULAR) extensions.KHR_materials_specular = { specularFactor: MOUTH_SPECULAR[item.kind] };
-    const normal = item.kind === 'teeth' ? teethTextures.normal : tailoredTextures.has(item) ? tailoredTextures.get(item)!.normal : look.coils ? coils.normal : hairTextures.get(item)?.sheets.normal ?? (look.normal ? addTexture(await storedPicture(urlOf, look.normal)) : undefined);
+    const normal = grownRelief ?? (item.kind === 'teeth' ? teethTextures.normal : tailoredTextures.has(item) ? tailoredTextures.get(item)!.normal : look.coils ? coils.normal : look.fur ? fur.normal : hairTextures.get(item)?.sheets.normal ?? (look.normal ? addTexture(await storedPicture(urlOf, look.normal)) : undefined));
     const shade = item.kind === 'teeth' ? TEETH_SHADE : look.strands ? HAIR_UNDER_SHADE : 1;
     const fine = item.kind === 'eyebrows' || item.kind === 'eyelashes';
-    const seeThrough = look.mode !== 'opaque' && (item.kind === 'hair' || fine);
+    const seeThrough = look.mode !== 'opaque' && (item.kind === 'hair' || item.kind === 'fur' || fine);
     materials.push({
       name: item.label,
       pbrMetallicRoughness: {
@@ -684,12 +693,12 @@ export const buildCharacterGlb = async (kit: CharacterKit, recipe: CharacterReci
       ...(seeThrough || item.kind === 'lenses' ? { alphaMode: 'BLEND' } : {}),
       ...(look.doubleSided ? { doubleSided: true } : {}),
       ...(Object.keys(extensions).length ? { extensions } : {}),
-      ...(item.kind === 'hair' ? shadedAs('hair') : {}),
+      ...(item.kind === 'hair' || item.kind === 'fur' ? shadedAs('hair') : {}),
     });
     const { bones, weights } = heldOf(kit, item);
     const light = mouthLight(kit, item);
     const tints = light ? Uint8Array.from({ length: item.vertexCount * 4 }, (_, at) => (at % 4 === 3 ? 255 : Math.round(light[at >> 2] * 255)))
-      : item.grown ? hairTints(item.grown.strands, item.grown.tints, hair)
+      : item.grown ? (look.fur ? hairTints(item.grown.strands, item.grown.tints, furLook(recipe, item.id), furPaint(recipe)) : hairTints(item.grown.strands, item.grown.tints, hair))
         : look.strands && isDyed(hair) ? hairTints(sheetStrands(item, () => fitItem(item, kit.basePositions)), null, hair) : null;
     meshSources.push({
       name: MESH_NAMES[item.tailored?.slot ?? item.slot ?? item.kind] ?? item.label,

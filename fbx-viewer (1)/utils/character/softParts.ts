@@ -1,6 +1,6 @@
 import { Matrix4, Quaternion, Vector3 } from 'three';
 import { Swing, newHolder, type Holder } from '../../runtime/swing';
-import type { Four, LooseBone, LooseChain, LooseSolid, SwingChain, SwingRig, Triple } from '../../runtime/swing';
+import type { Four, LooseBone, LooseChain, LooseSolid, SwingChain, SwingLife, SwingRig, Triple } from '../../runtime/swing';
 import { fitItem, itemSkinWeights } from './fit';
 import { threadedOn } from './beadwork';
 import { looseJewels } from './jewellery';
@@ -70,7 +70,9 @@ export const swingingHair = (id: string | null): boolean => id !== null && id in
 
 /** Where the bones of each kind of thing begin, after the kit's own, and how many there may be in all. */
 const FIRST: Readonly<Partial<Record<KitItem['kind'], number>>> = { hair: 0, jewellery: 84 };
-export const MOST_SOFT_BONES = 132;
+export const FIRST_EAR_BONE = 132;
+export const FIRST_TAIL_BONE = 138;
+export const MOST_SOFT_BONES = 145;
 
 /** The middle of the head: hair hangs round an upright line through it, and stands out from it. */
 const HEAD_MIDDLE: Vector = [0, 7.6, 0.35];
@@ -100,6 +102,8 @@ interface PlannedChain extends Manner {
   /** Which solids it may meet, and how far off them it stays: null for as far as it is made, however far. */
   meets: readonly string[];
   off: number | null;
+  /** What it does by itself. */
+  life?: SwingLife;
 }
 
 /** What of an add-on is loose: its chains, the number of the first one's first bone, and what each vertex hangs on. */
@@ -385,7 +389,7 @@ const plans = new WeakMap<KitItem, SoftPlan | null>();
 
 /** What of an add-on is loose, or null for nothing. */
 export const softPlan = (kit: CharacterKit, item: KitItem): SoftPlan | null => {
-  let plan = plans.get(item);
+  let plan = item.loose ?? plans.get(item);
   if (plan === undefined) plans.set(item, plan = makePlan(kit, item));
   return plan;
 };
@@ -535,7 +539,7 @@ export const softParts = (kit: CharacterKit, worn: readonly { item: KitItem; pos
       const holder = holders.indexOf(bone);
       return { holder, from: inside(holder, from), to: inside(holder, to), radius: radius * KIT_METRES };
     }),
-    loose: planned.map(({ on, places, firm, damp, air, meets, off }): LooseChain => {
+    loose: planned.map(({ on, places, firm, damp, air, meets, off, life }): LooseChain => {
       const holder = holders.indexOf(on);
       const upright = new Quaternion(...standing[holder].rotation).invert();
       return {
@@ -543,6 +547,7 @@ export const softParts = (kit: CharacterKit, worn: readonly { item: KitItem; pos
         firm,
         damp,
         air,
+        ...(life ? { life: { ...life, side: inside(holder, [...life.side], true) } } : {}),
         down: inside(holder, [0, -1, 0], true),
         end: minus(places[places.length - 1], places[places.length - 2]).map((value) => value * KIT_METRES) as Vector,
         bones: places.slice(0, -1).map((place, index): LooseBone => (index
@@ -599,7 +604,7 @@ export class SoftSwing {
       if (turns) turn.premultiply(turns[this.joints[index]]);
     });
     // It goes ahead where it stands: the air comes to meet it instead.
-    if (passed && this.settled) swing.update(Math.max(passed.seconds, LEAST_PASSED), this.holders, (_x, _y, _z, out) => Object.assign(out, { x: 0, y: 0, z: -passed.pace }));
+    if (passed && this.settled) swing.update(Math.max(passed.seconds, LEAST_PASSED), this.holders, (_x, _y, _z, out) => Object.assign(out, { x: 0, y: 0, z: -passed.pace }), passed.seconds > 0);
     else swing.settle(this.holders);
     this.settled = true;
     const matrix = new Matrix4();
@@ -626,10 +631,11 @@ export const swingRig = ({ holders, loose, solids }: SoftParts, nameOf: (chain: 
   return {
     version: 1,
     solids: solids.map(({ holder, from, to, radius }) => ({ bone: holders[holder], from: triple(from), to: triple(to), radius: short(radius) })),
-    chains: loose.map(({ bones, end, down, firm, damp, air, solids: met }, index): SwingChain => ({
+    chains: loose.map(({ bones, end, down, firm, damp, air, solids: met, life }, index): SwingChain => ({
       bones: bones.map(({ at, turn: [x, y, z, w] }, bone) => ({ name: nameOf(index, bone), at: triple(at), turn: [short(x), short(y), short(z), short(w)] })),
       end: triple(end), down: triple(down), firm: short(firm), damp: short(damp), air: short(air),
       solids: met.map(({ solid, reach }) => ({ solid, reach: reach.map(short) })),
+      ...(life ? { life: { ...life, side: triple(life.side) } } : {}),
     })),
   };
 };

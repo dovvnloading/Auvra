@@ -215,8 +215,8 @@ export const PanelTitle: React.FC<{ children: React.ReactNode; actions?: React.R
 );
 
 /** A stretch of a panel, parted from the next by a line. */
-export const Section: React.FC<{ title?: React.ReactNode; actions?: React.ReactNode; children: React.ReactNode; className?: string }> = ({ title, actions, children, className = '' }) => (
-  <section className={`border-b border-line px-3 py-2.5 last:border-b-0 ${className}`}>
+export const Section: React.FC<{ id?: string; title?: React.ReactNode; actions?: React.ReactNode; children: React.ReactNode; className?: string }> = ({ id, title, actions, children, className = '' }) => (
+  <section id={id} className={`border-b border-line px-3 py-2.5 last:border-b-0 ${className}`}>
     {(title || actions) && (
       <div className="mb-1.5 flex min-h-[20px] items-center justify-between gap-2">
         {title && <h3 className="truncate text-2xs font-medium text-ink-3">{title}</h3>}
