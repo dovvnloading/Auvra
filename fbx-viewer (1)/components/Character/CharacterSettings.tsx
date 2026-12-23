@@ -5,12 +5,17 @@ import { Section, TextInput } from '../UI/kit';
 import { DEFAULT_MACROS, ageInYears, ageSetting, isOneWay, type BodyMacros } from '../../utils/character/body';
 import { FACE_MOVEMENTS, FACE_PARTS } from '../../utils/character/faceMovements';
 import type { CharacterKit, KitItemKind, KitItemSlot, KitSlider } from '../../utils/character/kit';
+import { naturalHair } from '../../utils/character/hairDye';
+import { takesBeads } from '../../utils/character/hairBeads';
+import { hairLengths } from '../../utils/character/hairLength';
 import { hairPicture } from '../../utils/character/loadKit';
 import { NATURAL_SWAY, wearing, type CharacterRecipe, type RecipeItemKey } from '../../utils/character/recipe';
 import { EYE_COLOURS, irisColours } from '../../utils/character/skin';
 import { swingingHair } from '../../utils/character/softParts';
 import { ItemPicker, SettingGroup, SettingRow, type PickerChoice } from './controls';
 import { ClothColours } from './ClothSettings';
+import { BeadSettings } from './BeadSettings';
+import { HairColour, HairLength } from './HairSettings';
 import { FacialHair, FollowingColour, MakeupGroup } from './LookSettings';
 import { DETAIL_GROUPS, SLIDER_ORDER, SLIDER_WORDS, type DetailPage } from './sliderWords';
 
@@ -33,19 +38,6 @@ const ANCESTRIES = [
   { key: 'caucasian', label: 'European' },
 ] as const;
 type Ancestry = typeof ANCESTRIES[number]['key'];
-
-/** Natural hair colours to start from; the colour box takes any other. */
-const HAIR_COLOURS = [
-  { hex: '#0f0d0c', label: 'Black' },
-  { hex: '#2e2119', label: 'Dark brown' },
-  { hex: '#4a3123', label: 'Brown' },
-  { hex: '#6b3a22', label: 'Auburn' },
-  { hex: '#9a4a24', label: 'Red' },
-  { hex: '#8a6a40', label: 'Dark blonde' },
-  { hex: '#c9a66b', label: 'Blonde' },
-  { hex: '#8d8a86', label: 'Grey' },
-  { hex: '#dcd8d0', label: 'White' },
-] as const;
 
 /** A detail's value as shown: how far it has moved, out of a hundred. */
 const signed = (value: number): string => {
@@ -307,7 +299,7 @@ export const CharacterSettings: React.FC<CharacterSettingsProps> = ({ kit, recip
         <Section title="Brows">
           <ItemPicker label="Brows" choices={choices('eyebrows')} value={recipe.brows} onChange={(id) => setItem('brows', id)} columns={4} />
           <div className="mt-2">
-            <FollowingColour label="Brow and lash colour" value={recipe.browColour} hair={recipe.hairColour} onChange={(browColour) => onChange({ ...recipe, browColour })} />
+            <FollowingColour label="Brow and lash colour" value={recipe.browColour} hair={naturalHair(recipe)} onChange={(browColour) => onChange({ ...recipe, browColour })} />
           </div>
         </Section>
         <Section title="Lashes">
@@ -356,44 +348,28 @@ export const CharacterSettings: React.FC<CharacterSettingsProps> = ({ kit, recip
           <h4 className="mb-1 mt-2 text-2xs text-ink-3">Coils, braids and locs</h4>
           <ItemPicker label="Coils, braids and locs" choices={hairStyles(true)} value={recipe.hair} onChange={(id) => setItem('hair', id)} captions />
         </Section>
-        {swingingHair(recipe.hair) && (
-          <Section title="Movement">
-            <SettingRow
-              label="Swing"
-              hint="How freely it moves as the character does. Have them walk or run to see it"
-              value={recipe.sway}
-              min={0}
-              max={1}
-              shown={band(recipe.sway, SWING_WORDS)}
-              changed={recipe.sway !== NATURAL_SWAY}
-              onChange={(sway) => onChange({ ...recipe, sway })}
-              onReset={() => onChange({ ...recipe, sway: NATURAL_SWAY })}
-            />
+        {(swingingHair(recipe.hair) || hairLengths(recipe.hair)) && (
+          <Section title="Length and movement">
+            <div className="space-y-2">
+              <HairLength recipe={recipe} onChange={onChange} />
+              {swingingHair(recipe.hair) && (
+                <SettingRow
+                  label="Swing"
+                  hint="How freely it moves as the character does. Have them walk or run to see it"
+                  value={recipe.sway}
+                  min={0}
+                  max={1}
+                  shown={band(recipe.sway, SWING_WORDS)}
+                  changed={recipe.sway !== NATURAL_SWAY}
+                  onChange={(sway) => onChange({ ...recipe, sway })}
+                  onReset={() => onChange({ ...recipe, sway: NATURAL_SWAY })}
+                />
+              )}
+            </div>
           </Section>
         )}
-        <Section title="Colour">
-          <div className="flex items-center gap-2">
-            <ColourField value={recipe.hairColour} onChange={(hairColour) => onChange({ ...recipe, hairColour: hairColour.toLowerCase() })} label="Hair colour" showHex />
-          </div>
-          <div role="group" aria-label="Natural hair colours" className="mt-2 flex flex-wrap gap-1.5">
-            {HAIR_COLOURS.map((colour) => {
-              const chosen = colour.hex === recipe.hairColour;
-              return (
-                <button
-                  key={colour.hex}
-                  type="button"
-                  aria-pressed={chosen}
-                  aria-label={colour.label}
-                  title={colour.label}
-                  onClick={() => onChange({ ...recipe, hairColour: colour.hex })}
-                  style={{ background: colour.hex }}
-                  className={`h-6 w-6 rounded-full transition-shadow duration-75 ${chosen ? 'ring-2 ring-accent ring-offset-1 ring-offset-panel' : 'ring-1 ring-line hover:ring-gray-600'}`}
-                />
-              );
-            })}
-          </div>
-          <p className="mt-2 text-2xs leading-4 text-ink-3">Brows, lashes and facial hair follow it until you give them their own.</p>
-        </Section>
+        <HairColour recipe={recipe} onChange={onChange} />
+        {takesBeads(recipe.hair) && <BeadSettings recipe={recipe} onChange={onChange} />}
         <FacialHair recipe={recipe} onChange={onChange} />
       </>
     );

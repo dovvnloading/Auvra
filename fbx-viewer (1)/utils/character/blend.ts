@@ -63,6 +63,7 @@ export const blendRecipes = (kit: CharacterKit, from: CharacterRecipe, to: Chara
       next.scars = to.scars;
       next.beard = to.beard;
       next.beardColour = to.beardColour;
+      next.beardGrey = to.beardGrey;
       next.piercings = to.piercings;
     }
     next.skin = { ...from.skin };
@@ -77,8 +78,12 @@ export const blendRecipes = (kit: CharacterKit, from: CharacterRecipe, to: Chara
   }
   if (part === 'person') {
     next.hairColour = mixedColour(from.hairColour, to.hairColour, share);
+    // A style cannot be halfway to another, but it can be halfway to another length.
+    next.hairLength = from.hair === to.hair ? between(from.hairLength, to.hairLength, share) : (over ? to : from).hairLength;
+    next.dye = { ...(over ? to : from).dye, grey: between(from.dye.grey, to.dye.grey, share) };
     if (over) {
       next.hair = to.hair;
+      next.hairBeads = to.hairBeads;
       next.outfit = to.outfit;
       next.shoes = to.shoes;
       next.hat = to.hat;

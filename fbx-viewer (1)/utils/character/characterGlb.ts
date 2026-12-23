@@ -10,7 +10,10 @@ import { growBeard, placeBeard } from './beard';
 import { clothKey } from './clothLook';
 import { BEARDS } from './detail';
 import { beardCoils } from './coilyHair';
+import { beardLook, dyedTints, hairLook, isDyed, naturalHair, paintedFor, type HairLook } from './hairDye';
+import { sheetStrands, type StrandPlaces } from './hairStrands';
 import { growHairLocks, lockSkinWeights, placeHairLocks, readStrandField, roomForLocks, type GrownLocks, type PlacedLocks } from './hairLocks';
+import { beadPictures } from './beadwork';
 import { jewelleryPictures } from './jewellery';
 import type { CharacterKit, KitItem, KitSurface } from './kit';
 import { BEARD_ROUGHNESS, BEARD_SPECULAR, COILS_RELIEF, EYES, HAIR_DRAWN_OUT, HAIR_SPECULAR, HAIR_UNDER_SHADE, JEWELLERY_COAT, MOUTH_SPECULAR, SPIT, TEETH_SHADE, coilsRoughness, hairHighlight, roughnessOf } from './looks';
@@ -118,6 +121,16 @@ class Chunk {
   }
 }
 
+/** The colours of hair as a model holds them: finer numbers where there are several, as a dark one may be a hundredth of a fair one. */
+const hairTints = (places: StrandPlaces, tints: Uint8Array | null, look: HairLook): Uint8Array | Uint16Array => {
+  const count = places.along.length;
+  const dyed = isDyed(look);
+  const [out, most] = dyed ? [new Uint16Array(count * 4), 65535] : [new Uint8Array(count * 4), 255];
+  const values = dyed ? dyedTints(places, tints, look) : null;
+  for (let at = 0; at < count * 4; at += 1) out[at] = at % 4 === 3 ? most : values ? Math.round(Math.min(1, values[(at >> 2) * 3 + (at % 4)]) * most) : tints ? tints[(at >> 2) * 3 + (at % 4)] : most;
+  return out;
+};
+
 const boundsOf = (positions: Float32Array): { min: number[]; max: number[] } => {
   const min = [Infinity, Infinity, Infinity];
   const max = [-Infinity, -Infinity, -Infinity];
@@ -151,8 +164,8 @@ interface MeshSource {
   tangents?: boolean;
   /** Each vertex's normal, for a mesh whose own triangles do not say. */
   normals?: Float32Array;
-  /** Each vertex's tint, four bytes. */
-  tints?: Uint8Array;
+  /** Each vertex's tint, four bytes, or finer where one hair colour is many times as dark as another. */
+  tints?: Uint8Array | Uint16Array;
   /** The vertices' places with each face movement made, by morph name. */
   moved: { name: string; positions: Float32Array }[];
   material: number;
@@ -214,9 +227,10 @@ const writeMesh = (chunk: Chunk, source: MeshSource, lift: number): Record<strin
     attributes.TANGENT = chunk.accessor(tangents, FLOAT, 'VEC4', ARRAY_BUFFER);
   }
   if (source.tints) {
-    const tints = new Uint8Array(count * 4);
+    const fine = source.tints instanceof Uint16Array;
+    const tints = fine ? new Uint16Array(count * 4) : new Uint8Array(count * 4);
     used.forEach((corner, at) => tints.set(source.tints!.subarray(surface.corners[corner] * 4, surface.corners[corner] * 4 + 4), at * 4));
-    attributes.COLOR_0 = chunk.accessor(tints, UNSIGNED_BYTE, 'VEC4', ARRAY_BUFFER, { normalized: true });
+    attributes.COLOR_0 = chunk.accessor(tints, fine ? UNSIGNED_SHORT : UNSIGNED_BYTE, 'VEC4', ARRAY_BUFFER, { normalized: true });
   }
   const primitive: Record<string, unknown> = {
     attributes,
@@ -378,7 +392,7 @@ const hairPicture = (colour: Uint8Array, cover: Uint8Array, size: number): Promi
 
 /** The name of each kind of add-on's mesh in the model. */
 const MESH_NAMES: Record<string, string> = {
-  eyes: 'Eyes', teeth: 'Teeth', tongue: 'Tongue', eyebrows: 'Brows', eyelashes: 'Lashes', hair: 'Hair', jewellery: 'Piercings',
+  eyes: 'Eyes', teeth: 'Teeth', tongue: 'Tongue', eyebrows: 'Brows', eyelashes: 'Lashes', hair: 'Hair', jewellery: 'Piercings', beads: 'Hair beads',
   outfit: 'Outfit', shoes: 'Shoes', hat: 'Hat',
 };
 
@@ -464,8 +478,10 @@ export const buildCharacterGlb = async (kit: CharacterKit, recipe: CharacterReci
   const hairTextures = new Map<KitItem, Record<'sheets' | 'locks', { colour: number; normal: number }>>();
   const dyedTextures = new Map<KitItem, number>();
   const { hairColour } = recipe;
+  const hair = hairLook(recipe);
+  const hairPaint = paintedFor(hair);
+  const beard = beardLook(recipe);
   const beardStyle = BEARDS.find(({ id }) => id === recipe.beard);
-  const beardColour = recipe.beardColour ?? hairColour;
   let whiskers = { colour: 0, normal: 0 };
   let coils = { colour: 0, normal: 0 };
   try {
@@ -495,15 +511,15 @@ export const buildCharacterGlb = async (kit: CharacterKit, recipe: CharacterReci
     for (const item of items) {
       if (!item.material.strands) continue;
       if (!(await painter.prepareHair(item))) throw new Error('The hair could not be painted.');
-      hairTextures.set(item, { sheets: await written((picture) => painter.paintHair(picture, hairColour)), locks: await written((picture) => painter.paintTufts(picture, hairColour)) });
+      hairTextures.set(item, { sheets: await written((picture) => painter.paintHair(picture, hairPaint)), locks: await written((picture) => painter.paintTufts(picture, hairPaint)) });
     }
     for (const item of items) {
       if (item.kind !== 'clothes' || !clothKey(item.id, recipe.cloth)) continue;
       await painter.prepareCloth(item);
       dyedTextures.set(item, addTexture(await jpegOf(painter.paintCloth(item, recipe.cloth), 0.9)));
     }
-    if (items.some((item) => item.material.coils)) coils = await written((picture) => painter.paintCoils(picture, hairColour));
-    if (beardStyle) whiskers = await written((picture) => painter.paintWhiskers(picture, beardColour));
+    if (items.some((item) => item.material.coils)) coils = await written((picture) => painter.paintCoils(picture, hairPaint));
+    if (beardStyle) whiskers = await written((picture) => painter.paintWhiskers(picture, paintedFor(beard)));
   } finally {
     painter.dispose();
   }
@@ -539,7 +555,7 @@ export const buildCharacterGlb = async (kit: CharacterKit, recipe: CharacterReci
   const highlightOf = (hex: string, shine = HAIR_SPECULAR) => ({ specularFactor: shine, specularColorFactor: hairHighlight(hexColour(hex).map(toLinear) as [number, number, number]) });
   /** Adds a mesh of locks and what it is made of. */
   const addLocks = (
-    { name, label, roughness, shine, colour, pictures }: { name: string; label: string; roughness: number; shine?: number; colour: string; pictures: { colour: number; normal: number } },
+    { name, label, roughness, shine, dyed, pictures }: { name: string; label: string; roughness: number; shine?: number; dyed: HairLook; pictures: { colour: number; normal: number } },
     locks: GrownLocks, placed: PlacedLocks, held: { bones: Uint8Array; weights: Float32Array }, moved: MeshSource['moved'],
   ): void => {
     materials.push({
@@ -548,11 +564,9 @@ export const buildCharacterGlb = async (kit: CharacterKit, recipe: CharacterReci
       normalTexture: { index: pictures.normal },
       alphaMode: 'BLEND',
       doubleSided: true,
-      extensions: { KHR_materials_anisotropy: { anisotropyStrength: HAIR_DRAWN_OUT }, KHR_materials_specular: highlightOf(colour, shine) },
+      extensions: { KHR_materials_anisotropy: { anisotropyStrength: HAIR_DRAWN_OUT }, KHR_materials_specular: highlightOf(dyed.colour, shine) },
       ...shadedAs('hair'),
     });
-    const tints = new Uint8Array(locks.count * 4).fill(255);
-    for (let point = 0; point < locks.count; point += 1) tints.set(locks.tints.subarray(point * 3, point * 3 + 3), point * 4);
     meshSources.push({
       name,
       surface: { corners: Uint16Array.from({ length: locks.count }, (_, point) => point), uvs: locks.uvs, triangles: locks.triangles },
@@ -563,22 +577,22 @@ export const buildCharacterGlb = async (kit: CharacterKit, recipe: CharacterReci
       weights: held.weights,
       hidden: null,
       tangents: true,
-      tints,
+      tints: hairTints(locks.strands, locks.tints, dyed),
       moved,
       material: materials.length - 1,
     });
   };
 
   if (beardStyle) {
-    const beard = growBeard(kit, beardStyle, beardCoils(recipe));
+    const grown = growBeard(kit, beardStyle, beardCoils(recipe));
     const placedOn = (body: Float32Array): PlacedLocks => {
-      const placed = roomForLocks(beard);
-      placeBeard(beard, kit.body, body, vertexNormals(kit.body, body, kit.bodyVertexCount), placed);
+      const placed = roomForLocks(grown);
+      placeBeard(grown, kit.body, body, vertexNormals(kit.body, body, kit.bodyVertexCount), placed);
       return placed;
     };
     addLocks(
-      { name: 'Beard', label: beardStyle.label, roughness: BEARD_ROUGHNESS, colour: beardColour, shine: BEARD_SPECULAR, pictures: whiskers },
-      beard, placedOn(positions), lockSkinWeights(beard, kit.body, kit.weightBones, bodyWeights),
+      { name: 'Beard', label: beardStyle.label, roughness: BEARD_ROUGHNESS, dyed: beard, shine: BEARD_SPECULAR, pictures: whiskers },
+      grown, placedOn(positions), lockSkinWeights(grown, kit.body, kit.weightBones, bodyWeights),
       expressed.map(({ name, body }) => ({ name, positions: placedOn(body).positions })),
     );
   }
@@ -596,13 +610,13 @@ export const buildCharacterGlb = async (kit: CharacterKit, recipe: CharacterReci
       texture = teethTextures.colour;
       surface = teethTextures.surface;
       extensions.KHR_materials_clearcoat = { clearcoatFactor: SPIT.coat, clearcoatRoughnessFactor: SPIT.coatRoughness };
-    } else if (item.kind === 'jewellery') {
-      const { width, height, colour, surface: made } = jewelleryPictures(recipe.piercings);
+    } else if (item.kind === 'jewellery' || item.kind === 'beads') {
+      const { width, height, colour, surface: made } = item.kind === 'beads' ? beadPictures(recipe.hairBeads) : jewelleryPictures(recipe.piercings);
       texture = addTexture(await pngOf(colour, width, height));
       surface = addTexture(await pngOf(made, width, height));
-      extensions.KHR_materials_clearcoat = { clearcoatFactor: JEWELLERY_COAT.coat, clearcoatRoughnessFactor: JEWELLERY_COAT.coatRoughness };
+      if (item.kind === 'jewellery') extensions.KHR_materials_clearcoat = { clearcoatFactor: JEWELLERY_COAT.coat, clearcoatRoughnessFactor: JEWELLERY_COAT.coatRoughness };
     } else if (item.kind === 'eyebrows' || item.kind === 'eyelashes') {
-      texture = addTexture(await colouredPicture(urlOf, item, recipe.browColour ?? hairColour));
+      texture = addTexture(await colouredPicture(urlOf, item, recipe.browColour ?? naturalHair(recipe)));
     } else if (look.coils) {
       texture = coils.colour;
       extensions.KHR_materials_specular = highlightOf(hairColour, look.coils);
@@ -639,7 +653,9 @@ export const buildCharacterGlb = async (kit: CharacterKit, recipe: CharacterReci
     });
     const { bones, weights } = heldOf(kit, item);
     const light = mouthLight(kit, item);
-    const tintOf = light ? (at: number) => light[at >> 2] * 255 : item.grown ? (at: number) => item.grown!.tints[(at >> 2) * 3 + (at % 4)] : null;
+    const tints = light ? Uint8Array.from({ length: item.vertexCount * 4 }, (_, at) => (at % 4 === 3 ? 255 : Math.round(light[at >> 2] * 255)))
+      : item.grown ? hairTints(item.grown.strands, item.grown.tints, hair)
+        : look.strands && isDyed(hair) ? hairTints(sheetStrands(item, () => fitItem(item, kit.basePositions)), null, hair) : null;
     meshSources.push({
       name: MESH_NAMES[item.slot ?? item.kind] ?? item.label,
       surface: item.surface,
@@ -650,7 +666,7 @@ export const buildCharacterGlb = async (kit: CharacterKit, recipe: CharacterReci
       hidden: item.slot === 'shoes' && outfit ? insideLegs(kit, item, outfit) : null,
       eyes: item.kind === 'eyes',
       ...(item.grown ? { normals: item.grown.normals } : {}),
-      ...(tintOf ? { tints: Uint8Array.from({ length: item.vertexCount * 4 }, (_, at) => (at % 4 === 3 ? 255 : Math.round(tintOf(at)))) } : {}),
+      ...(tints ? { tints } : {}),
       tangents: Boolean(look.strands),
       moved: expressed.map(({ name, items: movedItems }) => ({ name, positions: movedItems[index] })),
       material: materials.length - 1,
@@ -662,7 +678,7 @@ export const buildCharacterGlb = async (kit: CharacterKit, recipe: CharacterReci
     const placed = roomForLocks(locks);
     placeHairLocks(locks, item.surface, fitted[index], vertexNormals(item.surface, fitted[index], item.vertexCount), placed);
     addLocks(
-      { name: 'Hair locks', label: `${item.label} locks`, roughness: roughnessOf(item), colour: hairColour, pictures: tufts },
+      { name: 'Hair locks', label: `${item.label} locks`, roughness: roughnessOf(item), dyed: hair, pictures: tufts },
       locks, placed, lockSkinWeights(locks, item.surface, bones, weights), [],
     );
   }

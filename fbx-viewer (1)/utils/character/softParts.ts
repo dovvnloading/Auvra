@@ -2,6 +2,7 @@ import { Matrix4, Quaternion, Vector3 } from 'three';
 import { Swing, newHolder, type Holder } from '../../runtime/swing';
 import type { Four, LooseBone, LooseChain, LooseSolid, SwingChain, SwingRig, Triple } from '../../runtime/swing';
 import { fitItem, itemSkinWeights } from './fit';
+import { threadedOn } from './beadwork';
 import { looseJewels } from './jewellery';
 import type { CharacterKit, KitItem, KitSurface } from './kit';
 import { KIT_METRES, type CharacterSkeleton } from './skeleton';
@@ -47,12 +48,12 @@ const HAIR: Readonly<Record<string, Loose>> = {
   'hair-straight-bob': { kind: 'curtain', top: 7.2, front: 7.7, chains: 10, spacing: 0.6, most: 2, firm: 1.7, damp: 3, air: 0.6 },
   'hair-bob-fringe': { kind: 'curtain', top: 7.2, front: 7.7, chains: 10, spacing: 0.6, most: 2, firm: 1.7, damp: 3, air: 0.6 },
   'hair-side-swept': { kind: 'curtain', top: 7.1, front: 7.7, chains: 8, spacing: 0.6, most: 1, firm: 2.2, damp: 4, air: 0.6 },
-  'hair-curls': { kind: 'curtain', top: 7.5, front: 7.9, chains: 12, spacing: 0.75, most: 2, firm: 1.5, damp: 2.2, air: 0.7 },
-  'hair-twists': { kind: 'curtain', top: 7.2, front: 7.9, chains: 12, spacing: 0.6, most: 1, firm: 1.9, damp: 2.4, air: 0.3 },
-  'hair-short-locs': { kind: 'curtain', top: 7.4, front: 7.9, chains: 12, spacing: 0.6, most: 1, firm: 1.5, damp: 2, air: 0.3 },
+  'hair-curls': { kind: 'curtain', top: 7.5, front: 7.9, chains: 12, spacing: 0.75, most: 3, firm: 1.5, damp: 2.2, air: 0.7 },
+  'hair-twists': { kind: 'curtain', top: 7.2, front: 7.9, chains: 12, spacing: 0.6, most: 3, firm: 1.9, damp: 2.4, air: 0.3 },
+  'hair-short-locs': { kind: 'curtain', top: 7.4, front: 7.9, chains: 12, spacing: 0.6, most: 3, firm: 1.5, damp: 2, air: 0.3 },
   'hair-long-locs': { kind: 'curtain', top: 7.15, front: 7.7, chains: 12, spacing: 0.65, most: 4, firm: 1.3, damp: 4, air: 0.6 },
   'hair-box-braids': { kind: 'curtain', top: 7.15, front: 7.7, chains: 12, spacing: 0.65, most: 4, firm: 1.05, damp: 3.6, air: 0.6 },
-  'hair-cornrows': { kind: 'curtain', top: 6.75, chains: 3, spacing: 0.6, most: 2, reaching: 6.3, firm: 0.6, damp: 1.4, air: 0.3 },
+  'hair-cornrows': { kind: 'curtain', top: 6.75, chains: 3, spacing: 0.6, most: 5, reaching: 6.3, firm: 0.6, damp: 1.4, air: 0.3 },
   'hair-short-afro': { kind: 'puff', ways: ROUND, deep: 0.5, firm: 4.6, damp: 6, air: 0.4 },
   'hair-afro': { kind: 'puff', ways: ROUND, deep: 0.75, firm: 3.4, damp: 5, air: 0.5 },
   'hair-big-afro': { kind: 'puff', ways: ROUND, deep: 1.1, firm: 2.6, damp: 4, air: 0.6 },
@@ -389,8 +390,31 @@ export const softPlan = (kit: CharacterKit, item: KitItem): SoftPlan | null => {
   return plan;
 };
 
+/** What is worn in hair goes where the cord it is on does, each piece of it whole. */
+const heldInHair = (kit: CharacterKit, item: KitItem, { hair, threaded }: NonNullable<ReturnType<typeof threadedOn>>): Held => {
+  const by = heldOf(kit, hair);
+  const held: Held = { bones: new Uint8Array(item.vertexCount * 4), weights: new Float32Array(item.vertexCount * 4) };
+  for (const { from, to, cord, ring, share } of threaded) {
+    const sums = new Map<number, number>();
+    for (const [at, part] of [[ring, 1 - share], [ring + 1, share]]) {
+      const first = (cord.first + at * cord.sides) * 4;
+      for (let slot = first; slot < first + cord.sides * 4; slot += 1) if (by.weights[slot]) sums.set(by.bones[slot], (sums.get(by.bones[slot]) ?? 0) + by.weights[slot] * part);
+    }
+    const strongest = [...sums].sort((a, b) => b[1] - a[1] || a[0] - b[0]).slice(0, 4);
+    const total = strongest.reduce((sum, [, weight]) => sum + weight, 0) || 1;
+    for (let vertex = from; vertex < to; vertex += 1) strongest.forEach(([bone, weight], slot) => {
+      held.bones[vertex * 4 + slot] = bone;
+      held.weights[vertex * 4 + slot] = weight / total;
+    });
+  }
+  return held;
+};
+
 /** What each vertex of an add-on hangs on: the kit's bones, and its own where it is loose. */
-export const heldOf = (kit: CharacterKit, item: KitItem): Held => softPlan(kit, item)?.held ?? itemSkinWeights(kit, item);
+export const heldOf = (kit: CharacterKit, item: KitItem): Held => {
+  const threaded = threadedOn(item);
+  return threaded ? heldInHair(kit, item, threaded) : softPlan(kit, item)?.held ?? itemSkinWeights(kit, item);
+};
 
 /** A part of the body nothing goes into, on a body standing as made: everything nearer than `radius` to a line. It goes by the name of its bone, but for the cheeks. */
 interface Solid { bone: string; from: Vector; to: Vector; radius: number }

@@ -12,6 +12,7 @@ import { MARKS_ACROSS, MARKS_ROUND, MarkPainter } from './markPainter';
 import { changedAreas, layersIn, sameLayers, type Area } from './markReach';
 import { MOST_HOLES } from './piercedSkin';
 import { SCALP_SIZE, scalpPicture } from './scalp';
+import type { HairPainted } from './hairDye';
 import { irisColours, type EyeLook, type SkinLook } from './skin';
 import { NO_MARKS, type MarkLayer } from './skinMarks';
 import { SKIN_PICTURES, SKIN_WINDOWS, type SkinPart, type SkinPicture } from './skinParts';
@@ -59,6 +60,7 @@ const linear = (hex: string): [number, number, number] => [1, 3, 5].map((at) => 
 }) as [number, number, number];
 
 type Values = Record<string, number | readonly number[] | Float32Array | WebGLTexture>;
+const hairValues = ({ colour, grey, among }: HairPainted): Values => ({ colour: linear(colour), grey, among });
 
 interface Program { handle: WebGLProgram; places: Map<string, WebGLUniformLocation | null> }
 
@@ -619,48 +621,48 @@ export class SkinPainter {
   }
 
   /** Paints one of the pictures of the hair style `prepareHair` was last called with; the canvas is the painter's own, as with `paint`. */
-  paintHair(picture: HairPicture, colour: string): OffscreenCanvas {
+  paintHair(picture: HairPicture, look: HairPainted): OffscreenCanvas {
     const bench = this.start();
     if (!bench.hair) throw new Error('No hair was made ready to paint.');
     const { shade, strands, cover } = bench.hair;
     const canvas = this.sized(bench, HAIR_SIZE);
     bench.use(FILL_VERTEX, HAIR_FRAGMENTS[picture], {
       shade, strands, cover, window: SKIN_WINDOWS.body, rows: -1,
-      ...(picture === 'colour' ? { colour: linear(colour), mean: this.kit.hairShadeMean } : {}),
+      ...(picture === 'colour' ? { ...hairValues(look), mean: this.kit.hairShadeMean } : {}),
     });
     bench.fill();
     return canvas;
   }
 
   /** Paints one of the pictures of the tufts every lock of hair wears; the canvas is the painter's own, as with `paint`. */
-  paintTufts(picture: HairPicture, colour: string): OffscreenCanvas {
+  paintTufts(picture: HairPicture, look: HairPainted): OffscreenCanvas {
     const bench = this.start();
     const canvas = this.sized(bench, TUFTS_SIZE);
-    bench.use(FILL_VERTEX, TUFTS_FRAGMENT, { window: SKIN_WINDOWS.body, rows: -1, colour: linear(colour), tufts: TUFTS, kind: HAIR_PICTURES.indexOf(picture) });
+    bench.use(FILL_VERTEX, TUFTS_FRAGMENT, { window: SKIN_WINDOWS.body, rows: -1, ...hairValues(look), tufts: TUFTS, kind: HAIR_PICTURES.indexOf(picture) });
     bench.fill();
     return canvas;
   }
 
   /** Paints one of the pictures of the hairs beards are made of; the canvas is the painter's own, as with `paint`. */
-  paintWhiskers(picture: HairPicture, colour: string): OffscreenCanvas {
+  paintWhiskers(picture: HairPicture, look: HairPainted): OffscreenCanvas {
     const bench = this.start();
     const canvas = this.sized(bench, TUFTS_SIZE);
-    bench.use(FILL_VERTEX, WHISKERS_FRAGMENT, { window: SKIN_WINDOWS.body, rows: -1, colour: linear(colour), tiles: WHISKERS, kind: HAIR_PICTURES.indexOf(picture) });
+    bench.use(FILL_VERTEX, WHISKERS_FRAGMENT, { window: SKIN_WINDOWS.body, rows: -1, ...hairValues(look), tiles: WHISKERS, kind: HAIR_PICTURES.indexOf(picture) });
     bench.fill();
     return canvas;
   }
 
   /** Paints one of the pictures of what coily hair is made of; the canvas is the painter's own, as with `paint`. */
-  paintCoils(picture: HairPicture, colour: string): OffscreenCanvas {
+  paintCoils(picture: HairPicture, look: HairPainted): OffscreenCanvas {
     const bench = this.start();
     const { gl } = bench;
     const canvas = this.sized(bench, COILS_SIZE);
     bench.coils ??= bench.strands();
     // Behind the strands: the hair's own colour in shade, so that no other shows at their edges.
-    const [red, green, blue] = picture === 'colour' ? [1, 3, 5].map((at) => (Number.parseInt(colour.slice(at, at + 2), 16) / 255) * 0.55) : picture === 'normal' ? [0.5, 0.5, 1] : [0, 0, 0];
+    const [red, green, blue] = picture === 'colour' ? [1, 3, 5].map((at, axis) => (Number.parseInt(look.colour.slice(at, at + 2), 16) / 255) * 0.55 * Math.sqrt(look.grey + (1 - look.grey) * look.among[axis])) : picture === 'normal' ? [0.5, 0.5, 1] : [0, 0, 0];
     gl.clearColor(red, green, blue, 1);
     gl.clear(gl.COLOR_BUFFER_BIT);
-    bench.use(STRANDS_VERTEX, STRANDS_DRAWN_FRAGMENT, { size: COILS_SIZE, colour: linear(colour), kind: HAIR_PICTURES.indexOf(picture) });
+    bench.use(STRANDS_VERTEX, STRANDS_DRAWN_FRAGMENT, { size: COILS_SIZE, ...hairValues(look), kind: HAIR_PICTURES.indexOf(picture) });
     gl.enable(gl.BLEND);
     gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE);
     gl.bindVertexArray(bench.coils.shape);

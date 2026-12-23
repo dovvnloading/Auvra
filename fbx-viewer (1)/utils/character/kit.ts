@@ -9,6 +9,8 @@
 
 import { coilyItems } from './coilyHair';
 import { withEarsClear, withRoundEars, type FinerKit } from './ears';
+import type { StrandPlaces } from './hairStrands';
+import type { Vector } from './vectors';
 
 const KIT_MAGIC = 'AVCK';
 const KIT_VERSION = 1;
@@ -41,8 +43,8 @@ export interface KitSlider extends SliderEnds {
 /** A movement of the face, as one shape for each of the three ancestries the body blends. */
 export interface KitExpression { id: string; african: number; asian: number; caucasian: number }
 
-/** What an add-on is. Jewellery is made for each character (jewellery.ts), not kept in the kit. */
-export type KitItemKind = 'eyes' | 'teeth' | 'tongue' | 'eyebrows' | 'eyelashes' | 'hair' | 'clothes' | 'jewellery';
+/** What an add-on is. Jewellery (jewellery.ts) and what is worn in hair (beadwork.ts) are made for each character, not kept in the kit. */
+export type KitItemKind = 'eyes' | 'teeth' | 'tongue' | 'eyebrows' | 'eyelashes' | 'hair' | 'clothes' | 'jewellery' | 'beads';
 export type KitItemSlot = 'outfit' | 'shoes' | 'hat';
 
 export interface KitMaterial {
@@ -155,8 +157,24 @@ export interface KitFollowers {
   gaps: Float32Array;
 }
 
-/** What hair grown on the scalp has that stored hair does not: each vertex's own normal, as light falls on hair as a whole and not card by card, and its tint. */
-export interface GrownHair { normals: Float32Array; tints: Uint8Array }
+/**
+ * A braid, twist or loc of some hair, on a head as made: its vertices are rings of `sides` from the vertex `first` on, each
+ * about a place. How wide each is, which way its broad side faces, and how deep it is for that.
+ */
+export interface HairCord {
+  number: number;
+  first: number;
+  sides: number;
+  places: readonly Vector[];
+  reach: readonly number[];
+  ups: readonly Vector[];
+  deep: number;
+  /** The first ring that hangs free of the head. */
+  free: number;
+}
+
+/** What hair grown on the scalp has that stored hair does not: each vertex's own normal, as light falls on hair as a whole and not card by card, its tint, where it is along which strand, and the cords it hangs in. */
+export interface GrownHair { normals: Float32Array; tints: Uint8Array; strands: StrandPlaces; cords: readonly HairCord[] }
 
 export interface KitItem {
   id: string;
@@ -186,6 +204,10 @@ export interface KitItem {
   besideEars?: KitFollowers;
   /** For hair rooted in the scalp (coilyHair.ts). */
   grown?: GrownHair;
+  /** For hair that has been cut (hairCut.ts): 1 for each vertex on the cut, past which its locks go on. */
+  cut?: Uint8Array;
+  /** How many times as long as its style's the locks grown on it are. */
+  locksLong?: number;
   /** A small preview picture, if it has one. */
   thumbUrl: string | null;
   material: KitMaterial;

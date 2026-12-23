@@ -1,3 +1,4 @@
+import { GREY_AMONG } from './skinShaders';
 import { steadyRandom } from './vectors';
 
 /**
@@ -442,14 +443,15 @@ in float vLight;
 in vec2 vLeaning;
 flat in vec2 vEdges;
 uniform vec3 colour;
-/** 0 its colour, 1 which way it faces, 2 how much is there. */
+${GREY_AMONG}/** 0 its colour, 1 which way it faces, 2 how much is there. */
 uniform float kind;
 out vec4 result;
 vec3 toSrgb(vec3 c) { c = clamp(c, 0.0, 1.0); return mix(c * 12.92, 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, step(0.0031308, c)); }
 void main() {
   if (gl_FragCoord.x < vEdges.x || gl_FragCoord.x > vEdges.y) discard;
   float edge = 1.0 - smoothstep(0.6, 1.0, abs(vLean));
-  if (kind < 0.5) result = vec4(toSrgb(colour * vLight * (1.12 - 0.3 * abs(vLean))), edge);
+  // Each strand has a light of its own, which tells it from the others.
+  if (kind < 0.5) result = vec4(toSrgb(colour * greyOr(fract(vLight * 41.0)) * vLight * (1.12 - 0.3 * abs(vLean))), edge);
   else if (kind < 1.5) result = vec4(normalize(vec3(vec2(vAcross.x, -vAcross.y) * vLean * (dot(vLeaning, vLeaning) > 0.0 ? 0.62 : 0.85) + vec2(vLeaning.x, -vLeaning.y), 1.0)) * 0.5 + 0.5, edge);
   else result = vec4(1.0, 1.0, 1.0, edge);
 }`;
