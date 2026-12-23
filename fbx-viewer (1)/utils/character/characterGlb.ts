@@ -368,7 +368,7 @@ export const buildCharacterModel = async (kit: CharacterKit, recipe: CharacterRe
 
   const highlightOf = (hex: string, shine = HAIR_SPECULAR) => ({ specularFactor: shine, specularColorFactor: hairHighlight(hexColour(hex).map(toLinear) as [number, number, number]) });
   /** Locks brought down to what the model's detail leaves of them. */
-  const lighterLocks = (triangles: Uint16Array, use: 'locks' | 'fur'): FewerLocks => {
+  const lighterLocks = (triangles: Uint16Array | Uint32Array, use: 'locks' | 'fur'): FewerLocks => {
     const share = trianglesLeft(build.detail, use, triangles.length / 3) / (triangles.length / 3);
     return share < 1 ? fewerLocks(triangles, share) : { triangles, wider: (places) => places };
   };
@@ -479,7 +479,7 @@ export const buildCharacterModel = async (kit: CharacterKit, recipe: CharacterRe
         ...(shade !== 1 || fine || item.kind === 'lenses' ? { baseColorFactor: [shade, shade, shade, fine ? FINE_HAIR_COVER : item.kind === 'lenses' ? LENSES.cover : 1] } : {}),
         ...(surface !== undefined ? { metallicRoughnessTexture: { index: surface }, metallicFactor: 1, roughnessFactor: 1 } : { metallicFactor: 0, roughnessFactor: look.coils ? coilsRoughness(look.coils) : roughnessOf(item) }),
       },
-      ...(item.kind === 'teeth' || tailoredTextures.has(item) ? { occlusionTexture: { index: surface } } : {}),
+      ...(surface !== undefined && (item.kind === 'teeth' || tailoredTextures.has(item)) ? { occlusionTexture: { index: surface } } : {}),
       ...(item.kind === 'eyes' && eyesGlow !== null ? { emissiveTexture: { index: eyesGlow }, emissiveFactor: [1, 1, 1] } : {}),
       ...(normal !== undefined ? { normalTexture: { index: normal, ...(look.coils ? { scale: COILS_RELIEF } : {}) } } : {}),
       // Hair is cards: blended, which the model loader draws as a solid middle and a soft edge.

@@ -164,14 +164,13 @@ describe('a character in one piece', () => {
 });
 
 describe('hair under a hat', () => {
-  const highest = (item: KitItem, positions: Float32Array): number => {
+  /** How high what is drawn of an item is. */
+  const heights = (item: KitItem, positions: Float32Array): number[] => {
     const places = fitItem(item, positions);
-    return item.surface.triangles.reduce((most, corner) => Math.max(most, places[item.surface.corners[corner] * 3 + 1]), -Infinity);
+    return Array.from(item.surface.triangles, (corner) => places[item.surface.corners[corner] * 3 + 1]).sort((a, b) => a - b);
   };
-  const lowest = (item: KitItem, positions: Float32Array): number => {
-    const places = fitItem(item, positions);
-    return item.surface.triangles.reduce((least, corner) => Math.min(least, places[item.surface.corners[corner] * 3 + 1]), Infinity);
-  };
+  const highest = (item: KitItem, positions: Float32Array): number => heights(item, positions).at(-1)!;
+  const lowest = (item: KitItem, positions: Float32Array): number => heights(item, positions)[0];
 
   it('has none in the crown, and all of it that hangs', () => {
     const hat = overHair(kit, kit.item('clothes-fedora')!);

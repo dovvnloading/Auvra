@@ -49,7 +49,7 @@ export const simplified = (triangles: Uint32Array, { positions, normals, uvs, mo
 
 /** Fewer locks, wider for it. */
 export interface FewerLocks {
-  triangles: Uint16Array;
+  triangles: Uint16Array | Uint32Array;
   /** The locks' points as they are now, each lock drawn out sideways. */
   wider: (positions: Float32Array) => Float32Array;
 }
@@ -64,7 +64,7 @@ const OUTER = 2;
  * ones, which come last: those deep in it get little light, and would be holes with fewer over them.
  * Locks are rows of two points, the left and the right, one lock's after another's, with two triangles between rows.
  */
-export const fewerLocks = (triangles: Uint16Array, share: number): FewerLocks => {
+export const fewerLocks = (triangles: Uint16Array | Uint32Array, share: number): FewerLocks => {
   const width = Math.min(WIDEST, (1 / Math.max(0.01, share)) ** 0.7);
   const locks: number[][] = [];
   let next = -1;
@@ -80,7 +80,7 @@ export const fewerLocks = (triangles: Uint16Array, share: number): FewerLocks =>
   const each = share / from;
   const kept = outer.filter((_, lock) => Math.floor((lock + 1) * each) > Math.floor(lock * each)).flat();
   return {
-    triangles: Uint16Array.from(kept),
+    triangles: Uint32Array.from(kept),
     wider: (positions) => {
       const out = new Float32Array(positions);
       for (let at = 0; at < out.length; at += 6) {
