@@ -76,7 +76,7 @@ export interface ToothCare {
 }
 
 /** The amounts that hold for the whole mouth. */
-export const TEETH_AMOUNTS = ['stains', 'crooked', 'gaps', 'frontGap', 'worn', 'canines', 'size', 'corners', 'bite', 'receding', 'sore'] as const;
+export const TEETH_AMOUNTS = ['stains', 'crooked', 'gaps', 'frontGap', 'worn', 'canines', 'fangs', 'sharp', 'size', 'corners', 'bite', 'receding', 'sore'] as const;
 export type TeethAmount = typeof TEETH_AMOUNTS[number];
 /** Those that go either way from the middle: small or large, square or round, and the lower row or the upper one in front. */
 const TWO_WAY: ReadonlySet<TeethAmount> = new Set(['size', 'corners', 'bite']);
@@ -98,7 +98,7 @@ export interface TeethLook extends Record<TeethAmount, number> {
 export const MOST_SEED = 9999;
 
 export const PLAIN_TEETH: Readonly<TeethLook> = {
-  colour: '#f0e6d4', gums: '#c9777a', seed: 1, stains: 0, crooked: 0, gaps: 0, frontGap: 0, worn: 0, canines: 0, size: 0, corners: 0, bite: 0, receding: 0, sore: 0, braces: null, care: {},
+  colour: '#f0e6d4', gums: '#c9777a', seed: 1, stains: 0, crooked: 0, gaps: 0, frontGap: 0, worn: 0, canines: 0, fangs: 0, sharp: 0, size: 0, corners: 0, bite: 0, receding: 0, sore: 0, braces: null, care: {},
 };
 
 /** Tooth colours to start from, lightest first; the colour box takes any other. */
@@ -167,7 +167,7 @@ const SETS: readonly { id: string; label: string; hint: string; look: Partial<Te
   { id: 'smoker', label: 'Smoker', hint: 'Yellowed, stained and worn', look: { colour: TOOTH_COLOURS[3].hex, crooked: 0.4, gaps: 0.1, stains: 0.7, worn: 0.35, receding: 0.45, sore: 0.35, care: allWith(['ur6', 'll6'], { work: 'filled' }) } },
   { id: 'buck', label: 'Buck teeth', hint: 'Large front teeth that stand forward', look: { crooked: 0.15, size: 0.35, bite: 0.8, care: allWith(['ur1', 'ul1'], { stand: { forward: 0.7, longer: 0.5, wider: 0.4 } }) } },
   { id: 'elder', label: 'Elderly', hint: 'Long in the tooth: worn, with the gums drawn back', look: { colour: TOOTH_COLOURS[3].hex, crooked: 0.35, gaps: 0.25, stains: 0.45, worn: 0.6, receding: 0.85, care: { ...allWith(['ul6', 'lr7'], { work: 'missing' }), ...allWith(['ur5'], { work: 'gold' }), ...allWith(['ll6'], { work: 'filled' }) } } },
-  { id: 'fangs', label: 'Fangs', hint: 'Long pointed canines', look: { colour: TOOTH_COLOURS[0].hex, canines: 1 } },
+  { id: 'fangs', label: 'Fangs', hint: 'Upper canines longer than any person has', look: { colour: TOOTH_COLOURS[0].hex, canines: 0.6, fangs: 0.55 } },
   { id: 'grill', label: 'Gold grill', hint: 'Gold on the front teeth, with diamond canines', look: { care: { ...allWith(teethOf(null, 1, 3), { work: 'gold' }), ...allWith(['ur3', 'ul3'], { work: 'gold', gem: { cut: 'round', colour: DIAMOND } }) } } },
   { id: 'iced', label: 'Iced out', hint: 'The front teeth covered in diamonds', look: { colour: TOOTH_COLOURS[0].hex, care: allWith(teethOf(null, 1, 3), { work: 'silver', gem: { cut: 'studded', colour: DIAMOND } }) } },
   { id: 'rough', label: 'Rough life', hint: 'Rotted, broken and missing teeth', look: { colour: TOOTH_COLOURS[3].hex, crooked: 0.6, gaps: 0.3, stains: 0.7, worn: 0.4, receding: 0.4, sore: 0.7, care: { ...allWith(['ur2', 'lr1', 'll4'], { work: 'missing' }), ...allWith(['ul3', 'll2', 'lr5'], { work: 'rotten' }), ...allWith(['ul1'], { work: 'chipped' }), ...allWith(['ur4', 'lr2'], { work: 'broken' }), ...allWith(['ul5'], { work: 'gold' }) } } },

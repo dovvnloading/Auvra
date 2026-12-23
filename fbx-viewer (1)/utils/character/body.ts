@@ -1,7 +1,9 @@
+import { NO_FANTASY, type Fantasy, type FantasyEars } from './fantasy';
 import type { CharacterKit, KitItem, KitSlider, SparseShape } from './kit';
 import { madeShape, speechMix, type Ancestry } from './faceShapes';
 import { faceShape, keepTongueIn } from './mouth';
 import { NO_PIERCINGS, type Piercings } from './piercings';
+import { earsKey, pointEars } from './pointedEars';
 import { addSculpt, unpackSculpt } from './sculpt';
 import { stretchKey, stretchLobes } from './stretchedLobes';
 
@@ -52,6 +54,8 @@ export const NO_UNEVEN: Uneven = {};
 
 /** What a character's shape is made of beyond its settings alike for both sides. */
 export interface OwnShape {
+  /** Ears drawn out to a point (pointedEars.ts). */
+  fantasy?: Pick<Fantasy, 'ears'>;
   uneven: Uneven;
   /** What has been sculpted by hand (sculpt.ts). */
   sculpt: string | null;
@@ -288,6 +292,7 @@ export class BodyShaper {
   private details: BodyDetails | null = null;
   private uneven: Uneven = NO_UNEVEN;
   private stretched = '';
+  private ears: FantasyEars = NO_FANTASY.ears;
   /** What has been sculpted, as the recipe has it and as it is while it is being worked on. */
   private sculpt: string | null = null;
   private offsets: Float32Array | null = null;
@@ -302,12 +307,14 @@ export class BodyShaper {
   }
 
   /** Shapes the body for these settings, its lobes stretched round what is worn in them; returns whether anything moved. */
-  shape(macros: BodyMacros, details: BodyDetails, worn: Piercings = NO_PIERCINGS, { uneven, sculpt }: OwnShape = NO_OWN_SHAPE): boolean {
+  shape(macros: BodyMacros, details: BodyDetails, worn: Piercings = NO_PIERCINGS, { uneven, sculpt, fantasy = NO_FANTASY }: OwnShape = NO_OWN_SHAPE): boolean {
     const macrosChanged = !sameMacros(this.macros, macros);
     const detailsChanged = !sameDetails(this.details, details) || !sameDetails(this.uneven, uneven);
     const stretched = stretchKey(worn);
-    if (!macrosChanged && !detailsChanged && stretched === this.stretched && sculpt === this.sculpt && !this.live) return false;
+    const earsChanged = earsKey(fantasy.ears) !== earsKey(this.ears);
+    if (!macrosChanged && !detailsChanged && !earsChanged && stretched === this.stretched && sculpt === this.sculpt && !this.live) return false;
     this.stretched = stretched;
+    this.ears = fantasy.ears;
     if (sculpt !== this.sculpt || this.live) {
       this.offsets = sculpt ? unpackSculpt(sculpt, this.kit.bodyVertexCount) : null;
       this.sculpt = sculpt;
@@ -340,6 +347,7 @@ export class BodyShaper {
   private put(macros: BodyMacros, worn: Piercings): void {
     const base = this.kit.basePositions;
     for (let at = 0; at < base.length; at += 1) this.positions[at] = base[at] + this.macroOffsets[at] + this.detailOffsets[at];
+    pointEars(this.kit, this.ears, this.positions);
     if (this.offsets) addSculpt(this.kit, this.offsets, this.positions);
     for (const [id, amount] of RESTING_LIPS) addExpression(this.kit, macros, this.positions, id, amount, this.positions);
     keepTongueIn(this.kit, this.positions);

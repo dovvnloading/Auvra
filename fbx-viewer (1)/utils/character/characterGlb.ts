@@ -17,7 +17,7 @@ import { beadPictures } from './beadwork';
 import { gearPictures } from './gear';
 import { jewelleryPictures } from './jewellery';
 import type { CharacterKit, KitItem, KitSurface } from './kit';
-import { BEARD_ROUGHNESS, BEARD_SPECULAR, COILS_RELIEF, EYES, HAIR_DRAWN_OUT, HAIR_SPECULAR, HAIR_UNDER_SHADE, JEWELLERY_COAT, LENSES, MOUTH_SPECULAR, SPIT, TEETH_SHADE, coilsRoughness, hairHighlight, isPolished, roughnessOf } from './looks';
+import { BEARD_ROUGHNESS, BEARD_SPECULAR, COILS_RELIEF, EYES, EYES_BRIGHTEST, HAIR_DRAWN_OUT, HAIR_SPECULAR, HAIR_UNDER_SHADE, JEWELLERY_COAT, LENSES, MOUTH_SPECULAR, SPIT, TEETH_SHADE, coilsRoughness, hairHighlight, isPolished, roughnessOf } from './looks';
 import { mouthLight } from './mouth';
 import { movementClips, type MovementClip } from './movementClips';
 import { buildOf } from './movements';
@@ -489,6 +489,7 @@ export const buildCharacterGlb = async (kit: CharacterKit, recipe: CharacterReci
   // The painted pictures: from a painter of its own, so the stage painting its next skin meanwhile cannot change them.
   const painter = new SkinPainter(kit, urlOf);
   let eyesTexture = 0;
+  let eyesGlow: number | null = null;
   const teethTextures = {} as Record<SkinPicture, number>;
   // Hair's sheets and the tufts its locks wear: colour and alpha in one, and which way strands face.
   const hairTextures = new Map<KitItem, Record<'sheets' | 'locks', { colour: number; normal: number }>>();
@@ -517,6 +518,7 @@ export const buildCharacterGlb = async (kit: CharacterKit, recipe: CharacterReci
       });
     }
     eyesTexture = addTexture(await jpegOf(painter.paintEyes(eyeLook(recipe)), 0.92));
+    if (recipe.fantasy.eyes.glow > 0) eyesGlow = addTexture(await jpegOf(painter.paintEyes(eyeLook(recipe), true), 0.92));
     for (const picture of SKIN_PICTURES) teethTextures[picture] = addTexture(await jpegOf(painter.paintTeeth(recipe.teeth, picture), SKIN_QUALITY[picture]));
     const written = async (paint: (picture: HairPicture) => OffscreenCanvas) => {
       const size = paint('colour').width;
@@ -631,6 +633,7 @@ export const buildCharacterGlb = async (kit: CharacterKit, recipe: CharacterReci
     if (item.kind === 'eyes') {
       texture = eyesTexture;
       extensions.KHR_materials_clearcoat = { clearcoatFactor: EYES.coat, clearcoatRoughnessFactor: EYES.coatRoughness };
+      if (eyesGlow !== null) extensions.KHR_materials_emissive_strength = { emissiveStrength: recipe.fantasy.eyes.glow * EYES_BRIGHTEST };
     } else if (item.kind === 'teeth') {
       texture = teethTextures.colour;
       surface = teethTextures.surface;
@@ -675,6 +678,7 @@ export const buildCharacterGlb = async (kit: CharacterKit, recipe: CharacterReci
         ...(surface !== undefined ? { metallicRoughnessTexture: { index: surface }, metallicFactor: 1, roughnessFactor: 1 } : { metallicFactor: 0, roughnessFactor: look.coils ? coilsRoughness(look.coils) : roughnessOf(item) }),
       },
       ...(item.kind === 'teeth' || tailoredTextures.has(item) ? { occlusionTexture: { index: surface } } : {}),
+      ...(item.kind === 'eyes' && eyesGlow !== null ? { emissiveTexture: { index: eyesGlow }, emissiveFactor: [1, 1, 1] } : {}),
       ...(normal !== undefined ? { normalTexture: { index: normal, ...(look.coils ? { scale: COILS_RELIEF } : {}) } } : {}),
       // Hair is cards: blended, which the model loader draws as a solid middle and a soft edge.
       ...(seeThrough || item.kind === 'lenses' ? { alphaMode: 'BLEND' } : {}),

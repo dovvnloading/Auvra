@@ -20,7 +20,7 @@ import { FacialHair, FollowingColour, MakeupGroup } from './LookSettings';
 import { DETAIL_GROUPS, SLIDER_ORDER, SLIDER_WORDS, type DetailPage } from './sliderWords';
 import type { TakeWork } from './useTakes';
 
-export type SettingsPage = 'people' | 'body' | 'face' | 'sculpt' | 'skin' | 'teeth' | 'piercings' | 'hair' | 'clothes';
+export type SettingsPage = 'people' | 'body' | 'face' | 'sculpt' | 'skin' | 'teeth' | 'piercings' | 'hair' | 'clothes' | 'fantasy';
 
 /** Words for a setting by where it stands: the ends, the middle, and between. */
 type FiveWords = readonly [string, string, string, string, string];
@@ -63,7 +63,7 @@ export interface CharacterSettingsProps {
   kit: CharacterKit;
   recipe: CharacterRecipe;
   onChange: (recipe: CharacterRecipe) => void;
-  page: Exclude<SettingsPage, 'people' | 'sculpt' | 'skin' | 'teeth' | 'piercings'>;
+  page: Exclude<SettingsPage, 'people' | 'sculpt' | 'skin' | 'teeth' | 'piercings' | 'fantasy'>;
   /** Which side of the body the shape settings are for: the character's own left and right. */
   side: ShapeSide;
   onSide: (side: ShapeSide) => void;
@@ -288,12 +288,16 @@ export const CharacterSettings: React.FC<CharacterSettingsProps> = ({ kit, recip
   }
 
   if (page === 'face') {
+    // Folk of fantasy may have eyes of a colour of their own; one chosen here takes its place.
+    const { eyes } = recipe.fantasy;
+    const eyeColour = eyes.colour ?? recipe.eyeColour;
+    const setEyeColour = (colour: string) => onChange({ ...recipe, eyeColour: colour, fantasy: eyes.colour ? { ...recipe.fantasy, eyes: { ...eyes, colour: null } } : recipe.fantasy });
     return (
       <>
         <Section title="Eye colour">
           <div role="group" aria-label="Eye colour" className="flex flex-wrap gap-1.5">
             {EYE_COLOURS.map((colour) => {
-              const chosen = colour.id === recipe.eyeColour;
+              const chosen = colour.id === eyeColour;
               return (
                 <button
                   key={colour.id}
@@ -301,7 +305,7 @@ export const CharacterSettings: React.FC<CharacterSettingsProps> = ({ kit, recip
                   aria-pressed={chosen}
                   aria-label={colour.label}
                   title={colour.label}
-                  onClick={() => onChange({ ...recipe, eyeColour: colour.id })}
+                  onClick={() => setEyeColour(colour.id)}
                   style={{ background: `radial-gradient(circle, #0b0908 0 24%, ${colour.inner} 30%, ${colour.outer} 60%, #15100d 71%)` }}
                   className={`h-7 w-7 rounded-full transition-shadow duration-75 ${chosen ? 'ring-2 ring-accent ring-offset-1 ring-offset-panel' : 'ring-1 ring-line hover:ring-gray-600'}`}
                 />
@@ -309,7 +313,7 @@ export const CharacterSettings: React.FC<CharacterSettingsProps> = ({ kit, recip
             })}
           </div>
           <div className="mt-2 flex items-center gap-2">
-            <ColourField value={irisColours(recipe.eyeColour)[1]} onChange={(eyeColour) => onChange({ ...recipe, eyeColour: eyeColour.toLowerCase() })} label="Eye colour of your own" showHex />
+            <ColourField value={irisColours(eyeColour)[1]} onChange={(colour) => setEyeColour(colour.toLowerCase())} label="Eye colour of your own" showHex />
           </div>
         </Section>
         <Section title="Brows">

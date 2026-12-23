@@ -1,4 +1,5 @@
 import type { BodyMacros } from './body';
+import { blendFantasy } from './fantasy';
 import type { CharacterKit, KitSlider } from './kit';
 import type { MakeupColours, SkinDetails } from './detail';
 import type { CharacterRecipe } from './recipe';
@@ -53,6 +54,9 @@ export const blendRecipes = (kit: CharacterKit, from: CharacterRecipe, to: Chara
     }
   }
   next.sculpt = blendSculpts(kit, from.sculpt, to.sculpt, share, part);
+  const fantasy = blendFantasy(from.fantasy, to.fantasy, share, mixedColour);
+  // A face brings its eyes and ears; skin is all of one piece.
+  if (part !== 'body') next.fantasy = part === 'person' ? fantasy : { ...from.fantasy, eyes: fantasy.eyes, ears: fantasy.ears };
   const over = share >= 0.5;
   // What is on the skin is on all of it, face and body alike.
   if (over && part === 'person') next.marks = to.marks;
