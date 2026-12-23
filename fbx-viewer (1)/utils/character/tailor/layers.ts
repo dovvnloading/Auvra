@@ -52,7 +52,7 @@ const evenOut = ({ body: { corners, triangles } }: TailorsKit, values: Float32Ar
     sums.fill(0);
     counts.fill(0);
     for (let at = 0; at < triangles.length; at += 3) {
-      const [a, b, c] = [corners[triangles[at]], corners[triangles[at + 1]], corners[triangles[at + 2]]];
+      const [a, b, c] = [corners[triangles[at]] >>> 0, corners[triangles[at + 1]] >>> 0, corners[triangles[at + 2]] >>> 0];
       const sum = values[a] + values[b] + values[c];
       for (const vertex of [a, b, c]) {
         sums[vertex] += sum;
@@ -74,7 +74,7 @@ export const padded = (kit: TailorsKit, positions: Float32Array, clothes: readon
     const own = new Float32Array(bodyVertexCount);
     for (let vertex = 0; vertex < item.vertexCount; vertex += 1) {
       for (let one = vertex * 3; one < vertex * 3 + 3; one += 1) {
-        const on = item.anchorVertices[one];
+        const on = item.anchorVertices[one] >>> 0;
         if (on >= bodyVertexCount || item.anchorWeights[one] < 0.15) continue;
         let gap = 0;
         for (let axis = 0; axis < 3; axis += 1) gap += (cloth[vertex * 3 + axis] - positions[on * 3 + axis]) * normals[on * 3 + axis];
@@ -85,7 +85,7 @@ export const padded = (kit: TailorsKit, positions: Float32Array, clothes: readon
     for (let round = 0; round < 6; round += 1) {
       const before = own.slice();
       for (let at = 0; at < body.triangles.length; at += 3) {
-        const on = [body.corners[body.triangles[at]], body.corners[body.triangles[at + 1]], body.corners[body.triangles[at + 2]]];
+        const on = [body.corners[body.triangles[at]] >>> 0, body.corners[body.triangles[at + 1]] >>> 0, body.corners[body.triangles[at + 2]] >>> 0];
         const most = Math.max(before[on[0]], before[on[1]], before[on[2]]) * 0.9;
         for (const vertex of on) if (own[vertex] < most) own[vertex] = most;
       }
@@ -133,7 +133,7 @@ export const tucked = (kit: TailorsKit, positions: Float32Array, item: KitItem, 
   const places = fitItem(item, positions);
   const unseen = new Uint8Array(item.vertexCount);
   const onHood = new Uint8Array(item.vertexCount);
-  if (item.covers?.hooded) for (const corner of item.surface.triangles.subarray(item.covers.collar * 3)) onHood[item.surface.corners[corner]] = 1;
+  if (item.covers?.hooded) for (const corner of item.surface.triangles.subarray(item.covers.collar * 3)) onHood[item.surface.corners[corner] >>> 0] = 1;
   const middle = jointsOf(kit, positions).neck[2];
   const skin = vertexNormals(kit.body, positions, kit.bodyVertexCount);
   for (const outer of over) {

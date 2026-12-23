@@ -1,5 +1,5 @@
 import type { ClothPattern } from '../clothLook';
-import type { CutCloth, Edge, EdgeName, Pattern, PieceName, SeamName } from './cutting';
+import type { CutCloth, Edge, EdgeName, Pattern, SeamName } from './cutting';
 import { fabricNamed, type FabricId } from './fabrics';
 import type { Loose } from './fitting';
 import type { Closing, Finish, Trim } from './sewing';
@@ -65,7 +65,6 @@ const STITCHED_SEAMS: Partial<Record<SeamName, Finish>> = {
   armhole: { deep: 0.8, pucker: 0.3, rows: [0.03], fold: 0.25 }, side: { deep: 0.7, pucker: 0.25 }, shoulder: { deep: 0.6, pucker: 0.1, rows: [0.03], fold: 0.2 }, under: { deep: 0.6, pucker: 0.25 },
 };
 const TWIN: Finish = { band: 0.21, fold: 0.35, rows: [0.17, 0.2], pucker: 0.25 };
-const PLAIN_HEM: Finish = { band: 0.16, fold: 0.35, rows: [0.14], pucker: 0.3 };
 
 const STEEL = '#b4b8bd';
 const COPPER = '#a8683c';
