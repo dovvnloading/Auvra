@@ -9,6 +9,7 @@ import { DYE_LOOKS, PLAIN_DYE } from './hairDye';
 import { FRAMES, FRAME_MADE, freshGlasses, isColoured, type Glasses } from './glasses';
 import { hairLengths } from './hairLength';
 import type { CharacterRecipe } from './recipe';
+import { blendSculpts } from './sculpt';
 import { MOST_LAYERS, NO_MARKS } from './skinMarks';
 import { dressedAtRandom, type Dice } from './tailor/dressing';
 import { NO_WARDROBE } from './tailor/wardrobe';
@@ -202,7 +203,7 @@ export const rollRecipe = (kit: CharacterKit, recipe: CharacterRecipe, { part, r
   const oneOf = <T,>(choices: readonly T[]): T => choices[Math.floor(random() * choices.length)];
   const share = (value: number, low = 0, high = 1): number => Math.round(Math.min(high, Math.max(low, value)) * 1000) / 1000;
 
-  const next: CharacterRecipe = { ...recipe, macros: { ...recipe.macros }, details: { ...recipe.details }, skin: { ...recipe.skin } };
+  const next: CharacterRecipe = { ...recipe, macros: { ...recipe.macros }, details: { ...recipe.details }, uneven: { ...recipe.uneven }, skin: { ...recipe.skin } };
   const whole = part === 'person';
 
   if (whole) {
@@ -239,8 +240,15 @@ export const rollRecipe = (kit: CharacterKit, recipe: CharacterRecipe, { part, r
       const value = spread ? share(about(middle + (kind === 'female' ? WOMENS_AVERAGE[slider.id] ?? 0 : 0), spread * strength), isOneWay(slider) ? 0 : -1) : 0;
       if (Math.abs(value) < 0.01) delete next.details[slider.id];
       else next.details[slider.id] = value;
+      // No face is quite the same on both sides.
+      const by = table === FACE_SPREADS && slider.left && spread ? share(about(0, 0.05 * strength), -0.15, 0.15) : 0;
+      if (Math.abs(by) < 0.01) delete next.uneven[slider.id];
+      else next.uneven[slider.id] = by;
     }
   }
+  // What was sculpted on the last one was made for that one.
+  if (whole) next.sculpt = null;
+  else if (part === 'face' || part === 'body') next.sculpt = blendSculpts(kit, recipe.sculpt, null, 1, part);
   if (whole || part === 'face') {
     next.details[oneOf(HEAD_SHAPES[kind])] = share(between(0, 0.7) * strength);
     // Folds beside the mouth and bags under the eyes come with the years.

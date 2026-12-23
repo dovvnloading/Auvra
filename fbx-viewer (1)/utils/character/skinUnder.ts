@@ -13,6 +13,9 @@ export interface SkinPoint {
   place: Vector;
   /** On the body as it is shown, in the kit's decimetres. */
   at: Vector;
+  /** The vertices it is between, and how much of each. */
+  face: readonly [number, number, number];
+  shares: Vector;
 }
 
 export interface SeenSkin {
@@ -118,6 +121,6 @@ export class SkinUnder {
     const { shares } = found;
     const face = faces[found.triangle];
     const mixed = (places: ArrayLike<number>): Vector => [0, 1, 2].map((axis) => face.reduce((sum, vertex, corner) => sum + places[vertex * 3 + axis] * shares[corner], 0)) as Vector;
-    return { place: mixed(base), at: mixed(shown) };
+    return { place: mixed(base), at: mixed(shown), face, shares };
   }
 }

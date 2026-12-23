@@ -440,7 +440,7 @@ export interface CharacterGlbOptions {
 export const buildCharacterGlb = async (kit: CharacterKit, recipe: CharacterRecipe, options: CharacterGlbOptions): Promise<ArrayBuffer> => {
   const { urlOf } = options;
   const shaper = new BodyShaper(kit);
-  shaper.shape(recipe.macros, recipe.details, recipe.piercings);
+  shaper.shape(recipe.macros, recipe.details, recipe.piercings, recipe);
   const positions = new Float32Array(shaper.positions);
   const items = wornItems(kit, recipe, positions, await tailoredFor(kit, recipe, positions));
   const fitted = items.map((item) => fitItem(item, positions));

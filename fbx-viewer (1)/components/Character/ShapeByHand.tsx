@@ -13,17 +13,19 @@ export interface HandAt { slider: KitSlider; x: number; y: number }
 export interface ShapeByHandProps {
   figure: CharacterFigure;
   pulls: BodyPulls;
-  /** The details as they are now, read as a pull begins. */
-  details: () => BodyDetails;
+  /** The details as they are now on the side taken hold of (1 for the character's left, -1 for the right, 0 in the middle), read as a pull begins. */
+  details: (side: Side) => BodyDetails;
   /** True while a part of the body is held. */
   holding: React.MutableRefObject<boolean>;
   onStart: () => void;
-  onShape: (details: BodyDetails) => void;
+  onShape: (details: BodyDetails, side: Side) => void;
   onEnd: () => void;
   /** A part was clicked and not pulled: the slider most about it. */
   onPick: (slider: KitSlider) => void;
   onHand: (at: HandAt | null) => void;
 }
+
+export type Side = -1 | 0 | 1;
 
 /** How far the pointer goes, in pixels, before a press is a pull and not a click. */
 const PULL_STARTS = 4;
@@ -31,7 +33,7 @@ const PULL_STARTS = 4;
 interface Controls { enabled: boolean; mouseButtons: { LEFT?: number; MIDDLE?: number; RIGHT?: number } }
 
 /** A pull under way. */
-interface Pulling { hold: Hold; pointerId: number; x: number; y: number; plane: THREE.Plane; place: THREE.Vector3; axes: ViewAxes; start: BodyDetails; begun: boolean }
+interface Pulling { hold: Hold; pointerId: number; x: number; y: number; plane: THREE.Plane; place: THREE.Vector3; axes: ViewAxes; side: Side; start: BodyDetails; begun: boolean }
 
 /**
  * Lets the pointer take hold of the character and pull it into shape. The part under the pointer lights up, dragging
@@ -111,7 +113,7 @@ export const ShapeByHand: React.FC<ShapeByHandProps> = (props) => {
       const now = ray.ray.intersectPlane(pulling.plane, new THREE.Vector3());
       if (!now) return;
       const by = now.sub(pulling.place).divideScalar(KIT_METRES).toArray() as unknown as Vector;
-      latest.current.onShape(pullTo(pulling.hold, pulling.start, by, pulling.axes));
+      latest.current.onShape(pullTo(pulling.hold, pulling.start, by, pulling.axes), pulling.side);
     };
     // The pointer can report far more often than the character can be reshaped: the newest place each frame is enough.
     const onFrame = () => {
@@ -136,6 +138,9 @@ export const ShapeByHand: React.FC<ShapeByHandProps> = (props) => {
       element.style.cursor = 'grabbing';
       const [right, up, back] = [0, 1, 2].map((column) => new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld, column).normalize());
       const into = back.clone().negate();
+      const { vertices, weights } = touched.point;
+      const across = vertices.reduce((sum, vertex, at) => sum + figure.kit.basePositions[vertex * 3] * weights[at], 0);
+      const side = Math.abs(across) < 0.04 ? 0 : across > 0 ? 1 : -1;
       pulling = {
         hold: touched.hold,
         pointerId: event.pointerId,
@@ -144,7 +149,8 @@ export const ShapeByHand: React.FC<ShapeByHandProps> = (props) => {
         plane: new THREE.Plane().setFromNormalAndCoplanarPoint(back, touched.place),
         place: touched.place.clone(),
         axes: { right: right.toArray(), up: up.toArray(), into: into.toArray() },
-        start: latest.current.details(),
+        side,
+        start: latest.current.details(side),
         begun: false,
       };
     };

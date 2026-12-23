@@ -1,7 +1,8 @@
-import type { CharacterKit, KitItem, KitSlider } from './kit';
+import type { CharacterKit, KitItem, KitSlider, SparseShape } from './kit';
 import { madeShape, speechMix, type Ancestry } from './faceShapes';
 import { faceShape, keepTongueIn } from './mouth';
 import { NO_PIERCINGS, type Piercings } from './piercings';
+import { addSculpt, unpackSculpt } from './sculpt';
 import { stretchKey, stretchLobes } from './stretchedLobes';
 
 /**
@@ -44,6 +45,18 @@ export const DEFAULT_MACROS: Readonly<BodyMacros> = {
 
 /** Detail slider values by slider id, -1 to 1; a one-way slider runs 0 to 1. Missing means 0. */
 export type BodyDetails = Readonly<Record<string, number>>;
+
+/** How far the two sides of a body are from alike, by slider id: so much is added to the slider's value on the character's left and taken off it on the right. */
+export type Uneven = Readonly<Record<string, number>>;
+export const NO_UNEVEN: Uneven = {};
+
+/** What a character's shape is made of beyond its settings alike for both sides. */
+export interface OwnShape {
+  uneven: Uneven;
+  /** What has been sculpted by hand (sculpt.ts). */
+  sculpt: string | null;
+}
+export const NO_OWN_SHAPE: OwnShape = { uneven: NO_UNEVEN, sculpt: null };
 
 /** Ages at the four stored ages, in years: a baby, a child, a young adult and an old one. */
 const AGE_STOPS = [0, 0.1875, 0.5, 1] as const;
@@ -163,6 +176,79 @@ export const detailShapeWeights = (kit: CharacterKit, details: BodyDetails): Map
   return weights;
 };
 
+/** A slider's values on the character's left and right. */
+export const sidesOf = (slider: KitSlider, details: BodyDetails, uneven: Uneven): [left: number, right: number] => {
+  const [value, by, least] = [details[slider.id] ?? 0, uneven[slider.id] ?? 0, isOneWay(slider) ? 0 : -1];
+  return [value + by, value - by].map((side) => Math.min(1, Math.max(least, side))) as [number, number];
+};
+
+/** The setting of a slider, and how uneven it is, for a value on each side. */
+export const fromSides = (left: number, right: number): { value: number; by: number } => {
+  const tidy = (value: number) => Math.round(value * 1e4) / 1e4;
+  return { value: tidy((left + right) / 2), by: tidy((left - right) / 2) };
+};
+
+/** Skin this near the middle of the body, in decimetres, is of both sides. */
+const MIDDLE = 0.03;
+/** A shape that moves the middle of the body farther than this cannot be of one side alone: it would tear the two apart. */
+const MOST_AT_MIDDLE = 0.12;
+
+/** For each slider, how far from the middle its two sides go over into each other; null for one whose sides are always alike. */
+const seams = new WeakMap<CharacterKit, Map<string, number | null>>();
+const seamOf = (kit: CharacterKit, slider: KitSlider): number | null => {
+  if (slider.left) return 0;
+  let known = seams.get(kit);
+  if (!known) seams.set(kit, known = new Map());
+  let seam = known.get(slider.id);
+  if (seam === undefined) {
+    let [across, along] = [0, 0];
+    for (const index of [slider.more, slider.less]) {
+      if (index === undefined) continue;
+      const { vertices, offsets } = kit.shape(index);
+      vertices.forEach((vertex, at) => {
+        if (vertex >= kit.bodyVertexCount || Math.abs(kit.basePositions[vertex * 3]) > MIDDLE) return;
+        across = Math.max(across, Math.abs(offsets[at * 3]));
+        along = Math.max(along, Math.hypot(offsets[at * 3 + 1], offsets[at * 3 + 2]));
+      });
+    }
+    // What moves the middle to one side is of neither.
+    seam = slider.group === 'asym' || across > MIDDLE || along > MOST_AT_MIDDLE ? null : Math.max(0.08, along * 2.5);
+    known.set(slider.id, seam);
+  }
+  return seam;
+};
+
+/** Whether a slider can be set differently on the left and the right. */
+export const canDiffer = (kit: CharacterKit, slider: KitSlider): boolean => seamOf(kit, slider) !== null;
+
+/** Adds what sliders do on one side more than on the other. */
+export const addUneven = (kit: CharacterKit, details: BodyDetails, uneven: Uneven, out: Float32Array): void => {
+  const places = kit.basePositions;
+  for (const slider of kit.sliders) {
+    if (!uneven[slider.id]) continue;
+    const seam = seamOf(kit, slider);
+    if (seam === null) continue;
+    const sides = sidesOf(slider, details, uneven);
+    const both = Math.min(1, Math.max(isOneWay(slider) ? 0 : -1, details[slider.id] ?? 0));
+    const add = ({ vertices, offsets }: SparseShape, weight: number, side: 1 | -1) => {
+      for (let at = 0; at < vertices.length; at += 1) {
+        const vertex = vertices[at] * 3;
+        const over = seam ? Math.min(1, Math.max(0, 0.5 + (places[vertex] * side) / (2 * seam))) : 1;
+        const by = weight * over * over * (3 - 2 * over);
+        for (let axis = 0; axis < 3; axis += 1) out[vertex + axis] += offsets[at * 3 + axis] * by;
+      }
+    };
+    sides.forEach((value, at) => {
+      const ends = slider.left ? [slider.left, slider.right!][at] : slider;
+      // In place of what the setting for both sides has done there.
+      for (const [setting, sign] of [[value, 1], [both, -1]]) {
+        const index = setting < 0 ? ends.less : ends.more;
+        if (setting && index !== undefined) add(kit.shape(index), Math.abs(setting) * sign, at ? -1 : 1);
+      }
+    });
+  }
+};
+
 /** Adds `weights` of their shapes into `out` (three numbers per kit vertex). */
 export const addShapes = (kit: CharacterKit, weights: ReadonlyMap<number, number>, out: Float32Array): Float32Array => {
   for (const [index, weight] of weights) {
@@ -200,7 +286,12 @@ export class BodyShaper {
   private readonly detailOffsets: Float32Array;
   private macros: BodyMacros | null = null;
   private details: BodyDetails | null = null;
+  private uneven: Uneven = NO_UNEVEN;
   private stretched = '';
+  /** What has been sculpted, as the recipe has it and as it is while it is being worked on. */
+  private sculpt: string | null = null;
+  private offsets: Float32Array | null = null;
+  private live = false;
   private readonly kit: CharacterKit;
 
   constructor(kit: CharacterKit) {
@@ -211,12 +302,17 @@ export class BodyShaper {
   }
 
   /** Shapes the body for these settings, its lobes stretched round what is worn in them; returns whether anything moved. */
-  shape(macros: BodyMacros, details: BodyDetails, worn: Piercings = NO_PIERCINGS): boolean {
+  shape(macros: BodyMacros, details: BodyDetails, worn: Piercings = NO_PIERCINGS, { uneven, sculpt }: OwnShape = NO_OWN_SHAPE): boolean {
     const macrosChanged = !sameMacros(this.macros, macros);
-    const detailsChanged = !sameDetails(this.details, details);
+    const detailsChanged = !sameDetails(this.details, details) || !sameDetails(this.uneven, uneven);
     const stretched = stretchKey(worn);
-    if (!macrosChanged && !detailsChanged && stretched === this.stretched) return false;
+    if (!macrosChanged && !detailsChanged && stretched === this.stretched && sculpt === this.sculpt && !this.live) return false;
     this.stretched = stretched;
+    if (sculpt !== this.sculpt || this.live) {
+      this.offsets = sculpt ? unpackSculpt(sculpt, this.kit.bodyVertexCount) : null;
+      this.sculpt = sculpt;
+      this.live = false;
+    }
     if (macrosChanged) {
       this.macroOffsets.fill(0);
       addShapes(this.kit, macroShapeWeights(this.kit, macros), this.macroOffsets);
@@ -225,14 +321,29 @@ export class BodyShaper {
     if (detailsChanged) {
       this.detailOffsets.fill(0);
       addShapes(this.kit, detailShapeWeights(this.kit, details), this.detailOffsets);
+      addUneven(this.kit, details, uneven, this.detailOffsets);
       this.details = { ...details };
+      this.uneven = { ...uneven };
     }
+    this.put(macros, worn);
+    return true;
+  }
+
+  /** Puts a sculpture being worked on in place of the one it was last shaped with. */
+  sculptLive(offsets: Float32Array, worn: Piercings): void {
+    if (!this.macros) return;
+    this.offsets = offsets;
+    this.live = true;
+    this.put(this.macros, worn);
+  }
+
+  private put(macros: BodyMacros, worn: Piercings): void {
     const base = this.kit.basePositions;
     for (let at = 0; at < base.length; at += 1) this.positions[at] = base[at] + this.macroOffsets[at] + this.detailOffsets[at];
+    if (this.offsets) addSculpt(this.kit, this.offsets, this.positions);
     for (const [id, amount] of RESTING_LIPS) addExpression(this.kit, macros, this.positions, id, amount, this.positions);
     keepTongueIn(this.kit, this.positions);
     stretchLobes(this.kit, worn, this.positions);
-    return true;
   }
 }
 

@@ -2,6 +2,7 @@ import type { BodyMacros } from './body';
 import type { CharacterKit, KitSlider } from './kit';
 import type { MakeupColours, SkinDetails } from './detail';
 import type { CharacterRecipe } from './recipe';
+import { blendSculpts } from './sculpt';
 import { TEETH_AMOUNTS } from './teeth';
 
 /** What of a person is blended into another: everything, or the face or the body alone. */
@@ -35,7 +36,7 @@ const mixedColour = (a: string, b: string, share: number): string => {
  */
 export const blendRecipes = (kit: CharacterKit, from: CharacterRecipe, to: CharacterRecipe, share: number, part: BlendPart): CharacterRecipe => {
   if (share <= 0) return from;
-  const next: CharacterRecipe = { ...from, macros: { ...from.macros }, details: { ...from.details } };
+  const next: CharacterRecipe = { ...from, macros: { ...from.macros }, details: { ...from.details }, uneven: { ...from.uneven } };
   // Ancestry counts by its shares of the whole, so both sides are brought to the same whole first.
   const whole = ({ macros }: CharacterRecipe) => macros.african + macros.asian + macros.caucasian || 1;
   const wholes = [whole(from), whole(to)];
@@ -45,10 +46,13 @@ export const blendRecipes = (kit: CharacterKit, from: CharacterRecipe, to: Chara
   }
   for (const slider of kit.sliders) {
     if (part !== 'person' && isFaceSlider(slider) !== (part === 'face')) continue;
-    const value = Math.round(between(from.details[slider.id] ?? 0, to.details[slider.id] ?? 0, share) * 1000) / 1000;
-    if (value) next.details[slider.id] = value;
-    else delete next.details[slider.id];
+    for (const key of ['details', 'uneven'] as const) {
+      const value = Math.round(between(from[key][slider.id] ?? 0, to[key][slider.id] ?? 0, share) * 1000) / 1000;
+      if (value) next[key][slider.id] = value;
+      else delete next[key][slider.id];
+    }
   }
+  next.sculpt = blendSculpts(kit, from.sculpt, to.sculpt, share, part);
   const over = share >= 0.5;
   // What is on the skin is on all of it, face and body alike.
   if (over && part === 'person') next.marks = to.marks;
