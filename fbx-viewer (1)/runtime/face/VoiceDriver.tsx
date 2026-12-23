@@ -73,7 +73,8 @@ export const VoiceDriver: React.FC<{ objects: readonly LevelObject[] }> = ({ obj
                 loading.then((buffer) => {
                     if (over) return;
                     sound.setBuffer(buffer);
-                    sound.onEnded = () => { sound.isPlaying = false; stop(); };
+                    const ended = sound.onEnded;
+                    sound.onEnded = () => { ended.call(sound); stop(); };
                     if (lips) stops.push(speak(objectId, mouthOfPlaying(sound)));
                     sound.play();
                 }).catch((error: unknown) => {

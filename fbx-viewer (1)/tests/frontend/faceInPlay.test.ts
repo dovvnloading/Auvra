@@ -128,7 +128,7 @@ describe('a face in play', () => {
 
   it('is set by a component whose own settings it reads back', () => {
     const defaults = Object.fromEntries(FACE_COMPONENT.props.map(({ key, default: value }) => [key, value]));
-    const read = (props: Record<string, unknown>) => readFaceSettings({ id: 'f', type: 'face', enabled: true, props });
+    const read = (props: Record<string, unknown>) => readFaceSettings({ props });
     expect(read(defaults)).toEqual(read({}));
     expect(defaults).toEqual(FACE_DEFAULTS);
     expect(read({ mood: 'peckish', eyes: 'sideways', speech: 'loud' })).toEqual(read({}));
