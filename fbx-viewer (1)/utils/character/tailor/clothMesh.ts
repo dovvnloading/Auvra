@@ -274,8 +274,9 @@ export class ClothMesh {
       const turns = around[goes].some((at) => {
         const corners = [triangles[at], triangles[at + 1], triangles[at + 2]];
         if (corners.includes(stays)) return false;
-        const before = this.facing(...corners.map((vertex) => this.place(vertex)) as [number[], number[], number[]]);
-        const after = this.facing(...corners.map((vertex) => (vertex === goes ? to : this.place(vertex))) as [number[], number[], number[]]);
+        const [a, b, c] = corners.map((vertex) => this.place(vertex));
+        const [toA, toB, toC] = corners.map((vertex) => (vertex === goes ? to : this.place(vertex)));
+        const [before, after] = [this.facing(a, b, c), this.facing(toA, toB, toC)];
         // Which way a speck of a triangle faces says nothing.
         if (Math.hypot(...before) < 0.12 * shortest * shortest) return false;
         return before[0] * after[0] + before[1] * after[1] + before[2] * after[2] < 0.35 * Math.hypot(...before) * Math.hypot(...after);

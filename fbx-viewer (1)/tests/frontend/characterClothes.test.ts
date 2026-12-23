@@ -13,6 +13,7 @@ import { tucked } from '../../utils/character/tailor/layers';
 import { openShop, type TailorOrder } from '../../utils/character/tailor/shop';
 import { cutGarment } from '../../utils/character/tailor/tailor';
 import { NO_WARDROBE, changedWardrobe, freshPiece, readWardrobe, separatesOf, wearsTailored } from '../../utils/character/tailor/wardrobe';
+import { clothesOver } from '../../utils/character/worn';
 
 const dataFile = (name: string) => readFileSync(resolve(__dirname, '../../data/character', name));
 
@@ -48,6 +49,14 @@ describe('separate clothes', () => {
   it('is sewn in its own colour unless its thread has one', () => {
     expect(freshPiece('tee', {}, { colour: '#27406b' }).look.thread).toBe('#27406b');
     expect(freshPiece('jeans', {}, { colour: '#1d1f24' }).look.thread).toBe(freshPiece('jeans').look.thread);
+  });
+
+  it('tells which of them is over a piercing', () => {
+    const bare = { ...startingRecipe('male'), outfit: null };
+    const dressed = { ...bare, clothes: { ...NO_WARDROBE, top: freshPiece('hoodie') } };
+    expect(clothesOver(kit, dressed, 'navel')).toBe('Hoodie');
+    expect(clothesOver(kit, dressed, 'lobe-l')).toBeNull();
+    expect(clothesOver(kit, { ...bare, clothes: { ...NO_WARDROBE, top: freshPiece('tee', { length: 0, fit: 0 }) } }, 'navel')).toBeNull();
   });
 
   it('takes a whole outfit apart when one part of it is changed', () => {

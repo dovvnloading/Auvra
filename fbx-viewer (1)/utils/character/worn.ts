@@ -46,7 +46,7 @@ export const clothesOver = (kit: CharacterKit, recipe: CharacterRecipe, id: Pier
   for (const slot of TAILORED_SLOTS) {
     const piece = recipe.clothes[slot];
     const garment = piece && tailoredNamed(piece.garment);
-    if (garment && isOver(kit, garment.making(piece.shape, piece.look.fabric), skin.on.vertices, skin.on.weights)) return garment.label;
+    if (garment && isOver(kit, garment.making(piece.shape, piece.look.fabric), skin.on.vertices, skin.on.shares)) return garment.label;
   }
   return null;
 };
