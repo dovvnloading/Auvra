@@ -14,6 +14,7 @@ import { wornItemIds, type CharacterRecipe } from './recipe';
 import { TAILORED_SLOTS, tailoredNamed } from './tailor/garments';
 import type { TailorsWork } from './tailor/shop';
 import { isOver } from './tailor/tailor';
+import { overHair, underHat } from './underHat';
 
 /** The add-ons a character wears, with teeth of its own, what was made to measure for it, what is in its hair, its glasses and buckle and what it is pierced with, on a body whose kit vertices are at `positions`. */
 export const wornItems = (kit: CharacterKit, recipe: CharacterRecipe, positions: Float32Array, work: TailorsWork | null = null): KitItem[] => {
@@ -27,7 +28,14 @@ export const wornItems = (kit: CharacterKit, recipe: CharacterRecipe, positions:
     items.push(...work.made.filter(({ tailored }) => tailored && recipe.clothes[tailored.slot]));
   }
   const at = items.findIndex(({ kind }) => kind === 'hair');
-  if (at >= 0) items[at] = laidOver(kit, recipe.fantasy.ears.long > 0 ? hairOffEars(kit, items[at]) : items[at], items, positions);
+  if (at >= 0) {
+    items[at] = laidOver(kit, recipe.fantasy.ears.long > 0 ? hairOffEars(kit, items[at]) : items[at], items, positions);
+    const hat = items.findIndex(({ slot }) => slot === 'hat');
+    if (hat >= 0) {
+      items[hat] = overHair(kit, items[hat]);
+      items[at] = underHat(kit, items[at], items[hat]);
+    }
+  }
   const hair = items[at];
   const beads = hair?.grown && takesBeads(hair.id) ? beadsIn(kit, hair, recipe.hairBeads) : null;
   if (beads) items.push(beads);

@@ -47,26 +47,31 @@ const picked = <T extends Float32Array | Uint32Array>(from: T, entries: readonly
   entries.forEach((entry, at) => into.set(from.subarray(entry * wide, entry * wide + wide), at * wide));
   return into;
 };
-/** What keeps vertices off the skin, for those of them there still are: `sources` are their numbers as they were. */
-const clearOf = (pairs: KitClearance | null, sources: readonly number[]): KitClearance | null => {
+/** What keeps vertices off the skin, for those of them there still are: `sources` are their numbers as they were, less than 0 for those that nothing is to keep off it. */
+export const clearOf = (pairs: KitClearance | null, sources: readonly number[]): KitClearance | null => {
   if (!pairs) return null;
   const { entries, vertices } = stillThere(pairs.vertices, sources);
   return { vertices, corners: picked(pairs.corners, entries, 3), weights: picked(pairs.weights, entries, 3), gaps: picked(pairs.gaps, entries, 1) };
 };
-const followersOf = (followers: KitFollowers, sources: readonly number[]): KitFollowers => {
+/** What goes along with the ears, `moved` saying how far each vertex is from the one it was. */
+const followersOf = (followers: KitFollowers, sources: readonly number[], moved: readonly Vector[]): KitFollowers => {
   const { entries, vertices } = stillThere(followers.vertices, sources);
-  return { vertices, points: picked(followers.points, entries, 1), shares: picked(followers.shares, entries, 1), gaps: picked(followers.gaps, entries, 2) };
+  const gaps = picked(followers.gaps, entries, 2).map((gap, at) => gap + moved[vertices[at >> 1]][1 + (at % 2)]);
+  return { vertices, points: picked(followers.points, entries, 1), shares: picked(followers.shares, entries, 1), gaps };
 };
 
 const cutAcross = (item: KitItem, positions: Float32Array, at: number, share: number): KitItem => {
-  const { surface } = item;
   const heights = Float32Array.from({ length: item.vertexCount }, (_, vertex) => positions[vertex * 3 + 1]).sort();
   const ends = heights[Math.floor(heights.length * 0.01)];
   const level = ends + (at - ends) * share + SHEET_ABOVE;
   /** How far above the cut a place is. */
   const above = ([x, y, z]: Vector): number => y - level - UNEVEN * 2 * (noiseAt([x * 3.1, 4.2, z * 3.1], 31) - 0.5);
-  const over = Float32Array.from({ length: item.vertexCount }, (_, vertex) => above(readAt(positions, vertex * 3)));
+  return cutWhere(item, positions, Float32Array.from({ length: item.vertexCount }, (_, vertex) => above(readAt(positions, vertex * 3))), true);
+};
 
+/** The part of some sheets of hair at `positions` that is `over` 0, cut exactly where that is 0. Locks go on past such a cut if it `ends` the hair. */
+export const cutWhere = (item: KitItem, positions: Float32Array, over: Float32Array, ends: boolean): KitItem => {
+  const { surface } = item;
   // The vertices there are to be: each a stored one, or one moved up from a stored one to where the cut goes through.
   const sources: number[] = [];
   const places: (Vector | null)[] = [];
@@ -127,19 +132,22 @@ const cutAcross = (item: KitItem, positions: Float32Array, at: number, share: nu
   const anchorWeights = new Float32Array(vertexCount * 3);
   const anchorOffsets = new Float32Array(vertexCount * 3);
   const cut = new Uint8Array(vertexCount);
+  const moved = sources.map((source, vertex): Vector => {
+    const place = places[vertex];
+    return place ? minus(place, readAt(positions, source * 3)) : [0, 0, 0];
+  });
   sources.forEach((source, vertex) => {
     anchorVertices.set(item.anchorVertices.subarray(source * 3, source * 3 + 3), vertex * 3);
     anchorWeights.set(item.anchorWeights.subarray(source * 3, source * 3 + 3), vertex * 3);
-    const place = places[vertex];
-    const moved = place ? minus(place, readAt(positions, source * 3)) : [0, 0, 0];
-    for (let axis = 0; axis < 3; axis += 1) anchorOffsets[vertex * 3 + axis] = item.anchorOffsets[source * 3 + axis] + moved[axis];
-    if (place) cut[vertex] = 1;
+    for (let axis = 0; axis < 3; axis += 1) anchorOffsets[vertex * 3 + axis] = item.anchorOffsets[source * 3 + axis] + moved[vertex][axis];
+    cut[vertex] = places[vertex] ? Number(ends) : item.cut?.[source] ?? 0;
   });
   return {
-    ...item, vertexCount, anchorVertices, anchorWeights, anchorOffsets, cut,
+    ...item, vertexCount, anchorVertices, anchorWeights, anchorOffsets, ...(ends || item.cut ? { cut } : {}),
     surface: { corners: Uint16Array.from(corners), uvs: Float32Array.from(uvs), triangles: Uint16Array.from(triangles) },
-    offSkin: clearOf(item.offSkin, sources),
-    ...(item.besideEars ? { besideEars: followersOf(item.besideEars, sources) } : {}),
+    // Skin that is near where a vertex was may be far from where it is now.
+    offSkin: clearOf(item.offSkin, ends ? sources : sources.map((source, vertex) => (places[vertex] ? -1 : source))),
+    ...(item.besideEars ? { besideEars: followersOf(item.besideEars, sources, moved) } : {}),
   };
 };
 

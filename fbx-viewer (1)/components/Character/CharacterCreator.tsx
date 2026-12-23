@@ -2,12 +2,13 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useScene } from '../../context/SceneContext';
 import type { LoadedModelData } from '../../types';
 import { appConfirm } from '../../utils/appDialogs';
-import { buildCharacterGlb, isCharacterModel, recipeOfModel } from '../../utils/character/characterGlb';
+import { buildCharacterModel, buildOfModel, isCharacterModel, recipeOfModel } from '../../utils/character/characterGlb';
 import { EXPRESSIONS, type FaceMix } from '../../utils/character/expressions';
 import { CharacterFigure } from '../../utils/character/figure';
 import type { GrownSetting } from '../../utils/character/grownParts';
 import type { CharacterKit, KitSlider } from '../../utils/character/kit';
 import { loadCharacterKit, textureUrl } from '../../utils/character/loadKit';
+import { USUAL_BUILD, presetOf, sameBuild, type ModelBuild } from '../../utils/character/modelBuild';
 import { spotOf, twinOf, type PiercingId } from '../../utils/character/piercings';
 import type { Movement } from '../../utils/character/movements';
 import { movementOfTake } from '../../utils/character/takes';
@@ -18,7 +19,8 @@ import { BodyPulls } from '../../utils/character/shaping';
 import type { ToothId } from '../../utils/character/teeth';
 import { editorSession } from '../../utils/editorSession';
 import { isEditableTarget, useEditorHistory } from '../../utils/history';
-import { CrossIcon, DiceIcon, EyeOffIcon, FrameIcon, GridIcon, HairIcon, HandIcon, PersonIcon, RedoIcon, RotateIcon, ShirtIcon, TargetIcon, UndoIcon, UserPlusIcon, WarningIcon } from '../UI/Icons';
+import { download } from '../../texturing/zip';
+import { ChevronUpIcon, CrossIcon, DiceIcon, DownloadIcon, EyeIcon, EyeOffIcon, FrameIcon, GridIcon, HairIcon, HandIcon, PersonIcon, RedoIcon, RotateIcon, ShirtIcon, TargetIcon, UndoIcon, UserPlusIcon, WarningIcon } from '../UI/Icons';
 import { Button, IconButton, PanelEdge, PanelTitle, Popover, Segmented, Spinner, TextInput, usePanelWidth } from '../UI/kit';
 import type { StageLighting } from '../Tools/Retexture/RetextureStage';
 import { CharacterSettings, type SettingsPage, type ShapeSide } from './CharacterSettings';
@@ -27,6 +29,7 @@ import { DentalSettings } from './DentalSettings';
 import { MOUTH_POSES, type MouthPose } from './mouthPoses';
 import { PeopleSettings, rollAgain } from './PeopleSettings';
 import { PiercingSettings } from './PiercingSettings';
+import { MadeBar, PRESET_LABELS, QualitySettings } from './QualitySettings';
 import { RoleBar } from './RoleBar';
 import { FantasySettings } from './FantasySettings';
 import { SculptSettings, useSculptBrush } from './SculptSettings';
@@ -34,6 +37,7 @@ import { SkinSettings } from './SkinSettings';
 import { StageBoundary } from './StageBoundary';
 import { groupOfSliders, partOfSlider } from './sliderWords';
 import type { PickHow } from './ToothChart';
+import { useMadeModel } from './useMadeModel';
 import { useSkinWork } from './useSkinWork';
 import { useTakes } from './useTakes';
 
@@ -94,11 +98,13 @@ const shownName = (model: LoadedModelData): string => (model.name.toLowerCase().
 /** The character being made. */
 interface Draft {
   recipe: CharacterRecipe;
+  /** How its model is made. */
+  build: ModelBuild;
   /** The model it is, or null for a character not in the project yet. */
   modelId: string | null;
   name: string;
   /** As it was last saved or opened, to tell what has changed since; null if it has nothing to go back to. */
-  saved: { recipe: CharacterRecipe; name: string } | null;
+  saved: { recipe: CharacterRecipe; build: ModelBuild; name: string } | null;
   /** Which sitting this is: a new one for each character opened or begun, whose changes can be undone. */
   sitting: number;
 }
@@ -138,7 +144,7 @@ const freeName = (models: readonly LoadedModelData[]): string => {
 const newDraft = (body: 'female' | 'male', models: readonly LoadedModelData[]): Draft => {
   const recipe = startingRecipe(body);
   const name = freeName(models);
-  return { recipe, modelId: null, name, saved: { recipe, name }, sitting: nextSitting() };
+  return { recipe, build: USUAL_BUILD, modelId: null, name, saved: { recipe, build: USUAL_BUILD, name }, sitting: nextSitting() };
 };
 
 /** Starts a new character from a woman, a man, or someone at random. */
@@ -412,7 +418,7 @@ export const CharacterCreator: React.FC = () => {
     if (draft.modelId && !model && !isLoading && !saving) setDraft((current) => (current.modelId === draft.modelId ? { ...current, modelId: null, saved: null } : current));
   }, [draft.modelId, isLoading, model, saving]);
 
-  const dirty = !draft.saved || draft.name !== draft.saved.name || !sameRecipe(draft.recipe, draft.saved.recipe);
+  const dirty = !draft.saved || draft.name !== draft.saved.name || !sameRecipe(draft.recipe, draft.saved.recipe) || !sameBuild(draft.build, draft.saved.build);
 
   const leaveDraft = async (): Promise<boolean> => !dirty || appConfirm(
     draft.modelId ? 'Leave this character without saving?' : 'Leave this new character without adding it?',
@@ -427,7 +433,7 @@ export const CharacterCreator: React.FC = () => {
     if (body !== 'random') setDraft(begun);
     else {
       const recipe = rollAgain(kit, begun.recipe, 'person');
-      setDraft({ ...begun, recipe, saved: { recipe, name: begun.name } });
+      setDraft({ ...begun, recipe, saved: { ...begun.saved!, recipe } });
     }
   };
 
@@ -441,19 +447,51 @@ export const CharacterCreator: React.FC = () => {
     }
     setMessage(null);
     setMovement([]);
-    setDraft({ recipe, modelId: character.id, name: shownName(character), saved: { recipe, name: shownName(character) }, sitting: nextSitting() });
+    const build = buildOfModel(character.object);
+    setDraft({ recipe, build, modelId: character.id, name: shownName(character), saved: { recipe, build, name: shownName(character) }, sitting: nextSitting() });
   };
 
   // A new character's model, once its import has put it in the project.
-  const [adopting, setAdopting] = useState<{ fileName: string; before: ReadonlySet<string>; recipe: CharacterRecipe; name: string } | null>(null);
+  const [adopting, setAdopting] = useState<{ fileName: string; before: ReadonlySet<string>; recipe: CharacterRecipe; build: ModelBuild; name: string } | null>(null);
   useEffect(() => {
     if (!adopting) return;
     const added = models.find((candidate) => candidate.name === adopting.fileName && !adopting.before.has(candidate.id));
     if (added) {
-      setDraft((current) => ({ ...current, modelId: added.id, saved: { recipe: adopting.recipe, name: adopting.name } }));
+      setDraft((current) => ({ ...current, modelId: added.id, saved: { recipe: adopting.recipe, build: adopting.build, name: adopting.name } }));
     }
     setAdopting(null);
   }, [adopting, models]);
+
+  // The model as it will be saved, made to be looked at in the character's place, until something of the character is changed.
+  const [shownMade, setShownMade] = useState<CharacterRecipe | null>(null);
+  const lookingAtMade = shownMade === draft.recipe;
+  // Undoing that change does not bring the model back.
+  useEffect(() => { if (!lookingAtMade) setShownMade(null); }, [lookingAtMade]);
+  const [madeLines, setMadeLines] = useState(false);
+  const { made, making, problem: madeProblem } = useMadeModel(kit, draft.recipe, draft.build, lookingAtMade);
+  const [qualityOpen, setQualityOpen] = useState(false);
+  const qualityButton = useRef<HTMLButtonElement>(null);
+  const [distance, setDistance] = useState(false);
+  /** The model's file, the one looked at if it is that. */
+  const makeFile = async (characterKit: CharacterKit, withDistance = false): Promise<ArrayBuffer> => (
+    made && !withDistance && made.recipe === draft.recipe && sameBuild(made.build, draft.build)
+      ? made.glb
+      : (await buildCharacterModel(characterKit, draft.recipe, { urlOf: textureUrl, build: draft.build, distance: withDistance })).glb
+  );
+
+  const [downloading, setDownloading] = useState(false);
+  const downloadModel = async () => {
+    if (!kit || downloading || saving) return;
+    setDownloading(true);
+    setMessage(null);
+    try {
+      download(new Blob([await makeFile(kit, distance)], { type: 'model/gltf-binary' }), `${cleanName(draft.name) || 'Character'}${FILE_ENDING}`);
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : 'The character could not be made into a file.');
+    } finally {
+      setDownloading(false);
+    }
+  };
 
   const save = async () => {
     if (!kit || saving) return;
@@ -473,11 +511,11 @@ export const CharacterCreator: React.FC = () => {
       return;
     }
     // What is saved is the character as it is now, whatever changes while it is being made.
-    const { recipe, modelId } = draft;
+    const { recipe, build, modelId } = draft;
     setSaving(true);
     setMessage(null);
     try {
-      const glb = await buildCharacterGlb(kit, recipe, { urlOf: textureUrl });
+      const glb = await makeFile(kit);
       if (!editorSession.isSameSession(lease)) throw new Error('Another project was opened while the character was being made, so it was not saved.');
       const file = new File([glb], fileName, { type: 'model/gltf-binary' });
       if (modelId) {
@@ -485,11 +523,11 @@ export const CharacterCreator: React.FC = () => {
         if (!saved) return;
         // Renamed after its new file is in: the reimport keeps the name the model had.
         if (models.find((candidate) => candidate.id === modelId)?.name !== fileName) await updateModel(modelId, { name: fileName });
-        setDraft((current) => (current.modelId === modelId ? { ...current, name, saved: { recipe, name } } : current));
+        setDraft((current) => (current.modelId === modelId ? { ...current, name, saved: { recipe, build, name } } : current));
       } else {
         const before = new Set(models.map((candidate) => candidate.id));
         await importModelWithOptions(file, CHARACTER_IMPORT, 'Character');
-        setAdopting({ fileName, before, recipe, name });
+        setAdopting({ fileName, before, recipe, build, name });
       }
     } catch (error) {
       setMessage(error instanceof Error ? error.message : 'The character could not be saved.');
@@ -521,7 +559,10 @@ export const CharacterCreator: React.FC = () => {
     return () => window.removeEventListener('keydown', onKey);
   }, [frame, page]);
 
-  const status = saving
+  const preset = presetOf(draft.build);
+  const closeQuality = useCallback(() => setQualityOpen(false), []);
+  const changeBuild = (build: ModelBuild) => setDraft((current) => ({ ...current, build }));
+  const status = saving || downloading
     ? 'Making the model'
     : draft.modelId
       ? (dirty ? 'Changes not saved' : 'Saved in the project')
@@ -577,7 +618,8 @@ export const CharacterCreator: React.FC = () => {
                 frameSignal={frameSignal}
                 role={role}
                 partName={partOfSlider}
-                hand={pulls && !moving ? {
+                made={lookingAtMade && made ? { model: made, lines: madeLines } : null}
+                hand={pulls && !moving && !lookingAtMade ? {
                   pulls,
                   // With the sides apart, the one that is pulled is shaped, and its settings are shown.
                   details: (pulled) => {
@@ -598,9 +640,9 @@ export const CharacterCreator: React.FC = () => {
                   onPick: pickPart,
                   onGrown: pickGrown,
                 } : null}
-                teeth={onTeeth ? { over: toothOver, onOver: setToothOver, onPick: (id, add) => pickTeeth([id], add ? 'toggle' : 'only') } : null}
-                piercings={onPiercings ? { worn: draft.recipe.piercings, picked: pickedPlaces, over: placeOver, marks: byHand, onOver: setPlaceOver, onPick: (id, add) => pickPlace(id, add ? 'toggle' : 'only') } : null}
-                marks={onSkin && work.tab !== 'over' ? {
+                teeth={onTeeth && !lookingAtMade ? { over: toothOver, onOver: setToothOver, onPick: (id, add) => pickTeeth([id], add ? 'toggle' : 'only') } : null}
+                piercings={onPiercings && !lookingAtMade ? { worn: draft.recipe.piercings, picked: pickedPlaces, over: placeOver, marks: byHand, onOver: setPlaceOver, onPick: (id, add) => pickPlace(id, add ? 'toggle' : 'only') } : null}
+                marks={onSkin && work.tab !== 'over' && !lookingAtMade ? {
                   tool: work.tab,
                   brush: work.brush,
                   held: work.held,
@@ -614,7 +656,7 @@ export const CharacterCreator: React.FC = () => {
                   onBrush: work.setBrush,
                   onHeld: work.hold,
                 } : null}
-                sculpt={onSculpt ? {
+                sculpt={onSculpt && !lookingAtMade ? {
                   brush: sculptBrush,
                   sculpt: draft.recipe.sculpt,
                   onSculpt: (sculpt) => {
@@ -627,6 +669,19 @@ export const CharacterCreator: React.FC = () => {
                 } : null}
                 closeTo={onSkin && markAt ? markAt : placeAt}
               />
+              {lookingAtMade && (
+                <MadeBar
+                  build={draft.build}
+                  onBuild={changeBuild}
+                  facts={made?.facts ?? null}
+                  making={making}
+                  problem={madeProblem}
+                  lines={madeLines}
+                  onLines={() => setMadeLines((value) => !value)}
+                  onClose={() => setShownMade(null)}
+                />
+              )}
+              {!lookingAtMade && <>
               <div role="toolbar" aria-label="Change the character" className="absolute left-2 top-2 flex items-center gap-0.5 rounded bg-ground/80 p-0.5">
                 {onPiercings && (
                   <>
@@ -692,6 +747,7 @@ export const CharacterCreator: React.FC = () => {
                 lively={lively}
                 onLively={() => setLively((value) => !value)}
               />
+              </>}
               <div role="toolbar" aria-label="View" className="absolute right-2 top-2 flex items-center gap-0.5 rounded bg-ground/80 p-0.5">
                 <Segmented label="Look at" value={view} onChange={setView} options={onPiercings ? PIERCING_VIEWS : onSkin ? SKIN_VIEWS.map((option) => ({ ...option, disabled: option.value === 'close' && !markAt })) : VIEWS} className="!bg-transparent" />
                 <span className="mx-0.5 h-4 w-px bg-line" />
@@ -739,9 +795,22 @@ export const CharacterCreator: React.FC = () => {
               className="!h-7 !w-56"
             />
             <span className="flex min-w-0 flex-1 items-center gap-1.5 truncate text-2xs text-ink-3">
-              {saving && <Spinner className="text-accent" />}
+              {(saving || downloading) && <Spinner className="text-accent" />}
               {status}
             </span>
+            <Button ref={qualityButton} size="lg" aria-expanded={qualityOpen} disabled={!kit || saving} onClick={() => setQualityOpen((value) => !value)}>
+              Quality: {preset ? PRESET_LABELS[preset] : 'My own'}
+              <ChevronUpIcon size={11} />
+            </Button>
+            <Popover anchor={qualityButton} open={qualityOpen} onClose={closeQuality} placement="top-end" width={330} label="Quality of the model">
+              <QualitySettings build={draft.build} onChange={changeBuild} distance={distance} onDistance={setDistance} />
+              <div className="border-t border-line p-2">
+                <Button size="lg" className="w-full justify-center" disabled={lookingAtMade} onClick={() => { setShownMade(draft.recipe); closeQuality(); }} icon={<EyeIcon size={13} />}>
+                  {lookingAtMade ? 'Shown on the stage' : 'See it on the stage'}
+                </Button>
+              </div>
+            </Popover>
+            <Button size="lg" disabled={!kit || saving || downloading} onClick={() => void downloadModel()} icon={<DownloadIcon size={13} />}>Download</Button>
             <Button variant="primary" size="lg" disabled={!kit || saving || (Boolean(draft.modelId) && !dirty)} onClick={() => void save()}>
               {draft.modelId ? 'Save changes' : 'Add to project'}
             </Button>

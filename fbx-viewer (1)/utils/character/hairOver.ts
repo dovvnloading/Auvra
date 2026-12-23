@@ -221,6 +221,15 @@ const layOver = (kit: CharacterKit, hair: KitItem, over: readonly KitItem[], pos
     return [place[0] + (x / far) * by + towardX * as, y, place[2] + (z / far) * by + towardZ * as];
   };
 
+  return movedHair(hair, positions, strands, (place, vertex) => goes(place, lowest[vertex]));
+};
+
+/**
+ * Hair whose places, `strands` on a body at `positions`, go where they are told to: braids, locs and plaits as cords, as
+ * long and as round as they were. `goes` gives back the same place for what stays; of a cord it is asked with its first
+ * vertex, and how thick it is there.
+ */
+export const movedHair = (hair: KitItem, positions: Float32Array, strands: Float32Array, goes: (place: Vector, vertex: number, thick: number) => Vector): KitItem => {
   const scales = offsetScales(hair, positions);
   const anchorOffsets = Float32Array.from(hair.anchorOffsets);
   const normals = hair.grown && Float32Array.from(hair.grown.normals);
@@ -241,7 +250,7 @@ const layOver = (kit: CharacterKit, hair: KitItem, over: readonly KitItem[], pos
       return sum;
     });
     inCords.fill(1, first, first + places.length * sides);
-    const path = centres.map((centre) => goes(centre, lowest[first]));
+    const path = centres.map((centre, ring) => goes(centre, first, Math.hypot(...minus(readAt(strands, (first + ring * sides) * 3), centre))));
     if (path.every((place, ring) => place === centres[ring])) return cord;
     const to = asLong(centres, path);
     const ups = cord.ups.map((up, ring) => {
@@ -257,10 +266,10 @@ const layOver = (kit: CharacterKit, hair: KitItem, over: readonly KitItem[], pos
   for (let vertex = 0; vertex < hair.vertexCount; vertex += 1) {
     if (inCords[vertex]) continue;
     const place = readAt(strands, vertex * 3);
-    const to = goes(place, lowest[vertex]);
+    const to = goes(place, vertex, 0);
     if (to !== place) put(vertex, to);
   }
   if (!moved) return hair;
   const grown: GrownHair | undefined = hair.grown && { ...hair.grown, normals: normals!, cords: cords! };
-  return { ...hair, anchorOffsets, laidFrom: hair, ...(grown ? { grown } : {}) };
+  return { ...hair, anchorOffsets, laidFrom: hair.laidFrom ?? hair, ...(grown ? { grown } : {}) };
 };

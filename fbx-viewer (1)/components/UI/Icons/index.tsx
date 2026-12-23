@@ -271,6 +271,7 @@ export const ScissorsIcon = named('scissors', 'ScissorsIcon');
 export const HammerIcon = named('hammer', 'HammerIcon');
 export const RetextureIcon = named('retexture', 'RetextureIcon');
 export const GridIcon = named('grid', 'GridIcon');
+export const TrianglesIcon = named('triangles', 'TrianglesIcon');
 export const TilesIcon = named('tiles', 'TilesIcon');
 export const LayoutIcon = named('layout', 'LayoutIcon');
 export const PanelIcon = named('panel', 'PanelIcon');
