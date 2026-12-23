@@ -1,14 +1,14 @@
 import React, { useEffect, useState } from 'react';
 import { SearchIcon } from '../UI/Icons';
 import { ColourField } from '../UI/ColourPicker';
-import { Section, TextInput } from '../UI/kit';
-import { DEFAULT_MACROS, ageInYears, ageSetting, isOneWay, type BodyMacros } from '../../utils/character/body';
+import { Section, Segmented, TextInput } from '../UI/kit';
+import { DEFAULT_MACROS, ageInYears, ageSetting, canDiffer, isOneWay, sidesOf, type BodyMacros } from '../../utils/character/body';
 import type { CharacterKit, KitItemKind, KitSlider } from '../../utils/character/kit';
 import { naturalHair } from '../../utils/character/hairDye';
 import { takesBeads } from '../../utils/character/hairBeads';
 import { hairLengths } from '../../utils/character/hairLength';
 import { hairPicture } from '../../utils/character/loadKit';
-import { NATURAL_SWAY, wearing, type CharacterRecipe, type RecipeItemKey } from '../../utils/character/recipe';
+import { NATURAL_SWAY, wearing, withShape, type CharacterRecipe, type RecipeItemKey } from '../../utils/character/recipe';
 import { EYE_COLOURS, irisColours } from '../../utils/character/skin';
 import { swingingHair } from '../../utils/character/softParts';
 import { ItemPicker, SettingGroup, SettingRow, type PickerChoice } from './controls';
@@ -20,7 +20,7 @@ import { FacialHair, FollowingColour, MakeupGroup } from './LookSettings';
 import { DETAIL_GROUPS, SLIDER_ORDER, SLIDER_WORDS, type DetailPage } from './sliderWords';
 import type { TakeWork } from './useTakes';
 
-export type SettingsPage = 'people' | 'body' | 'face' | 'skin' | 'teeth' | 'piercings' | 'hair' | 'clothes';
+export type SettingsPage = 'people' | 'body' | 'face' | 'sculpt' | 'skin' | 'teeth' | 'piercings' | 'hair' | 'clothes';
 
 /** Words for a setting by where it stands: the ends, the middle, and between. */
 type FiveWords = readonly [string, string, string, string, string];
@@ -32,6 +32,14 @@ const PROPORTION_WORDS: FiveWords = ['Far from ideal', 'Less ideal', 'Average', 
 const CUP_WORDS: FiveWords = ['Very small', 'Small', 'Average', 'Large', 'Very large'];
 const SWING_WORDS: FiveWords = ['Stiff', 'Firm', 'Natural', 'Loose', 'Very loose'];
 const FIRMNESS_WORDS: FiveWords = ['Very soft', 'Soft', 'Average', 'Firm', 'Very firm'];
+
+/** Whether shapes are set on both sides of the body alike, or on one. */
+export type ShapeSide = 'both' | 'left' | 'right';
+const SIDES: readonly { value: ShapeSide; label: string; hint: string }[] = [
+  { value: 'both', label: 'Both sides', hint: 'Shapes the left and the right alike' },
+  { value: 'left', label: 'Left', hint: "Shapes the character's own left side alone" },
+  { value: 'right', label: 'Right', hint: "Shapes the character's own right side alone" },
+];
 
 const ANCESTRIES = [
   { key: 'african', label: 'African' },
@@ -55,7 +63,10 @@ export interface CharacterSettingsProps {
   kit: CharacterKit;
   recipe: CharacterRecipe;
   onChange: (recipe: CharacterRecipe) => void;
-  page: Exclude<SettingsPage, 'people' | 'skin' | 'teeth' | 'piercings'>;
+  page: Exclude<SettingsPage, 'people' | 'sculpt' | 'skin' | 'teeth' | 'piercings'>;
+  /** Which side of the body the shape settings are for: the character's own left and right. */
+  side: ShapeSide;
+  onSide: (side: ShapeSide) => void;
   /** A group of shape settings to open and bring into view. */
   reveal: { group: string } | null;
   /** The body's height as made, in centimetres, once known. */
@@ -72,10 +83,10 @@ export interface CharacterSettingsProps {
 }
 
 /** The settings of the character being made, a page at a time. */
-export const CharacterSettings: React.FC<CharacterSettingsProps> = ({ kit, recipe, onChange, page, reveal, heightCm, takes, movement, onMovement, movementAmount, onMovementAmount, onLookAt }) => {
+export const CharacterSettings: React.FC<CharacterSettingsProps> = ({ kit, recipe, onChange, page, side, onSide, reveal, heightCm, takes, movement, onMovement, movementAmount, onMovementAmount, onLookAt }) => {
   const [search, setSearch] = useState('');
   const [, setOpenCount] = useState(openGroups.size);
-  const { macros, details } = recipe;
+  const { macros, details, uneven } = recipe;
 
   useEffect(() => {
     if (!reveal) return;
@@ -87,16 +98,13 @@ export const CharacterSettings: React.FC<CharacterSettingsProps> = ({ kit, recip
   }, [reveal]);
 
   const setMacros = (changes: Partial<BodyMacros>) => onChange({ ...recipe, macros: { ...macros, ...changes } });
-  const setDetail = (id: string, value: number) => {
-    const next = { ...details };
-    if (value) next[id] = value;
-    else delete next[id];
-    onChange({ ...recipe, details: next });
-  };
   const resetDetails = (ids: readonly string[]) => {
-    const next = { ...details };
-    for (const id of ids) delete next[id];
-    onChange({ ...recipe, details: next });
+    const next = { ...recipe, details: { ...details }, uneven: { ...uneven } };
+    for (const id of ids) {
+      delete next.details[id];
+      delete next.uneven[id];
+    }
+    onChange(next);
   };
   const setItem = (key: RecipeItemKey, id: string | null) => onChange(wearing(recipe, key, id));
 
@@ -131,7 +139,7 @@ export const CharacterSettings: React.FC<CharacterSettingsProps> = ({ kit, recip
     const wanted = search.trim().toLowerCase();
     return DETAIL_GROUPS.filter((group) => group.page === detailPage).map((group) => {
       const all = kit.sliders
-        .filter((slider) => group.kitGroups.includes(slider.group))
+        .filter((slider) => group.kitGroups.includes(slider.group) && (side === 'both' || canDiffer(kit, slider)))
         .sort((a, b) => (SLIDER_ORDER.get(a.id) ?? 1e6) - (SLIDER_ORDER.get(b.id) ?? 1e6));
       const shown = wanted && !group.label.toLowerCase().includes(wanted) ? all.filter((slider) => sliderLabel(slider).toLowerCase().includes(wanted)) : all;
       return { group, all, shown };
@@ -142,15 +150,16 @@ export const CharacterSettings: React.FC<CharacterSettingsProps> = ({ kit, recip
     const groups = groupsOf(detailPage);
     return (
       <>
-        <div className="border-b border-line p-2">
-          <div className="relative">
+        <div className="flex items-center gap-2 border-b border-line p-2">
+          <Segmented label="Side" value={side} onChange={onSide} options={SIDES} className="shrink-0" />
+          <div className="relative min-w-0 flex-1">
             <SearchIcon size={12} className="pointer-events-none absolute left-2 top-1/2 -translate-y-1/2 text-ink-3" />
             <TextInput value={search} onChange={(event) => setSearch(event.target.value)} placeholder={detailPage === 'face' ? 'Find a face shape' : 'Find a body shape'} aria-label="Find a shape" className="pl-6" />
           </div>
         </div>
-        {groups.length === 0 && <p className="border-b border-line px-3 py-4 text-center text-2xs text-ink-3">No shape matches.</p>}
+        {groups.length === 0 && <p className="border-b border-line px-3 py-4 text-center text-2xs text-ink-3">{side === 'both' ? 'No shape matches.' : 'No shape with a side of its own matches.'}</p>}
         {groups.map(({ group, all, shown }) => {
-          const changed = all.filter((slider) => details[slider.id]);
+          const changed = all.filter((slider) => details[slider.id] || uneven[slider.id]);
           return (
             <SettingGroup
               key={group.id}
@@ -162,8 +171,11 @@ export const CharacterSettings: React.FC<CharacterSettingsProps> = ({ kit, recip
               onReset={() => resetDetails(changed.map((slider) => slider.id))}
             >
               {shown.map((slider) => {
-                const value = details[slider.id] ?? 0;
+                const sides = sidesOf(slider, details, uneven);
+                const differs = sides[0] !== sides[1];
+                const value = side === 'both' ? details[slider.id] ?? 0 : sides[side === 'left' ? 0 : 1];
                 const label = sliderLabel(slider);
+                const set = (next: number) => onChange(withShape(kit, recipe, slider, next, side));
                 return (
                   <SettingRow
                     key={slider.id}
@@ -171,11 +183,10 @@ export const CharacterSettings: React.FC<CharacterSettingsProps> = ({ kit, recip
                     value={value}
                     min={isOneWay(slider) ? 0 : -1}
                     max={1}
-                    shown={signed(value)}
-                    changed={value !== 0}
-                    onChange={(next) => setDetail(slider.id, next)}
-                    onReset={() => setDetail(slider.id, 0)}
-                    hint={slider.left ? `${label}: both sides alike` : undefined}
+                    shown={side === 'both' && differs ? `Left ${signed(sides[0])}, right ${signed(sides[1])}` : signed(value)}
+                    changed={value !== 0 || differs}
+                    onChange={set}
+                    onReset={() => (side === 'both' ? resetDetails([slider.id]) : set(0))}
                   />
                 );
               })}

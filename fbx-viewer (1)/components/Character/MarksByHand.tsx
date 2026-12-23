@@ -1,11 +1,11 @@
 import React, { useEffect, useRef } from 'react';
-import * as THREE from 'three';
 import { useFrame, useThree } from '@react-three/fiber';
 import type { CharacterFigure } from '../../utils/character/figure';
 import { BRUSH_SIZES, DESIGN_SIZES, MOST_LAYERS, MOST_POINTS, thinnedPoints, tidyPlace, withLayer, withStrokes, type MarkLayer, type Placed, type Stroke, type StrokePoint, type SubstanceId } from '../../utils/character/skinMarks';
 import type { SkinPoint, SkinUnder } from '../../utils/character/skinUnder';
 import type { Vector } from '../../utils/character/vectors';
 import { isEditableTarget } from '../../utils/history';
+import { outline, stageOf, useBrushButtons, type At, type StageControls } from './brushStage';
 
 /** What a brush paints with. */
 export interface Brush { kind: SubstanceId; size: number; soft: number; flow: number; colour: string; rub: boolean; both: boolean }
@@ -30,9 +30,6 @@ export interface MarksByHandProps {
   onAt: (at: { name: string; x: number; y: number } | null) => void;
   overlay: React.RefObject<SVGSVGElement | null>;
 }
-
-interface Controls { enabled: boolean; target: THREE.Vector3; mouseButtons: { LEFT?: number; MIDDLE?: number; RIGHT?: number } }
-interface At { x: number; y: number }
 
 /** A press that moves the pointer no further than this, in pixels, is a click. */
 const CLICK_WITHIN = 4;
@@ -85,21 +82,11 @@ export const MarksByHand: React.FC<MarksByHandProps> = (props) => {
   latest.current = props;
   const gl = useThree((state) => state.gl);
   const events = useThree((state) => state.events);
-  const controls = useThree((state) => state.controls) as unknown as Controls | null;
+  const controls = useThree((state) => state.controls) as unknown as StageControls | null;
   const camera = useThree((state) => state.camera);
   const redraw = useRef<() => void>(() => undefined);
 
-  useEffect(() => {
-    if (!controls) return undefined;
-    // The left button is the brush: the right one turns the view, the middle one moves it, and the wheel zooms.
-    const { MIDDLE, RIGHT } = controls.mouseButtons;
-    controls.mouseButtons.RIGHT = THREE.MOUSE.ROTATE;
-    controls.mouseButtons.MIDDLE = THREE.MOUSE.PAN;
-    return () => {
-      controls.mouseButtons.RIGHT = RIGHT;
-      controls.mouseButtons.MIDDLE = MIDDLE;
-    };
-  }, [controls]);
+  useBrushButtons(controls);
 
   useEffect(() => {
     figure.setFine(true);
@@ -134,16 +121,7 @@ export const MarksByHand: React.FC<MarksByHandProps> = (props) => {
       if (seen?.key !== key) seen = { key, skin: figure.skinUnder(camera, width, height) };
       return seen.skin;
     };
-    const placeOf = (event: { clientX: number; clientY: number }): At => {
-      const { left, top } = element.getBoundingClientRect();
-      return { x: event.clientX - left, y: event.clientY - top };
-    };
-    const onStage = (place: THREE.Vector3): At => {
-      const { width, height } = element.getBoundingClientRect();
-      const at = place.clone().project(camera);
-      return { x: (at.x * 0.5 + 0.5) * width, y: (0.5 - at.y * 0.5) * height };
-    };
-    const outline = (places: readonly At[]): string => (places.length ? `M${places.map(({ x, y }) => `${x.toFixed(1)} ${y.toFixed(1)}`).join('L')}Z` : '');
+    const { placeOf, onStage, turnAbout } = stageOf(element, camera, controls);
 
     const drawRing = () => {
       const { tool: now, brush, held } = latest.current;
@@ -406,10 +384,7 @@ export const MarksByHand: React.FC<MarksByHandProps> = (props) => {
     const onWheel = (event: WheelEvent) => {
       const at = placeOf(event);
       const found = skin().at(at.x, at.y);
-      if (!found || found === 'covered') return;
-      const ahead = camera.getWorldDirection(new THREE.Vector3());
-      const far = figure.whereShown(found.place).sub(camera.position).dot(ahead);
-      if (far > 0) controls.target.copy(camera.position).addScaledVector(ahead, far);
+      if (found && found !== 'covered') turnAbout(figure.whereShown(found.place));
     };
     const onUp = (event: PointerEvent) => letGo(event, false);
     const onCancel = (event: PointerEvent) => letGo(event, true);

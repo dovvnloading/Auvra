@@ -1,10 +1,11 @@
-import { DEFAULT_MACROS, isOneWay, type BodyMacros } from './body';
+import { DEFAULT_MACROS, canDiffer, fromSides, isOneWay, sidesOf, type BodyMacros } from './body';
 import { CLOTH_PARTS, CLOTH_PATTERNS, GARMENTS, PATTERN_SIZES, PLAIN_CLOTH, SLOT_PARTS, isUndyed, type ClothLook, type ClothPart } from './clothLook';
 import { BEARDS, MAKEUP_COLOURS, PLAIN_SKIN, SCARS, type MakeupColours, type SkinDetails } from './detail';
 import { readGlasses, sameGlasses, type Glasses } from './glasses';
 import { NO_BEADS, readBeads, sameBeads, type HairBeads } from './hairBeads';
 import { PLAIN_DYE, readDye, sameDye, type HairDye } from './hairDye';
-import type { CharacterKit, KitItemKind, KitItemSlot } from './kit';
+import type { CharacterKit, KitItemKind, KitItemSlot, KitSlider } from './kit';
+import { readSculpt } from './sculpt';
 import { isEyeColour } from './skin';
 import { NO_MARKS, readMarks, sameMarks, type MarkLayer } from './skinMarks';
 import { NO_WARDROBE, changedWardrobe, freshPiece, isTied, readWardrobe, separatesOf, type Wardrobe } from './tailor/wardrobe';
@@ -22,6 +23,10 @@ export interface CharacterRecipe {
   macros: BodyMacros;
   /** Detail slider values by slider id; a slider left out is at 0. */
   details: Record<string, number>;
+  /** How far the left and the right are from alike, by slider id: so much more on the character's left, and less on the right. */
+  uneven: Record<string, number>;
+  /** What has been sculpted by hand over all that, or null (sculpt.ts). */
+  sculpt: string | null;
   /** 0 the lightest skin, 1 the darkest. */
   skinTone: number;
   /** One of EYE_COLOURS, or any colour as #rrggbb. */
@@ -90,6 +95,42 @@ export const RECIPE_ITEM_KINDS: Readonly<Record<RecipeItemKey, { kind: KitItemKi
 /** Whether one of the kit's outfits has a tie of its own. */
 const hasTie = (outfit: string): boolean => Boolean(GARMENTS[outfit]?.parts.some(({ part }) => part === 'tie'));
 
+/** The recipe with a shape setting at a value, on both sides or on one: `side` is of the character's own left and right. */
+export const withShape = (kit: CharacterKit, recipe: CharacterRecipe, slider: KitSlider, value: number, side: 'both' | 'left' | 'right'): CharacterRecipe => {
+  const { id } = slider;
+  let set = { value, by: recipe.uneven[id] ?? 0 };
+  if (side === 'both' || !canDiffer(kit, slider)) {
+    // What sets the sides apart stays, so neither goes past its end.
+    const room = Math.abs(set.by);
+    set.value = Math.min(1 - room, Math.max((isOneWay(slider) ? 0 : -1) + room, value));
+  } else {
+    const [left, right] = sidesOf(slider, recipe.details, recipe.uneven);
+    set = side === 'left' ? fromSides(value, right) : fromSides(left, value);
+  }
+  const next = { ...recipe, details: { ...recipe.details }, uneven: { ...recipe.uneven } };
+  if (set.value) next.details[id] = set.value;
+  else delete next.details[id];
+  if (set.by) next.uneven[id] = set.by;
+  else delete next.uneven[id];
+  return next;
+};
+
+/** A character's shape settings as they are on one side. */
+export const shapesOn = (kit: CharacterKit, { details, uneven }: CharacterRecipe, side: 'left' | 'right'): Record<string, number> => {
+  const own = { ...details };
+  for (const slider of kit.sliders) if (uneven[slider.id]) own[slider.id] = sidesOf(slider, details, uneven)[side === 'left' ? 0 : 1];
+  return own;
+};
+
+/** The recipe with those of one side's shape settings that `details` changes. */
+export const withShapesOn = (kit: CharacterKit, recipe: CharacterRecipe, details: Readonly<Record<string, number>>, side: 'left' | 'right'): CharacterRecipe => {
+  const now = shapesOn(kit, recipe, side);
+  return kit.sliders.reduce((next, slider) => {
+    const value = details[slider.id] ?? 0;
+    return value === (now[slider.id] ?? 0) ? next : withShape(kit, next, slider, value, side);
+  }, recipe);
+};
+
 /** The recipe wearing something else, or nothing, there. New clothes come in their own colours. */
 export const wearing = (recipe: CharacterRecipe, key: RecipeItemKey, id: string | null): CharacterRecipe => {
   const next = { ...recipe, [key]: id };
@@ -130,6 +171,8 @@ export const startingRecipe = (body: 'female' | 'male'): CharacterRecipe => ({
   details: body === 'female'
     ? { 'eyebrows-angle-down-up': 0.45, 'eyebrows-trans-down-up': 0.35, 'mouth-angles-down-up': 0.35 }
     : { 'eyebrows-angle-down-up': 0.3, 'eyebrows-trans-down-up': 0.3, 'mouth-angles-down-up': 0.2 },
+  uneven: {},
+  sculpt: null,
   skinTone: 0.15,
   eyeColour: 'brown',
   hairColour: body === 'female' ? '#4a3123' : '#2e2119',
@@ -194,9 +237,15 @@ export const readRecipe = (kit: CharacterKit, stored: unknown): CharacterRecipe 
   const macros = Object.fromEntries((Object.keys(DEFAULT_MACROS) as (keyof BodyMacros)[]).map((key) => [key, clamp(storedMacros[key], 0, 1, DEFAULT_MACROS[key])])) as unknown as BodyMacros;
   const details: Record<string, number> = {};
   const storedDetails = (source.details && typeof source.details === 'object' ? source.details : {}) as Record<string, unknown>;
+  const uneven: Record<string, number> = {};
   for (const slider of kit.sliders) {
-    const value = clamp(storedDetails[slider.id], isOneWay(slider) ? 0 : -1, 1, 0);
+    const least = isOneWay(slider) ? 0 : -1;
+    const value = clamp(storedDetails[slider.id], least, 1, 0);
     if (value) details[slider.id] = value;
+    // Neither side goes past the slider's ends.
+    const room = Math.min(1 - value, value - least);
+    const by = clamp(recordOf(source.uneven)[slider.id], -room, room, 0);
+    if (by && canDiffer(kit, slider)) uneven[slider.id] = by;
   }
   const itemOf = (key: RecipeItemKey): string | null => {
     const id = source[key];
@@ -210,6 +259,8 @@ export const readRecipe = (kit: CharacterKit, stored: unknown): CharacterRecipe 
     version: RECIPE_VERSION,
     macros,
     details,
+    uneven,
+    sculpt: readSculpt(kit, source.sculpt),
     skinTone: clamp(source.skinTone, 0, 1, fallback.skinTone),
     eyeColour,
     hairColour: colourOr(source.hairColour, fallback.hairColour),
@@ -253,6 +304,8 @@ const sameCloth = (a: ClothLook = PLAIN_CLOTH, b: ClothLook = PLAIN_CLOTH): bool
 export const changedSettings = (a: CharacterRecipe, b: CharacterRecipe): string[] => [
   ...(Object.keys(DEFAULT_MACROS) as (keyof BodyMacros)[]).filter((key) => a.macros[key] !== b.macros[key]),
   ...[...new Set([...Object.keys(a.details), ...Object.keys(b.details)])].filter((id) => (a.details[id] ?? 0) !== (b.details[id] ?? 0)).sort(),
+  ...[...new Set([...Object.keys(a.uneven), ...Object.keys(b.uneven)])].filter((id) => (a.uneven[id] ?? 0) !== (b.uneven[id] ?? 0)).sort().map((id) => `${id} sides`),
+  ...(a.sculpt === b.sculpt ? [] : ['sculpt']),
   ...(['skinTone', 'eyeColour', 'hairColour', 'hairLength', 'sway', 'beard', 'beardColour', 'beardGrey', 'browColour', ...Object.keys(RECIPE_ITEM_KINDS) as RecipeItemKey[]] as const).filter((key) => a[key] !== b[key]),
   ...(sameDye(a.dye, b.dye) ? [] : ['dye']),
   ...(sameBeads(a.hairBeads, b.hairBeads) ? [] : ['beads']),

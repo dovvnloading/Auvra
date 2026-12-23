@@ -18,7 +18,7 @@ export const clothesKey = ({ clothes, outfit, shoes }: CharacterRecipe): string 
 ]);
 
 /** What is asked of a tailor, as one word. */
-export const orderKey = (recipe: CharacterRecipe): string => `${clothesKey(recipe)} ${JSON.stringify([recipe.macros, Object.entries(recipe.details).sort(([a], [b]) => (a < b ? -1 : 1))])}`;
+export const orderKey = (recipe: CharacterRecipe): string => `${clothesKey(recipe)} ${JSON.stringify([recipe.macros, ...[recipe.details, recipe.uneven].map((values) => Object.entries(values).sort(([a], [b]) => (a < b ? -1 : 1))), recipe.sculpt])}`;
 
 /** What goes on after what: a glove goes under a sleeve, and a jacket over nearly all. */
 const putOnOrder = ({ top, waist, neck, tucked }: CharacterRecipe['clothes']): readonly TailoredSlot[] => {

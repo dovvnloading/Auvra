@@ -634,7 +634,7 @@ export class CharacterFigure {
   onProblem: (why: string) => void = () => undefined;
   /** Counts the times the character was placed again: a view that follows it checks this. */
   revision = 0;
-  private readonly kit: CharacterKit;
+  readonly kit: CharacterKit;
   private readonly shaper: BodyShaper;
   private readonly body: SurfaceGeometry;
   private readonly painter: SkinPainter;
@@ -648,6 +648,8 @@ export class CharacterFigure {
   private patcher: Patcher | null = null;
   /** Marks being made, shown in place of the recipe's. */
   private sketch: readonly MarkLayer[] | null = null;
+  /** A sculpture being made, in place of the recipe's. */
+  private sculpting: Float32Array | null = null;
   /** The skin is about to be marked: its pictures are made as large as that needs beforehand. */
   private fine = false;
   private readonly teeth: Readonly<Record<SkinPicture, THREE.Texture>> = { colour: paintedTexture(true), normal: paintedTexture(false), surface: paintedTexture(false) };
@@ -936,12 +938,39 @@ export class CharacterFigure {
     return [THREE.MathUtils.radToDeg(Math.atan2(way.x, way.z)), THREE.MathUtils.radToDeg(Math.atan2(way.y, Math.hypot(way.x, way.z)))];
   }
 
+  /** The body at rest, as it is shaped now: what a sculpting brush works on. */
+  get rest(): Float32Array {
+    return this.shaper.positions;
+  }
+
+  /** Which way the skin at a place of the body at rest is turned as it stands now: what takes a move there to one on the stage. */
+  turnedAt(face: readonly number[], shares: readonly number[]): THREE.Matrix3 {
+    const carry = this.carryAt({ vertices: [...face], weights: [...shares] });
+    if (!carry) return new THREE.Matrix3();
+    return new THREE.Matrix3().fromArray([[1, 0, 0], [0, 1, 0], [0, 0, 1]].flatMap((way) => carry(way as Vector, () => [0, 0, 0])));
+  }
+
+  /** Shows a sculpture being worked on in place of the recipe's, or with null the recipe's again. Clothes made to measure go with it, and are made anew only for the recipe's. */
+  sketchSculpt(offsets: Float32Array | null): void {
+    if (this.disposed || !this.recipe || (!offsets && !this.sculpting)) return;
+    this.sculpting = offsets;
+    if (!offsets) {
+      this.update(this.recipe);
+      return;
+    }
+    this.shaper.sculptLive(offsets, this.recipe.piercings);
+    this.skeleton = characterSkeleton(this.kit, this.shaper.positions);
+    this.place(true, true);
+  }
+
   /** Shows `recipe`, changing only what it changes. */
   update(recipe: CharacterRecipe): void {
     if (this.disposed) return;
     const previous = this.recipe;
     this.recipe = recipe;
-    const reshaped = this.shaper.shape(recipe.macros, recipe.details, recipe.piercings);
+    if (recipe.sculpt !== previous?.sculpt) this.sculpting = null;
+    const reshaped = this.shaper.shape(recipe.macros, recipe.details, recipe.piercings, recipe);
+    if (this.sculpting) this.shaper.sculptLive(this.sculpting, recipe.piercings);
     if (reshaped || !previous) this.skeleton = characterSkeleton(this.kit, this.shaper.positions);
 
     // Add-ons put on and taken off.
@@ -1091,16 +1120,18 @@ export class CharacterFigure {
     return true;
   }
 
-  /** Finds what may be lowest and bends everything; `refit` first places the body and fits every add-on again. */
-  private place(refit: boolean): void {
+  /** Finds what may be lowest and bends everything; `refit` first places the body and fits every add-on again. While it is being sculpted (`live`), what is loose and what it stands on are left for when that is done. */
+  private place(refit: boolean, live = false): void {
     if (refit) {
       this.standing = this.withFace(this.acting.face);
       this.showBody(true);
       for (const part of this.parts.values()) this.placePart(part);
       this.placeWhiskers();
     }
-    this.findSoles();
-    this.loosen();
+    if (!live) {
+      this.findSoles();
+      this.loosen();
+    }
     this.bend();
     this.revision += 1;
     this.changed();
@@ -1569,17 +1600,17 @@ export class CharacterFigure {
     this.showBody(true);
   }
 
-  /** The skin as a camera sees it on a picture of a size, under whatever is worn over it. */
-  skinUnder(camera: THREE.Camera, width: number, height: number): SkinUnder {
+  /** The skin as a camera sees it on a picture of a size, under whatever is worn over it; `through` finds it under clothes too. */
+  skinUnder(camera: THREE.Camera, width: number, height: number, through = false): SkinUnder {
     this.lifted.updateWorldMatrix(true, false);
     camera.updateMatrixWorld();
     const view = new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse).multiply(this.lifted.matrixWorld);
-    const over = [...this.parts.values()].filter(({ item, mesh }) => mesh.visible && (item.kind === 'clothes' || item.kind === 'jewellery' || item.kind === 'eyes'));
+    const over = [...this.parts.values()].filter(({ item, mesh }) => mesh.visible && (item.kind === 'eyes' || (!through && (item.kind === 'clothes' || item.kind === 'jewellery'))));
     return new SkinUnder({
       base: this.kit.basePositions,
       shown: this.shown,
       faces: reachOf(this.kit).faces,
-      hidden: this.hidden,
+      hidden: through ? null : this.hidden,
       over: over.map((part) => ({ positions: this.seen(part), triangles: Uint32Array.from(part.item.surface.triangles, (corner) => part.item.surface.corners[corner]) })),
       view: view.elements,
       width,

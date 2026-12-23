@@ -13,6 +13,7 @@ import type { Vector } from '../../utils/character/vectors';
 import { TEETH } from '../../utils/character/teeth';
 import { MarksByHand, MarksOverlay, type MarksByHandProps } from './MarksByHand';
 import { PiercingsByHand, type PiercingsByHandProps } from './PiercingsByHand';
+import { SculptByHand, type SculptByHandProps } from './SculptByHand';
 import { ShapeByHand, type ShapeByHandProps } from './ShapeByHand';
 import { StageActor, type Role } from './StageActor';
 import { TeethByHand, type TeethByHandProps } from './TeethByHand';
@@ -172,7 +173,7 @@ type Controls = THREE.EventDispatcher<{ start: object }> & { target: THREE.Vecto
  * Moves the camera to frame the view asked for, on a new view and whenever `frameSignal` changes, and
  * keeps what it looks at in sight as the character changes shape, at the angle and distance it was left.
  */
-const CameraRig: React.FC<{ figure: CharacterFigure; view: CharacterView; closeTo: CloseUp; frameSignal: number; holding: React.MutableRefObject<boolean> }> = ({ figure, view, closeTo, frameSignal, holding }) => {
+const CameraRig: React.FC<{ figure: CharacterFigure; view: CharacterView; closeTo: CloseUp; frameSignal: number; holding: React.MutableRefObject<boolean>; stays: boolean }> = ({ figure, view, closeTo, frameSignal, holding, stays }) => {
   const camera = useThree((state) => state.camera) as THREE.PerspectiveCamera;
   const controls = useThree((state) => state.controls) as unknown as Controls | null;
   const invalidate = useThree((state) => state.invalidate);
@@ -218,8 +219,8 @@ const CameraRig: React.FC<{ figure: CharacterFigure; view: CharacterView; closeT
     if (figure.revision !== seen.current) {
       seen.current = figure.revision;
       const next = focusOf(figure, viewNow.current, closeNow.current);
-      // While a part of the body is held the view stays put, or what is held would slip from under the pointer.
-      if (focus.current && !holding.current) {
+      // While a part of the body is held the view stays put, or what is held would slip from under the pointer; and between strokes of a brush too (`stays`).
+      if (focus.current && !holding.current && !stays) {
         const shift = next.clone().sub(focus.current);
         if (goal.current) {
           goal.current.target.add(shift);
@@ -291,6 +292,8 @@ export interface CharacterStageProps {
   piercings: Omit<PiercingsByHandProps, 'figure' | 'onAt'> | null;
   /** Painting on the skin and putting designs on it, while that is what the pointer does. */
   marks: Omit<MarksByHandProps, 'figure' | 'onAt' | 'overlay'> | null;
+  /** Sculpting, while that is what the pointer does. */
+  sculpt: Omit<SculptByHandProps, 'figure' | 'holding' | 'overlay'> | null;
   /** The place the close view is on. */
   closeTo: CloseUp;
   /** The name of the part of the body a slider shapes. */
@@ -298,8 +301,10 @@ export interface CharacterStageProps {
 }
 
 /** The character on a lit stage with a floor. */
-export const CharacterStage: React.FC<CharacterStageProps> = ({ figure, view, lighting, floor, turntable, frameSignal, role, hand, teeth, piercings, marks, closeTo, partName }) => {
+export const CharacterStage: React.FC<CharacterStageProps> = ({ figure, view, lighting, floor, turntable, frameSignal, role, hand, teeth, piercings, marks, sculpt, closeTo, partName }) => {
   const rig = PORTRAIT[lighting];
+  // A brush is worked with from as near as need be.
+  const near = marks || sculpt ? 'close' : view;
   const holding = useRef(false);
   const label = useRef<HTMLDivElement>(null);
   const overlay = useRef<SVGSVGElement>(null);
@@ -343,14 +348,15 @@ export const CharacterStage: React.FC<CharacterStageProps> = ({ figure, view, li
           </>
         )}
 
-        <OrbitControls makeDefault enableDamping autoRotate={turntable} autoRotateSpeed={1.1} zoomToCursor={marks !== null} minDistance={NEAREST[marks ? 'close' : view]} maxDistance={40} minPolarAngle={0} maxPolarAngle={LOWEST[marks ? 'close' : view]} />
-        <CameraRig figure={figure} view={view} closeTo={closeTo} frameSignal={frameSignal} holding={holding} />
+        <OrbitControls makeDefault enableDamping autoRotate={turntable} autoRotateSpeed={1.1} zoomToCursor={marks !== null || sculpt !== null} minDistance={NEAREST[near]} maxDistance={40} minPolarAngle={0} maxPolarAngle={LOWEST[near]} />
+        <CameraRig figure={figure} view={view} closeTo={closeTo} frameSignal={frameSignal} holding={holding} stays={sculpt !== null} />
         <DrawOnChange figure={figure} lighting={lighting} floor={floor} turntable={turntable} />
         <StageActor figure={figure} holding={holding} floor={lines} lines={STAGE_UNIT / 3} {...role} />
         {hand && <ShapeByHand {...hand} figure={figure} holding={holding} onHand={(at) => nameBeside(at && { ...at, name: partName(at.slider) })} />}
         {teeth && <TeethByHand {...teeth} figure={figure} onAt={(at) => nameBeside(at && { ...at, name: TEETH.find(({ id }) => id === at.id)!.label })} />}
         {piercings && <PiercingsByHand {...piercings} figure={figure} onAt={(at) => nameBeside(at && { ...at, name: spotOf(at.id)!.label })} />}
         {marks && <MarksByHand {...marks} figure={figure} onAt={nameBeside} overlay={overlay} />}
+        {sculpt && <SculptByHand {...sculpt} figure={figure} holding={holding} overlay={overlay} />}
       </AuvraCanvas>
       <MarksOverlay ref={overlay} />
       <div ref={label} aria-hidden style={{ opacity: 0 }} className="pointer-events-none absolute left-0 top-0 whitespace-nowrap rounded bg-ground/90 px-1.5 py-0.5 text-2xs text-ink" />

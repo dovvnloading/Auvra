@@ -12,7 +12,7 @@ import type { Movement } from '../../utils/character/movements';
 import { movementOfTake } from '../../utils/character/takes';
 import { POSES, type Pose } from '../../utils/character/pose';
 import type { RollPart } from '../../utils/character/random';
-import { changedSettings, sameRecipe, startingRecipe, type CharacterRecipe } from '../../utils/character/recipe';
+import { changedSettings, sameRecipe, shapesOn, startingRecipe, withShapesOn, type CharacterRecipe } from '../../utils/character/recipe';
 import { BodyPulls } from '../../utils/character/shaping';
 import type { ToothId } from '../../utils/character/teeth';
 import { editorSession } from '../../utils/editorSession';
@@ -20,13 +20,14 @@ import { isEditableTarget, useEditorHistory } from '../../utils/history';
 import { CrossIcon, DiceIcon, EyeOffIcon, FrameIcon, GridIcon, HairIcon, HandIcon, PersonIcon, RedoIcon, RotateIcon, ShirtIcon, TargetIcon, UndoIcon, UserPlusIcon, WarningIcon } from '../UI/Icons';
 import { Button, IconButton, PanelEdge, PanelTitle, Popover, Segmented, Spinner, TextInput, usePanelWidth } from '../UI/kit';
 import type { StageLighting } from '../Tools/Retexture/RetextureStage';
-import { CharacterSettings, type SettingsPage } from './CharacterSettings';
+import { CharacterSettings, type SettingsPage, type ShapeSide } from './CharacterSettings';
 import { CharacterStage, type CharacterView, type CloseUp } from './CharacterStage';
 import { DentalSettings } from './DentalSettings';
 import { MOUTH_POSES, type MouthPose } from './mouthPoses';
 import { PeopleSettings, rollAgain } from './PeopleSettings';
 import { PiercingSettings } from './PiercingSettings';
 import { RoleBar } from './RoleBar';
+import { SculptSettings, useSculptBrush } from './SculptSettings';
 import { SkinSettings } from './SkinSettings';
 import { StageBoundary } from './StageBoundary';
 import { groupOfSliders, partOfSlider } from './sliderWords';
@@ -38,6 +39,7 @@ const PAGES: readonly { value: SettingsPage; label: string; hint: string }[] = [
   { value: 'people', label: 'People', hint: 'Ready-made and random people, and blending one into another' },
   { value: 'body', label: 'Body', hint: 'Build, age, height, ancestry and body shape' },
   { value: 'face', label: 'Face', hint: 'Eyes, brows, lashes, make-up, face shape, speech and the movements of the face' },
+  { value: 'sculpt', label: 'Sculpt', hint: 'A brush to pull, swell, crease and smooth the face and body by hand' },
   { value: 'skin', label: 'Skin', hint: 'Tattoos, paint, scars, bruises, blood and dirt, and the skin all over' },
   { value: 'teeth', label: 'Dentistry', hint: 'Teeth: colour, crookedness, caps, fillings, stones, braces and missing ones' },
   { value: 'piercings', label: 'Piercings', hint: 'Rings, studs and stones in the ears, face and body, and the holes they leave' },
@@ -60,10 +62,10 @@ const LIGHTING_OPTIONS: readonly { value: StageLighting; label: string; hint: st
 ];
 
 /** Each page's view: the face for what is on the head, the mouth for the teeth, close up for piercings, the whole body for the rest. */
-const PAGE_VIEW: Record<SettingsPage, CharacterView> = { people: 'face', body: 'body', face: 'face', skin: 'body', teeth: 'mouth', piercings: 'close', hair: 'face', clothes: 'body' };
+const PAGE_VIEW: Record<SettingsPage, CharacterView> = { people: 'face', body: 'body', face: 'face', sculpt: 'face', skin: 'body', teeth: 'mouth', piercings: 'close', hair: 'face', clothes: 'body' };
 
-/** What the dice makes anew on each page. */
-const PAGE_ROLL: Record<SettingsPage, { part: RollPart; label: string }> = {
+/** What the dice makes anew on each page; sculpting is all by hand. */
+const PAGE_ROLL: Partial<Record<SettingsPage, { part: RollPart; label: string }>> = {
   people: { part: 'person', label: 'Someone new at random' },
   body: { part: 'body', label: 'A new body at random' },
   face: { part: 'face', label: 'A new face at random' },
@@ -162,7 +164,7 @@ const NewCharacter: React.FC<{ onStart: (body: 'female' | 'male' | 'random') => 
 export const CharacterCreator: React.FC = () => {
   const { models, isLoading, importModelWithOptions, reimportModel, updateModel } = useScene();
   const left = usePanelWidth('character.list', 216, 170, 360);
-  const right = usePanelWidth('character.settings', 456, 452, 580);
+  const right = usePanelWidth('character.settings', 512, 508, 620);
 
   const [kit, setKit] = useState<CharacterKit | null>(null);
   const [kitProblem, setKitProblem] = useState<string | null>(null);
@@ -222,13 +224,15 @@ export const CharacterCreator: React.FC = () => {
   const onTeeth = page === 'teeth';
   const onPiercings = page === 'piercings';
   const onSkin = page === 'skin';
-  const shaping = byHand && !onTeeth && !onPiercings && !onSkin;
+  const onSculpt = page === 'sculpt';
+  const shaping = byHand && !onTeeth && !onPiercings && !onSkin && !onSculpt;
   const pulls = useMemo(() => (kit && shaping ? new BodyPulls(kit) : null), [kit, shaping]);
   const [handHint, setHandHint] = useState(!handUsed);
   const noteHandUsed = () => {
     handUsed = true;
     setHandHint(false);
   };
+  const [side, setSide] = useState<ShapeSide>('both');
   /** The settings group to show, asked for by clicking a part of the body. */
   const [reveal, setReveal] = useState<{ group: string } | null>(null);
   const pickPart = (slider: KitSlider) => {
@@ -308,6 +312,11 @@ export const CharacterCreator: React.FC = () => {
   };
   const [skinUsed, setSkinUsed] = useState(false);
 
+  const [sculptBrush, setSculptBrush] = useSculptBrush();
+  const [sculptUsed, setSculptUsed] = useState(false);
+  /** Clothes and hair can be hidden for work on the skin, or on what is under it. */
+  const canBare = onSkin || onSculpt;
+
   const roll = (part: RollPart) => {
     if (kit) changeRecipe(rollAgain(kit, draft.recipe, part));
   };
@@ -336,8 +345,8 @@ export const CharacterCreator: React.FC = () => {
     };
   }, [kit]);
   useEffect(() => {
-    figure?.setAside({ hair: (onPiercings && hairAside) || (onSkin && hairAsideForSkin), clothes: onSkin && clothesAside });
-  }, [clothesAside, figure, hairAside, hairAsideForSkin, onPiercings, onSkin]);
+    figure?.setAside({ hair: (onPiercings && hairAside) || (canBare && hairAsideForSkin), clothes: canBare && clothesAside });
+  }, [canBare, clothesAside, figure, hairAside, hairAsideForSkin, onPiercings]);
   const [heightCm, setHeightCm] = useState<number | null>(null);
   useEffect(() => {
     if (!figure) return;
@@ -356,7 +365,7 @@ export const CharacterCreator: React.FC = () => {
   const [pose, setPose] = useState(POSES[0]);
   // It keeps moving but for work that needs it to hold still, where it goes back to its pose.
   const [moves, setMoves] = useState<Movement | null>(null);
-  const heldStill = onTeeth || onPiercings || (onSkin && work.tab !== 'over');
+  const heldStill = onTeeth || onPiercings || onSculpt || (onSkin && work.tab !== 'over');
   const takes = useTakes();
   const { stop: stopTake } = takes;
   useEffect(() => { if (heldStill || page !== 'face') stopTake(); }, [heldStill, page, stopTake]);
@@ -492,9 +501,9 @@ export const CharacterCreator: React.FC = () => {
       if (isEditableTarget(event.target) || event.ctrlKey || event.metaKey || event.altKey) return;
       if (event.key.toLowerCase() === 'f') frame();
       else if (event.key.toLowerCase() === 't') setTurntable((value) => !value);
-      else if (event.key.toLowerCase() === 'h' && page !== 'skin') toggleShapingNow.current();
+      else if (event.key.toLowerCase() === 'h' && page !== 'skin' && page !== 'sculpt') toggleShapingNow.current();
       else if (event.key.toLowerCase() === 'l') setLively((value) => !value);
-      else if (event.key.toLowerCase() === 'r') rollNow.current(PAGE_ROLL[page].part);
+      else if (event.key.toLowerCase() === 'r' && PAGE_ROLL[page]) rollNow.current(PAGE_ROLL[page].part);
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
@@ -558,13 +567,21 @@ export const CharacterCreator: React.FC = () => {
                 partName={partOfSlider}
                 hand={pulls && !moving ? {
                   pulls,
-                  details: () => draft.recipe.details,
+                  // With the sides apart, the one that is pulled is shaped, and its settings are shown.
+                  details: (pulled) => {
+                    if (side === 'both' || !pulled) return draft.recipe.details;
+                    setSide(pulled > 0 ? 'left' : 'right');
+                    return shapesOn(kit!, draft.recipe, pulled > 0 ? 'left' : 'right');
+                  },
                   onStart: () => {
                     noteHandUsed();
                     history.record();
                     lastChange.current = null;
                   },
-                  onShape: (details) => setDraft((current) => ({ ...current, recipe: { ...current.recipe, details } })),
+                  onShape: (details, pulled) => setDraft((current) => ({
+                    ...current,
+                    recipe: side === 'both' || !pulled ? { ...current.recipe, details } : withShapesOn(kit!, current.recipe, details, pulled > 0 ? 'left' : 'right'),
+                  })),
                   onEnd: () => undefined,
                   onPick: pickPart,
                 } : null}
@@ -584,6 +601,17 @@ export const CharacterCreator: React.FC = () => {
                   onBrush: work.setBrush,
                   onHeld: work.hold,
                 } : null}
+                sculpt={onSculpt ? {
+                  brush: sculptBrush,
+                  sculpt: draft.recipe.sculpt,
+                  onSculpt: (sculpt) => {
+                    setSculptUsed(true);
+                    // Each stroke is a step of its own to undo.
+                    lastChange.current = null;
+                    changeRecipe({ ...draft.recipe, sculpt }, 'sculpt stroke');
+                  },
+                  onBrush: setSculptBrush,
+                } : null}
                 closeTo={onSkin && markAt ? markAt : placeAt}
               />
               <div role="toolbar" aria-label="Change the character" className="absolute left-2 top-2 flex items-center gap-0.5 rounded bg-ground/80 p-0.5">
@@ -594,14 +622,14 @@ export const CharacterCreator: React.FC = () => {
                     <span className="mx-0.5 h-4 w-px bg-line" />
                   </>
                 )}
-                {onSkin && (
+                {canBare && (
                   <>
                     <IconButton label="Hide the clothes while you work here" active={clothesAside} onClick={() => setClothesAside((value) => !value)}><ShirtIcon size={14} /></IconButton>
                     <IconButton label="Hide hair and hat while you work here" active={hairAsideForSkin} onClick={() => setHairAsideForSkin((value) => !value)}><HairIcon size={14} /></IconButton>
                     <span className="mx-0.5 h-4 w-px bg-line" />
                   </>
                 )}
-                {!onTeeth && !onPiercings && !onSkin && (
+                {!onTeeth && !onPiercings && !canBare && (
                   <>
                     <IconButton label="Shape by hand: pull a part of the character, or click it for its settings" shortcut="H" active={shapes} onClick={toggleShaping}><HandIcon size={14} /></IconButton>
                     <span className="mx-0.5 h-4 w-px bg-line" />
@@ -617,7 +645,12 @@ export const CharacterCreator: React.FC = () => {
                     : work.held ? 'Click on the skin to put it there. Esc lets go of it.' : 'Pick a design, then click where it goes. Drag one to move it, and its corner to turn and size it.'}
                 </p>
               )}
-              {byHand && !moving && handHint && !onTeeth && !onSkin && (
+              {onSculpt && !sculptUsed && (
+                <p className="pointer-events-none absolute bottom-12 left-1/2 -translate-x-1/2 whitespace-nowrap rounded bg-ground/80 px-2.5 py-1 text-2xs text-ink-2">
+                  Sculpt with the left button, also through clothes and hair. Turn the view with the right one. Shift smooths.
+                </p>
+              )}
+              {byHand && !moving && handHint && !onTeeth && !canBare && (
                 <p className="pointer-events-none absolute bottom-12 left-1/2 -translate-x-1/2 whitespace-nowrap rounded bg-ground/80 px-2.5 py-1 text-2xs text-ink-2">
                   {onPiercings ? 'Click a mark on the character to choose where to pierce. Drag to turn the view.' : 'Pull any part of the character to shape it, or click it for its settings. Drag beside it to turn the view.'}
                 </p>
@@ -707,7 +740,7 @@ export const CharacterCreator: React.FC = () => {
       <aside style={{ width: right.width }} className="flex shrink-0 flex-col bg-panel">
         <div className="flex h-8 shrink-0 items-center justify-between border-b border-line px-2">
           <Segmented label="Settings" value={page} onChange={choosePage} options={PAGES} />
-          <IconButton label={PAGE_ROLL[page].label} shortcut="R" disabled={!kit} onClick={() => roll(PAGE_ROLL[page].part)}><DiceIcon size={14} /></IconButton>
+          <IconButton label={PAGE_ROLL[page]?.label ?? 'Nothing to roll here'} shortcut="R" disabled={!kit || !PAGE_ROLL[page]} onClick={() => PAGE_ROLL[page] && roll(PAGE_ROLL[page].part)}><DiceIcon size={14} /></IconButton>
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto">
           {kit && page === 'people' && (
@@ -744,13 +777,18 @@ export const CharacterCreator: React.FC = () => {
           {kit && page === 'skin' && (
             <SkinSettings kit={kit} recipe={draft.recipe} onChange={changeRecipe} work={work} onLook={lookAtMark} />
           )}
-          {kit && page !== 'people' && page !== 'skin' && page !== 'teeth' && page !== 'piercings' && (
+          {kit && page === 'sculpt' && (
+            <SculptSettings kit={kit} recipe={draft.recipe} onChange={changeRecipe} brush={sculptBrush} onBrush={setSculptBrush} />
+          )}
+          {kit && page !== 'people' && page !== 'sculpt' && page !== 'skin' && page !== 'teeth' && page !== 'piercings' && (
             <CharacterSettings
               kit={kit}
               recipe={draft.recipe}
               onChange={changeRecipe}
               reveal={reveal}
               page={page}
+              side={side}
+              onSide={setSide}
               heightCm={heightCm}
               takes={takes}
               movement={movement}
