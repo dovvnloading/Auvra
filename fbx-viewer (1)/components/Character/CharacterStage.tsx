@@ -49,6 +49,8 @@ const LOWEST = { body: Math.PI / 2.02, face: Math.PI / 2.02, mouth: Math.PI * 0.
 
 /** The face view looks this far below the middle of the head, as a share of its size: the neck and shoulders weigh less than hair. */
 const FACE_BELOW = 0.12;
+/** The room a view of the face leaves over the head, against the size of the head; and what more grown there, in metres, frames it anew. */
+const [HAIR_ABOVE, GROWN_ANEW] = [0.25, 0.01];
 
 /** The floor and lights are sized for this: a tall person with room around them. */
 const STAGE_UNIT = 2;
@@ -147,14 +149,17 @@ const goalFor = (figure: CharacterFigure, view: CharacterView, at: CloseUp, fov:
     const distance = (mouth.width * MOUTH_ROOM) / 2 / halfTan / Math.min(1, aspect);
     return { target: mouth.middle, position: mouth.middle.clone().addScaledVector(way, distance) };
   }
+  const over = figure.grownOver();
   if (view !== 'body') {
-    // The head with its hair, and the neck below it.
-    const span = Math.max(headSize, 0.05) * 2.7;
+    // The head with its hair and what else grows on it, and the neck below it.
+    const room = Math.max(0, over - headSize * HAIR_ABOVE);
+    const span = Math.max(headSize, 0.05) * 2.7 + room;
     const distance = span / 2 / halfTan / Math.min(1, aspect);
     const target = head.clone();
-    target.y -= headSize * FACE_BELOW;
+    target.y += room / 2 - headSize * FACE_BELOW;
     return { target, position: target.clone().addScaledVector(VIEW_FROM.face, distance) };
   }
+  box.max.y += over;
   const size = box.getSize(new THREE.Vector3());
   const centre = box.getCenter(new THREE.Vector3());
   const depth = Math.max(size.x, size.z);
@@ -190,10 +195,13 @@ const CameraRig: React.FC<{ figure: CharacterFigure; view: CharacterView; closeT
   closeNow.current = closeTo;
   const shows = view === 'close' ? shownIn(closeTo) : view;
   const framedOnce = useRef(false);
+  /** How far horns and ears stood over the head as it was framed; null once the view was turned by hand. */
+  const framedOver = useRef<number | null>(null);
 
   useEffect(() => {
     if (!controls) return;
     goal.current = goalFor(figure, viewNow.current, closeNow.current, camera.fov, aspectNow.current);
+    framedOver.current = figure.grownOver();
     focus.current = goal.current.target.clone();
     seen.current = figure.revision;
     // The first framing is a cut, not a move from wherever the camera began.
@@ -210,7 +218,7 @@ const CameraRig: React.FC<{ figure: CharacterFigure; view: CharacterView; closeT
   // Taking hold of the view stops a move under way.
   useEffect(() => {
     if (!controls) return undefined;
-    const stop = () => { goal.current = null; };
+    const stop = () => { goal.current = null; framedOver.current = null; };
     controls.addEventListener('start', stop);
     return () => controls.removeEventListener('start', stop);
   }, [controls]);
@@ -233,6 +241,12 @@ const CameraRig: React.FC<{ figure: CharacterFigure; view: CharacterView; closeT
         }
       }
       focus.current = next;
+      // Horns that have just been chosen are to be seen, unless the view is the user's own by now.
+      const over = figure.grownOver();
+      if (framedOver.current !== null && !stays && (viewNow.current === 'face' || viewNow.current === 'body') && Math.abs(over - framedOver.current) > GROWN_ANEW) {
+        framedOver.current = over;
+        goal.current = goalFor(figure, viewNow.current, closeNow.current, camera.fov, aspectNow.current);
+      }
     }
     const wanted = goal.current;
     if (!wanted) return;

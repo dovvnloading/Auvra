@@ -136,25 +136,29 @@ describe('ears drawn out', () => {
 });
 
 describe('what the painter is told', () => {
+  /** A person's skin, with no horns out of it. */
+  const PERSON = { ...NO_FANTASY, roots: [] };
+
   it('numbers the patterns as the shader knows them', () => {
     SKIN_PATTERNS.forEach(({ id }, at) => {
-      expect(fantasyValues({ ...NO_FANTASY, pattern: { ...NO_FANTASY.pattern, kind: id } }).patternForm).toEqual([at + 1, 0.45 * 2]);
+      expect(fantasyValues({ ...PERSON, pattern: { ...PERSON.pattern, kind: id } }).patternForm).toEqual([at + 1, 0.45 * 2]);
     });
-    expect(fantasyValues(NO_FANTASY)).toMatchObject({ dyed: [0, 0, 0, 0], patterned: [0, 0, 0, 0], paler: 0 });
+    expect(fantasyValues(PERSON)).toMatchObject({ dyed: [0, 0, 0, 0], patterned: [0, 0, 0, 0], paler: 0 });
   });
 
   it('paints again only what a change shows on', () => {
-    const striped = { ...NO_FANTASY, pattern: { ...NO_FANTASY.pattern, kind: 'stripes' as const } };
-    const cracked = { ...NO_FANTASY, pattern: { ...NO_FANTASY.pattern, kind: 'cracks' as const } };
-    expect(fantasyReliefKey(striped)).toBe(fantasyReliefKey(NO_FANTASY));
-    expect(fantasyReliefKey(cracked)).not.toBe(fantasyReliefKey(NO_FANTASY));
-    expect(fantasyColourKey(striped)).not.toBe(fantasyColourKey(NO_FANTASY));
-    expect(fantasyColourKey({ ...NO_FANTASY, pattern: { ...NO_FANTASY.pattern, colour: '#ffffff' } })).toBe(fantasyColourKey(NO_FANTASY));
+    const striped = { ...PERSON, pattern: { ...PERSON.pattern, kind: 'stripes' as const } };
+    const cracked = { ...PERSON, pattern: { ...PERSON.pattern, kind: 'cracks' as const } };
+    expect(fantasyReliefKey(striped)).toBe(fantasyReliefKey(PERSON));
+    expect(fantasyReliefKey(cracked)).not.toBe(fantasyReliefKey(PERSON));
+    expect(fantasyReliefKey({ ...PERSON, roots: [{ at: [0.4, 8, 1], way: [0, 1, 0], thick: 0.2 }] })).not.toBe(fantasyReliefKey(PERSON));
+    expect(fantasyColourKey(striped)).not.toBe(fantasyColourKey(PERSON));
+    expect(fantasyColourKey({ ...PERSON, pattern: { ...PERSON.pattern, colour: '#ffffff' } })).toBe(fantasyColourKey(PERSON));
   });
 
   it('knows how dark dyed skin is', () => {
-    expect(dyedTone(0.3, NO_FANTASY)).toBe(0.3);
-    expect(dyedTone(0.1, { ...NO_FANTASY, skin: { colour: '#0a0a12', amount: 1, under: 0 } })).toBeGreaterThan(0.8);
-    expect(dyedTone(0.9, { ...NO_FANTASY, skin: { colour: '#f2f2f2', amount: 1, under: 0 } })).toBeLessThan(0.1);
+    expect(dyedTone(0.3, PERSON)).toBe(0.3);
+    expect(dyedTone(0.1, { ...PERSON, skin: { colour: '#0a0a12', amount: 1, under: 0 } })).toBeGreaterThan(0.8);
+    expect(dyedTone(0.9, { ...PERSON, skin: { colour: '#f2f2f2', amount: 1, under: 0 } })).toBeLessThan(0.1);
   });
 });

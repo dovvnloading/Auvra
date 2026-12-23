@@ -3,11 +3,13 @@ import type { KitItem } from './kit';
 /** How a character's surfaces take the light: the same on the creator's stage and in the model it writes. */
 
 /** How rough each kind of surface is, where the kit does not say. */
-const ROUGHNESS: Readonly<Record<string, number>> = { hair: 0.4, eyebrows: 0.7, eyelashes: 0.6, clothes: 0.85 };
+const ROUGHNESS: Readonly<Record<string, number>> = { hair: 0.4, eyebrows: 0.7, eyelashes: 0.6, clothes: 0.85, fur: 0.68 };
 
 /** Hair on the face is coarser than on the head: it hardly shines. */
 export const BEARD_ROUGHNESS = 0.62;
 export const BEARD_SPECULAR = 0.5;
+/** Fur is finer still, and lies every way: it shines softly, all over. */
+export const FUR_SPECULAR = 0.45;
 
 export const roughnessOf = (item: KitItem): number => (item.kind === 'eyes' ? EYES.roughness : item.material.roughness ?? ROUGHNESS[item.kind] ?? 0.6);
 

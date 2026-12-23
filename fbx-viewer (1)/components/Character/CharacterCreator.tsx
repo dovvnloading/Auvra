@@ -5,6 +5,7 @@ import { appConfirm } from '../../utils/appDialogs';
 import { buildCharacterGlb, isCharacterModel, recipeOfModel } from '../../utils/character/characterGlb';
 import { EXPRESSIONS, type FaceMix } from '../../utils/character/expressions';
 import { CharacterFigure } from '../../utils/character/figure';
+import type { GrownSetting } from '../../utils/character/grownParts';
 import type { CharacterKit, KitSlider } from '../../utils/character/kit';
 import { loadCharacterKit, textureUrl } from '../../utils/character/loadKit';
 import { spotOf, twinOf, type PiercingId } from '../../utils/character/piercings';
@@ -46,7 +47,7 @@ const PAGES: readonly { value: SettingsPage; label: string; hint: string }[] = [
   { value: 'piercings', label: 'Piercings', hint: 'Rings, studs and stones in the ears, face and body, and the holes they leave' },
   { value: 'hair', label: 'Hair', hint: 'Hair style and colour' },
   { value: 'clothes', label: 'Clothes', hint: 'Tops, bottoms and jackets made to fit, shoes, hats and whole outfits' },
-  { value: 'fantasy', label: 'Fantasy', hint: 'Elves, orcs, lizard folk and others: skin of any colour, scales, eyes, ears and fangs' },
+  { value: 'fantasy', label: 'Fantasy', hint: 'Elves, orcs, animal folk and others: skin of any colour, scales, eyes, ears, horns and tails' },
 ];
 
 const VIEWS: readonly { value: CharacterView; label: string; hint: string }[] = [
@@ -245,6 +246,14 @@ export const CharacterCreator: React.FC = () => {
     keptPage = found.page;
     setPage(found.page);
     setReveal({ group: found.id });
+  };
+
+  const [revealGrown, setRevealGrown] = useState<{ of: GrownSetting } | null>(null);
+  const pickGrown = (of: GrownSetting) => {
+    noteHandUsed();
+    keptPage = 'fantasy';
+    setPage('fantasy');
+    setRevealGrown({ of });
   };
 
   // The teeth being worked on, and the one pointed at on the chart or the character.
@@ -587,6 +596,7 @@ export const CharacterCreator: React.FC = () => {
                   })),
                   onEnd: () => undefined,
                   onPick: pickPart,
+                  onGrown: pickGrown,
                 } : null}
                 teeth={onTeeth ? { over: toothOver, onOver: setToothOver, onPick: (id, add) => pickTeeth([id], add ? 'toggle' : 'only') } : null}
                 piercings={onPiercings ? { worn: draft.recipe.piercings, picked: pickedPlaces, over: placeOver, marks: byHand, onOver: setPlaceOver, onPick: (id, add) => pickPlace(id, add ? 'toggle' : 'only') } : null}
@@ -783,7 +793,7 @@ export const CharacterCreator: React.FC = () => {
           {kit && page === 'sculpt' && (
             <SculptSettings kit={kit} recipe={draft.recipe} onChange={changeRecipe} brush={sculptBrush} onBrush={setSculptBrush} />
           )}
-          {kit && page === 'fantasy' && <FantasySettings recipe={draft.recipe} onChange={changeRecipe} />}
+          {kit && page === 'fantasy' && <FantasySettings recipe={draft.recipe} onChange={changeRecipe} reveal={revealGrown} />}
           {kit && page !== 'people' && page !== 'sculpt' && page !== 'skin' && page !== 'teeth' && page !== 'piercings' && page !== 'fantasy' && (
             <CharacterSettings
               kit={kit}

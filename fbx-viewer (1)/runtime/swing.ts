@@ -29,6 +29,18 @@ export interface SwingSolid { bone: string; from: Triple; to: Triple; radius: nu
 export interface LooseBone { at: Triple; turn: Four }
 export interface SwingBone extends LooseBone { name: string }
 
+/** What a chain does by itself: a tail sways, an ear flicks. */
+export interface SwingLife {
+  /** Which way it goes, in the space of what the chain hangs from, and how far each bone turns that way, in radians. */
+  side: Triple;
+  by: number;
+  /** How many seconds it takes there and back, and how many such each bone is behind the one before. */
+  every: number;
+  lag: number;
+  /** It keeps still but for a quick flick now and then: one in each `every`, sooner or later. */
+  flicks?: true;
+}
+
 /** Bones that swing, each hanging from the one before, the first from a bone that does not swing. */
 export interface SwingChain {
   bones: SwingBone[];
@@ -43,6 +55,7 @@ export interface SwingChain {
   air: number;
   /** The solids it may meet, by number, and how near one each of its bones' ends may come to it: no nearer than as made. */
   solids: { solid: number; reach: number[] }[];
+  life?: SwingLife;
 }
 
 export interface SwingRig { version: 1; solids: SwingSolid[]; chains: SwingChain[] }
@@ -95,10 +108,26 @@ interface Link {
   start: THREE.Vector3;
 }
 
-interface Chain extends Pick<LooseChain, 'holder' | 'firm' | 'damp' | 'air' | 'solids'> { links: Link[] }
+interface Chain extends Pick<LooseChain, 'holder' | 'firm' | 'damp' | 'air' | 'solids' | 'life'> { links: Link[] }
+
+/** How long a flick takes and how long what lives takes to begin, in seconds. */
+const FLICK = 0.34;
+const WAKES = 1.5;
+/** How far to its side a chain's bone turns itself, a time after it was put there. `number` tells chains apart. */
+const livelyTurn = ({ by, every, lag, flicks }: SwingLife, time: number, bone: number, number: number): number => {
+  const at = time / every - bone * lag + (flicks ? number * 0.37 : 0);
+  if (!flicks) return by * Math.min(1, time / WAKES) * Math.sin(Math.PI * 2 * at) * (0.7 + 0.3 * Math.sin(Math.PI * 2 * at * 0.23 + 1.7));
+  const turn = Math.floor(at);
+  const chance = Math.abs(Math.sin((turn + 1) * 12.9898 + number * 78.233) * 43758.5453) % 1;
+  const into = ((at - turn - 0.1 - 0.75 * chance) * every) / FLICK;
+  // Some of them are two at once.
+  const twice = chance > 0.6 ? 2 : 1;
+  return into <= 0 || into >= twice ? 0 : by * Math.sin(Math.PI * (into % 1)) ** 2;
+};
 
 const _head = new THREE.Vector3();
 const _want = new THREE.Vector3();
+const _aim = new THREE.Vector3();
 const _way = new THREE.Vector3();
 const _next = new THREE.Vector3();
 const _carried = new THREE.Vector3();
@@ -120,6 +149,9 @@ export class Swing {
   private readonly now: Holder[];
   private readonly before: Holder[];
   private placed = false;
+  /** How long it has swung since it was put where it is, and whether what lives of it does now. */
+  private time = 0;
+  private alive = false;
   /** How fast the fastest of it swings, against what it hangs from. */
   private fastest = 0;
 
@@ -136,11 +168,12 @@ export class Swing {
         lies.push(way.clone().applyQuaternion(whole));
         return { at: new THREE.Vector3(...bone.at), rest, way, length, held: new THREE.Vector3(), place: new THREE.Vector3(), speed: new THREE.Vector3(), pulled: new THREE.Vector3(), turn: new THREE.Quaternion(), local: rest.clone(), start: new THREE.Vector3() };
       });
-      // Along a bone weight only pulls, its own and that of what hangs from it; across it, something holds it.
+      // Along a bone weight only pulls, its own and that of what hangs from it; across it, or where the bone stands on what
+      // is below it, something holds it.
       const weight = new THREE.Vector3();
       for (let index = links.length - 1; index >= 0; index -= 1) {
         weight.add(new THREE.Vector3(...down));
-        const along = weight.dot(lies[index]);
+        const along = Math.max(0, weight.dot(lies[index]));
         links[index].held.copy(weight).addScaledVector(lies[index], -along);
         weight.copy(lies[index]).multiplyScalar(along * HANDED_UP);
       }
@@ -150,9 +183,9 @@ export class Swing {
     [this.last, this.now, this.before] = [0, 1, 2].map(() => Array.from({ length: holders }, newHolder));
   }
 
-  /** Whether any of it is still moving against what it hangs from. */
+  /** Whether any of it is still moving against what it hangs from, or moves by itself. */
   get swings(): boolean {
-    return this.fastest > AT_REST;
+    return this.fastest > AT_REST || (this.alive && this.chains.some(({ life }) => life));
   }
 
   /** How a chain's bone is turned in the space of the one it hangs from, as it swings now. */
@@ -186,6 +219,8 @@ export class Swing {
     }
     this.placed = true;
     this.fastest = 0;
+    this.time = 0;
+    this.alive = false;
   }
 
   /** Lets everything hang where it would come to rest with its holders where they are, without showing how it gets there. */
@@ -197,13 +232,13 @@ export class Swing {
       this.placeSolids();
       this.fastest = 0;
       for (const chain of this.chains) this.step(chain, 1 / 60, null, 9);
-      if (step > 10 && !this.swings) break;
+      if (step > 10 && this.fastest <= AT_REST) break;
     }
     this.fastest = 0;
   }
 
-  /** Moves everything on by `seconds`, its holders having gone to where they are now. */
-  update(seconds: number, holders: readonly Holder[], wind: SwingWind | null = null): void {
+  /** Moves everything on by `seconds`, its holders having gone to where they are now. `alive` is whether tails and ears move by themselves meanwhile. */
+  update(seconds: number, holders: readonly Holder[], wind: SwingWind | null = null, alive = true): void {
     const time = Math.min(LONGEST_FRAME, seconds);
     if (!this.placed || this.chains.some(({ holder }) => this.last[holder].at.distanceTo(holders[holder].at) > PUT_ELSEWHERE + FASTEST * time)) {
       this.reset(holders);
@@ -213,6 +248,7 @@ export class Swing {
     const steps = Math.min(MOST_STEPS, Math.ceil(time / LONGEST_STEP));
     this.copy(this.last, this.before);
     this.fastest = 0;
+    this.alive = alive;
     for (let step = 1; step <= steps; step += 1) {
       const share = step / steps;
       holders.forEach((holder, index) => {
@@ -223,6 +259,7 @@ export class Swing {
       });
       this.placeSolids();
       if (step === steps) this.fastest = 0;
+      if (alive) this.time += time / steps;
       for (const chain of this.chains) this.step(chain, time / steps, wind);
       this.copy(this.now, this.before);
     }
@@ -262,6 +299,11 @@ export class Swing {
       _head.addScaledVector(_way.copy(link.at).applyQuaternion(_parent), scale);
       _stood.multiplyQuaternions(_parent, link.rest);
       _want.copy(link.way).applyQuaternion(_stood);
+      _aim.copy(_want);
+      if (chain.life && this.alive) {
+        const turn = livelyTurn(chain.life, this.time, index, chain.holder + this.chains.indexOf(chain));
+        if (turn) _aim.addScaledVector(_way.set(...chain.life.side).applyQuaternion(holder.turn), Math.tan(turn)).normalize();
+      }
       const { place, speed } = link;
       // How fast it would go if it did not swing at all: as part of what it hangs from.
       _carried.copy(place).sub(before.at).applyQuaternion(_spun).add(holder.at).sub(place).divideScalar(time);
@@ -276,7 +318,7 @@ export class Swing {
       speed.addScaledVector(_way.copy(link.held).applyQuaternion(holder.turn), -GRAVITY * time);
       _next.copy(place).addScaledVector(speed, time);
       // Back towards its shape, and its own length from where it hangs.
-      _way.copy(_head).addScaledVector(_want, length);
+      _way.copy(_head).addScaledVector(_aim, length);
       _next.lerp(_way, pulled);
       _pull.copy(_next);
       this.keepLength(length);
@@ -352,7 +394,8 @@ export const readSwing = (root: THREE.Object3D): SwingRig | null => {
     return chain.bones.every((bone: unknown) => isRecord(bone) && typeof bone.name === 'string' && isTriple(bone.at) && isFour(bone.turn)) && isTriple(chain.end) && isTriple(chain.down)
       && [chain.firm, chain.damp, chain.air].every((value) => isNumber(value) && value >= 0 && value <= 100)
       && chain.solids.every((met: unknown) => isRecord(met) && Number.isInteger(met.solid) && (met.solid as number) >= 0 && (met.solid as number) < solids.length
-        && Array.isArray(met.reach) && met.reach.every(isNumber));
+        && Array.isArray(met.reach) && met.reach.every(isNumber))
+      && (chain.life === undefined || (isRecord(chain.life) && isTriple(chain.life.side) && isNumber(chain.life.by) && Math.abs(chain.life.by) < 1 && isNumber(chain.life.every) && chain.life.every > 0.1 && isNumber(chain.life.lag)));
   });
   return readable && bones > 0 && bones <= MOST_BONES ? (stored as unknown as SwingRig) : null;
 };

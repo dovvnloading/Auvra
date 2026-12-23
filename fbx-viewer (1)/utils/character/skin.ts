@@ -3,6 +3,7 @@ import { scarStrokes } from './detail';
 import { beardLook, hairLook, rootColour } from './hairDye';
 import type { FantasyEyes } from './fantasy';
 import type { FantasySkinLook } from './fantasyShaders';
+import { hornRoots } from './horns';
 import type { CharacterKit } from './kit';
 import { holesInSkin } from './piercedSkin';
 import type { CharacterRecipe } from './recipe';
@@ -129,7 +130,7 @@ export const skinLook = (kit: CharacterKit, recipe: CharacterRecipe, positions: 
   scars: scarStrokes(recipe.scars),
   holes: holesInSkin(kit, recipe.piercings, positions),
   marks: recipe.marks,
-  fantasy: recipe.fantasy,
+  fantasy: { ...recipe.fantasy, roots: hornRoots(recipe.fantasy.horns) },
 });
 
 export const eyeLook = (recipe: CharacterRecipe): EyeLook => {

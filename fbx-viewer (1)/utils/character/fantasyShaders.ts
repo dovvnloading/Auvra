@@ -1,4 +1,5 @@
 import { PUPILS, SKIN_PATTERNS, type Fantasy, type FantasyEyes, type Pupil } from './fantasy';
+import type { HornRoot } from './horns';
 
 /**
  * Skin of any colour, its patterns and its scales, for the skin's shaders (skinShaders.ts), in places on the body as the
@@ -33,7 +34,8 @@ const WHISKERS: readonly (readonly [number, number, number])[] = [[0.2, 6.83, 0.
 const float = (value: number): string => (Number.isInteger(value) ? value.toFixed(1) : String(value));
 
 /** What of a character's fantasy parts shows on its skin. */
-export type FantasySkinLook = Pick<Fantasy, 'skin' | 'pattern' | 'scales'>;
+export interface FantasySkinLook extends Pick<Fantasy, 'skin' | 'pattern' | 'scales'> { /** Where horns come out of the skin. */ roots: readonly HornRoot[] }
+const MOST_ROOTS = 4;
 
 /** Millimetres across a scale at its smallest and largest, on the body; those of the face and hands are finer. */
 const SCALE_SIZES = [3.5, 21] as const;
@@ -41,8 +43,18 @@ const SCALE_SIZES = [3.5, 21] as const;
 const channel = (value: number): number => (value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4);
 const linear = (hex: string): number[] => [1, 3, 5].map((at) => channel(Number.parseInt(hex.slice(at, at + 2), 16) / 255));
 
+const rootValues = (roots: readonly HornRoot[]): Record<string, number | Float32Array> => {
+  const [rootPlaces, rootWays] = [new Float32Array(MOST_ROOTS * 4), new Float32Array(MOST_ROOTS * 4)];
+  roots.slice(0, MOST_ROOTS).forEach(({ at, way, thick }, one) => {
+    rootPlaces.set([...at, thick], one * 4);
+    rootWays.set(way, one * 4);
+  });
+  return { rootPlaces, rootWays, rootCount: Math.min(MOST_ROOTS, roots.length) };
+};
+
 /** The values of FANTASY_SKIN for a look. */
-export const fantasyValues = ({ skin, pattern, scales }: FantasySkinLook): Record<string, number | number[]> => ({
+export const fantasyValues = ({ skin, pattern, scales, roots }: FantasySkinLook): Record<string, number | number[] | Float32Array> => ({
+  ...rootValues(roots),
   dyed: skin.colour ? [...linear(skin.colour), skin.amount] : [0, 0, 0, 0],
   paler: skin.under,
   patterned: pattern.kind ? [...linear(pattern.colour), pattern.amount] : [0, 0, 0, 0],
@@ -52,7 +64,7 @@ export const fantasyValues = ({ skin, pattern, scales }: FantasySkinLook): Recor
 });
 
 /** What of a look raises or smooths the skin, in a word, and all that shows of it. */
-export const fantasyReliefKey = ({ pattern, scales }: FantasySkinLook): string => `${scales.amount ? [scales.amount, scales.size, scales.shine].join() : ''}/${pattern.kind === 'cracks' ? [pattern.size, pattern.amount].join() : ''}`;
+export const fantasyReliefKey = ({ pattern, scales, roots }: FantasySkinLook): string => `${roots.map(({ at, way, thick }) => [...at, ...way, thick].map((value) => value.toFixed(3)).join()).join(';')}/${scales.amount ? [scales.amount, scales.size, scales.shine].join() : ''}/${pattern.kind === 'cracks' ? [pattern.size, pattern.amount].join() : ''}`;
 export const fantasyColourKey = ({ skin, pattern, scales }: FantasySkinLook): string => JSON.stringify([
   skin.colour ? [skin.colour, skin.amount] : 0, skin.under, pattern.kind && pattern.amount ? pattern : 0, scales.amount ? scales : 0,
 ]);
@@ -70,6 +82,24 @@ export const fantasySkin = (eachNeighbour: string): string => /* glsl */ `
 /** The skin's colour in linear light and how much of it, and how much paler it is below. */
 uniform vec4 dyed;
 uniform float paler;
+/** Where horns come out of the left side or the middle, with how thick they are, and which way they go. */
+uniform vec4 rootPlaces[${MOST_ROOTS}];
+uniform vec4 rootWays[${MOST_ROOTS}];
+uniform float rootCount;
+/** How near a place is to where a horn comes out, 0 to 1, and how far that is in turns of the folds about it. */
+vec2 besideHorn(vec3 at) {
+  vec2 found = vec2(0.0);
+  for (int one = 0; one < int(rootCount + 0.5); one++) {
+    vec3 off = at - rootPlaces[one].xyz;
+    float thick = rootPlaces[one].w;
+    // Behind where it starts, from there.
+    float along = max(-0.25 * thick, dot(off, rootWays[one].xyz));
+    float past = length(off - rootWays[one].xyz * along) / thick - 1.0;
+    float here = smoothstep(1.15, 0.0, past + 0.7 * (noise(at * 11.0) - 0.5) + 0.3 * (noise(at * 34.0) - 0.5)) * step(along, 4.0 * thick);
+    if (here > found.x) found = vec2(here, past);
+  }
+  return found;
+}
 /** The pattern: its colour and how strong it is, which of SKIN_PATTERNS it is (from 1) and how large. */
 uniform vec4 patterned;
 uniform vec2 patternForm;

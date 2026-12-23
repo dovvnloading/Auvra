@@ -1,8 +1,10 @@
-import { NO_FANTASY, type Fantasy, type FantasyEars } from './fantasy';
+import { NO_FANTASY, type Fantasy, type FantasyEars, type FantasyHorns, type FantasyTusks } from './fantasy';
 import type { CharacterKit, KitItem, KitSlider, SparseShape } from './kit';
 import { madeShape, speechMix, type Ancestry } from './faceShapes';
 import { faceShape, keepTongueIn } from './mouth';
 import { NO_PIERCINGS, type Piercings } from './piercings';
+import { partLips } from './claws';
+import { hornRootsKey, raiseHornRoots } from './horns';
 import { earsKey, pointEars } from './pointedEars';
 import { addSculpt, unpackSculpt } from './sculpt';
 import { stretchKey, stretchLobes } from './stretchedLobes';
@@ -54,8 +56,8 @@ export const NO_UNEVEN: Uneven = {};
 
 /** What a character's shape is made of beyond its settings alike for both sides. */
 export interface OwnShape {
-  /** Ears drawn out to a point (pointedEars.ts). */
-  fantasy?: Pick<Fantasy, 'ears'>;
+  /** Ears drawn out to a point (pointedEars.ts), skin drawn up round horns (horns.ts) and lips parted round tusks (claws.ts). */
+  fantasy?: Pick<Fantasy, 'ears' | 'horns' | 'tusks'>;
   uneven: Uneven;
   /** What has been sculpted by hand (sculpt.ts). */
   sculpt: string | null;
@@ -293,6 +295,8 @@ export class BodyShaper {
   private uneven: Uneven = NO_UNEVEN;
   private stretched = '';
   private ears: FantasyEars = NO_FANTASY.ears;
+  private horns: FantasyHorns = NO_FANTASY.horns;
+  private tusks: FantasyTusks = NO_FANTASY.tusks;
   /** What has been sculpted, as the recipe has it and as it is while it is being worked on. */
   private sculpt: string | null = null;
   private offsets: Float32Array | null = null;
@@ -311,10 +315,12 @@ export class BodyShaper {
     const macrosChanged = !sameMacros(this.macros, macros);
     const detailsChanged = !sameDetails(this.details, details) || !sameDetails(this.uneven, uneven);
     const stretched = stretchKey(worn);
-    const earsChanged = earsKey(fantasy.ears) !== earsKey(this.ears);
-    if (!macrosChanged && !detailsChanged && !earsChanged && stretched === this.stretched && sculpt === this.sculpt && !this.live) return false;
+    const grownChanged = earsKey(fantasy.ears) !== earsKey(this.ears) || hornRootsKey(fantasy.horns) !== hornRootsKey(this.horns) || fantasy.tusks.long !== this.tusks.long;
+    if (!macrosChanged && !detailsChanged && !grownChanged && stretched === this.stretched && sculpt === this.sculpt && !this.live) return false;
     this.stretched = stretched;
     this.ears = fantasy.ears;
+    this.horns = fantasy.horns;
+    this.tusks = fantasy.tusks;
     if (sculpt !== this.sculpt || this.live) {
       this.offsets = sculpt ? unpackSculpt(sculpt, this.kit.bodyVertexCount) : null;
       this.sculpt = sculpt;
@@ -348,8 +354,14 @@ export class BodyShaper {
     const base = this.kit.basePositions;
     for (let at = 0; at < base.length; at += 1) this.positions[at] = base[at] + this.macroOffsets[at] + this.detailOffsets[at];
     pointEars(this.kit, this.ears, this.positions);
+    raiseHornRoots(this.kit, this.horns, this.positions);
     if (this.offsets) addSculpt(this.kit, this.offsets, this.positions);
     for (const [id, amount] of RESTING_LIPS) addExpression(this.kit, macros, this.positions, id, amount, this.positions);
+    partLips(this.kit, this.tusks, () => {
+      const open = new Float32Array(this.positions);
+      addExpression(this.kit, macros, this.positions, 'mouth-open', 1, open);
+      return open;
+    }, this.positions);
     keepTongueIn(this.kit, this.positions);
     stretchLobes(this.kit, worn, this.positions);
   }

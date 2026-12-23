@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { useThree } from '@react-three/fiber';
 import type { BodyDetails } from '../../utils/character/body';
 import type { CharacterFigure } from '../../utils/character/figure';
+import type { GrownSetting } from '../../utils/character/grownParts';
 import type { KitSlider } from '../../utils/character/kit';
 import { pullTo, type BodyPulls, type Hold, type Vector, type ViewAxes } from '../../utils/character/shaping';
 import { KIT_METRES } from '../../utils/character/skeleton';
@@ -22,6 +23,8 @@ export interface ShapeByHandProps {
   onEnd: () => void;
   /** A part was clicked and not pulled: the slider most about it. */
   onPick: (slider: KitSlider) => void;
+  /** Horns, a tail or anything else no person has was clicked. */
+  onGrown: (of: GrownSetting) => void;
   onHand: (at: HandAt | null) => void;
 }
 
@@ -64,6 +67,8 @@ export const ShapeByHand: React.FC<ShapeByHandProps> = (props) => {
     const reach = { current: undefined as Float32Array | undefined };
     let pulling: Pulling | null = null;
     let over: { hold: Hold; vertex: number } | null = null;
+    /** Pressed on something that is not pulled: a click opens its settings, a drag turns the view. */
+    let pressed: { of: GrownSetting; pointerId: number; x: number; y: number } | null = null;
     let waiting: PointerEvent | null = null;
     let frame = 0;
 
@@ -82,8 +87,14 @@ export const ShapeByHand: React.FC<ShapeByHandProps> = (props) => {
     };
     const touch = (event: PointerEvent) => {
       const at = aim(event);
+      if (figure.grownAt(ray)) {
+        show(null);
+        element.style.cursor = 'pointer';
+        return null;
+      }
       const touched = figure.touch(ray);
       if (!touched) {
+        element.style.cursor = '';
         show(null);
         return null;
       }
@@ -132,7 +143,11 @@ export const ShapeByHand: React.FC<ShapeByHandProps> = (props) => {
     const onDown = (event: PointerEvent) => {
       if (pulling || event.button !== 0 || event.shiftKey || event.ctrlKey || event.metaKey || event.pointerType === 'touch') return;
       const touched = touch(event);
-      if (!touched) return;
+      if (!touched) {
+        const of = figure.grownAt(ray);
+        pressed = of && { of, pointerId: event.pointerId, x: event.clientX, y: event.clientY };
+        return;
+      }
       controls.enabled = false;
       latest.current.holding.current = true;
       element.style.cursor = 'grabbing';
@@ -155,6 +170,12 @@ export const ShapeByHand: React.FC<ShapeByHandProps> = (props) => {
       };
     };
     const letGo = (event: PointerEvent, cancelled: boolean) => {
+      if (pressed?.pointerId === event.pointerId) {
+        const { of, x, y } = pressed;
+        pressed = null;
+        if (!cancelled && Math.hypot(event.clientX - x, event.clientY - y) < PULL_STARTS) latest.current.onGrown(of);
+        return;
+      }
       if (!pulling || event.pointerId !== pulling.pointerId) return;
       // The last place reported may still be waiting for its frame.
       if (!cancelled && pulling.begun) pull(event);

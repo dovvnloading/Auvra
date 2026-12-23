@@ -50,7 +50,7 @@ const EYES_SIZE = 1024;
 const CHANCES_ACROSS = 64;
 const CHANCE_UNITS = { grainTable: 14, scatterTable: 15 } as const;
 /** The lists handed to a shader whose entries are four numbers each; every other list's are two. */
-const LISTS_OF_FOUR: ReadonlySet<string> = new Set(['strokes', 'holes', 'holeKinds', 'ageEnds', 'ageForms', 'toothWork', 'toothOwn', 'toothTint', 'gemColours', 'turns', 'finishes', 'folds', 'trims', 'trimForms', 'trimColours', 'closings', 'closingColours']);
+const LISTS_OF_FOUR: ReadonlySet<string> = new Set(['strokes', 'rootPlaces', 'rootWays', 'holes', 'holeKinds', 'ageEnds', 'ageForms', 'toothWork', 'toothOwn', 'toothTint', 'gemColours', 'turns', 'finishes', 'folds', 'trims', 'trimForms', 'trimColours', 'closings', 'closingColours']);
 const HAIR_SIZE = 2048;
 const TUFTS_SIZE = 1024;
 /** Larger than the stored pictures of clothes, so that a pattern printed on one is sharp. */

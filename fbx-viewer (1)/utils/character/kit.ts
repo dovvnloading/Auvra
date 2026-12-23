@@ -12,6 +12,7 @@ import type { TailoredCloth } from './tailor/tailored';
 import { coilyItems } from './coilyHair';
 import { withEarsClear, withRoundEars, type FinerKit } from './ears';
 import type { StrandPlaces } from './hairStrands';
+import type { SoftPlan } from './softParts';
 import type { Vector } from './vectors';
 
 const KIT_MAGIC = 'AVCK';
@@ -45,8 +46,8 @@ export interface KitSlider extends SliderEnds {
 /** A movement of the face, as one shape for each of the three ancestries the body blends. */
 export interface KitExpression { id: string; african: number; asian: number; caucasian: number }
 
-/** What an add-on is. Jewellery (jewellery.ts), what is worn in hair (beadwork.ts), and glasses, their lenses and buckles (gear.ts) are made for each character, not kept in the kit. */
-export type KitItemKind = 'eyes' | 'teeth' | 'tongue' | 'eyebrows' | 'eyelashes' | 'hair' | 'clothes' | 'jewellery' | 'beads' | 'gear' | 'lenses';
+/** What an add-on is. Jewellery (jewellery.ts), what is worn in hair (beadwork.ts), glasses, their lenses and buckles (gear.ts), and parts no person has with the fur on them (grownParts.ts) are made for each character, not kept in the kit. */
+export type KitItemKind = 'eyes' | 'teeth' | 'tongue' | 'eyebrows' | 'eyelashes' | 'hair' | 'clothes' | 'jewellery' | 'beads' | 'gear' | 'lenses' | 'part' | 'fur';
 export type KitItemSlot = 'outfit' | 'shoes' | 'hat';
 
 export interface KitMaterial {
@@ -61,6 +62,8 @@ export interface KitMaterial {
   roughness?: number;
   /** It is grown, not stored, and wears the picture of coils and braids (coilPictures.ts); and how strongly it shines. */
   coils?: number;
+  /** It is fur (pelt.ts), and wears the picture of tufts in its own colour. */
+  fur?: true;
 }
 
 interface ItemManifest extends SurfaceManifest {
@@ -212,6 +215,8 @@ export interface KitItem {
   besideEars?: KitFollowers;
   /** For hair rooted in the scalp (coilyHair.ts). */
   grown?: GrownHair;
+  /** What of it is loose, where it was made with its bones: tails, and an animal's ears. */
+  loose?: SoftPlan;
   /** For hair that has been cut (hairCut.ts): 1 for each vertex on the cut, past which its locks go on. */
   cut?: Uint8Array;
   /** For hair that lies over clothes (hairOver.ts): the same hair before it did, on which its locks are grown. */
