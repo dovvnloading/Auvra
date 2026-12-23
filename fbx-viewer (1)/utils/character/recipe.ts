@@ -1,12 +1,13 @@
 import { DEFAULT_MACROS, isOneWay, type BodyMacros } from './body';
-import { CLOTH_PARTS, CLOTH_PATTERNS, PATTERN_SIZES, PLAIN_CLOTH, SLOT_PARTS, isUndyed, type ClothLook, type ClothPart } from './clothLook';
+import { CLOTH_PARTS, CLOTH_PATTERNS, GARMENTS, PATTERN_SIZES, PLAIN_CLOTH, SLOT_PARTS, isUndyed, type ClothLook, type ClothPart } from './clothLook';
 import { BEARDS, MAKEUP_COLOURS, PLAIN_SKIN, SCARS, type MakeupColours, type SkinDetails } from './detail';
+import { readGlasses, sameGlasses, type Glasses } from './glasses';
 import { NO_BEADS, readBeads, sameBeads, type HairBeads } from './hairBeads';
 import { PLAIN_DYE, readDye, sameDye, type HairDye } from './hairDye';
 import type { CharacterKit, KitItemKind, KitItemSlot } from './kit';
 import { isEyeColour } from './skin';
 import { NO_MARKS, readMarks, sameMarks, type MarkLayer } from './skinMarks';
-import { NO_WARDROBE, changedWardrobe, freshPiece, readWardrobe, separatesOf, type Wardrobe } from './tailor/wardrobe';
+import { NO_WARDROBE, changedWardrobe, freshPiece, isTied, readWardrobe, separatesOf, type Wardrobe } from './tailor/wardrobe';
 import type { TailoredSlot } from './tailor/garments';
 import { NO_PIERCINGS, changedPiercings, readPiercings, type Piercings } from './piercings';
 import { NO_TAKES, readTakes, sameTakes, type Take } from './takes';
@@ -58,6 +59,7 @@ export interface CharacterRecipe {
   cloth: Partial<Record<ClothPart, ClothLook>>;
   /** What it wears that was made to measure, in place of a whole outfit or over one. */
   clothes: Wardrobe;
+  glasses: Glasses | null;
   /** How the teeth are coloured and stand, and the work done on them. */
   teeth: TeethLook;
   /** Where the skin is pierced, and what is worn there. */
@@ -85,6 +87,9 @@ export const RECIPE_ITEM_KINDS: Readonly<Record<RecipeItemKey, { kind: KitItemKi
   hat: { kind: 'clothes', slot: 'hat' },
 };
 
+/** Whether one of the kit's outfits has a tie of its own. */
+const hasTie = (outfit: string): boolean => Boolean(GARMENTS[outfit]?.parts.some(({ part }) => part === 'tie'));
+
 /** The recipe wearing something else, or nothing, there. New clothes come in their own colours. */
 export const wearing = (recipe: CharacterRecipe, key: RecipeItemKey, id: string | null): CharacterRecipe => {
   const next = { ...recipe, [key]: id };
@@ -93,7 +98,7 @@ export const wearing = (recipe: CharacterRecipe, key: RecipeItemKey, id: string 
     for (const part of SLOT_PARTS[key]) delete next.cloth[part];
   }
   // An outfit is a top and a bottom in one.
-  if (key === 'outfit' && id) next.clothes = { ...recipe.clothes, top: null, bottom: null };
+  if (key === 'outfit' && id) next.clothes = { ...recipe.clothes, top: null, bottom: null, ...(hasTie(id) && isTied(recipe.clothes) ? { neck: null } : {}) };
   // Another style comes as it is made.
   if (key === 'hair' && recipe.hair !== id) next.hairLength = 0;
   return next;
@@ -101,7 +106,8 @@ export const wearing = (recipe: CharacterRecipe, key: RecipeItemKey, id: string 
 
 /** The recipe wearing a garment made to measure in a place, or nothing there. A whole outfit comes apart for it: the rest of it stays on. */
 export const dressedIn = (recipe: CharacterRecipe, slot: TailoredSlot, garment: string | null): CharacterRecipe => {
-  const apart = recipe.outfit !== null && slot !== 'over';
+  const tied = garment !== null && isTied({ neck: { garment } });
+  const apart = recipe.outfit !== null && (slot === 'top' || slot === 'bottom' || (tied && hasTie(recipe.outfit)));
   if (!apart && (recipe.clothes[slot]?.garment ?? null) === garment) return recipe;
   const piece = garment ? freshPiece(garment) : null;
   if (!recipe.outfit || !apart) {
@@ -112,7 +118,8 @@ export const dressedIn = (recipe: CharacterRecipe, slot: TailoredSlot, garment: 
   }
   const { over, ...rest } = separatesOf(recipe.outfit, recipe.cloth);
   const next = wearing(recipe, 'outfit', null);
-  return { ...next, clothes: { ...rest, over: recipe.clothes.over ?? over, [slot]: piece, ...(garment === 'dress' ? { bottom: null, over: recipe.clothes.over } : {}) } };
+  const { hands, waist, neck } = recipe.clothes;
+  return { ...next, clothes: { ...rest, hands, waist, neck: neck ?? (slot === 'top' && garment !== 'shirt' ? null : rest.neck), over: recipe.clothes.over ?? over, [slot]: piece, ...(garment === 'dress' ? { bottom: null, over: recipe.clothes.over } : {}) } };
 };
 
 /** A starting character of each kind. */
@@ -145,6 +152,7 @@ export const startingRecipe = (body: 'female' | 'male'): CharacterRecipe => ({
   browColour: null,
   cloth: {},
   clothes: NO_WARDROBE,
+  glasses: null,
   teeth: PLAIN_TEETH,
   piercings: NO_PIERCINGS,
   marks: NO_MARKS,
@@ -224,6 +232,7 @@ export const readRecipe = (kit: CharacterKit, stored: unknown): CharacterRecipe 
     browColour: colourOr(source.browColour, null),
     cloth: readCloth(source.cloth),
     clothes: readWardrobe(source.clothes),
+    glasses: readGlasses(source.glasses),
     teeth: readTeeth(source.teeth),
     piercings: readPiercings(source.piercings),
     marks: readMarks(source.marks),
@@ -252,6 +261,7 @@ export const changedSettings = (a: CharacterRecipe, b: CharacterRecipe): string[
   ...(a.scars.join() === b.scars.join() ? [] : ['scars']),
   ...CLOTH_PARTS.filter((part) => !sameCloth(a.cloth[part], b.cloth[part])).map((part) => `cloth ${part}`),
   ...changedWardrobe(a.clothes, b.clothes),
+  ...(sameGlasses(a.glasses, b.glasses) ? [] : ['glasses']),
   ...changedTeeth(a.teeth, b.teeth),
   ...changedPiercings(a.piercings, b.piercings),
   ...(sameMarks(a.marks, b.marks) ? [] : ['marks']),

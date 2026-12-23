@@ -5,7 +5,7 @@ import type { CharacterRecipe } from '../../utils/character/recipe';
 import { ColourField } from '../UI/ColourPicker';
 import { CrossIcon, PlusIcon } from '../UI/Icons';
 import { IconButton, Section, Segmented } from '../UI/kit';
-import { SettingRow, Swatches } from './controls';
+import { Labelled, SettingRow, Swatches } from './controls';
 
 /** What is worn in braids, twists and locs: beads on their ends, metal along them, and shells. */
 
@@ -74,14 +74,6 @@ const BeadDrawing: React.FC<{ worn: HairBeads; hair: string }> = ({ worn, hair }
     </svg>
   );
 };
-
-/** A choice with its name before it. */
-const Labelled: React.FC<{ label: string; children: React.ReactNode }> = ({ label, children }) => (
-  <div className="flex min-h-7 items-center gap-2">
-    <span className="w-14 shrink-0 text-xs text-ink-2">{label}</span>
-    {children}
-  </div>
-);
 
 export const BeadSettings: React.FC<{ recipe: CharacterRecipe; onChange: (recipe: CharacterRecipe) => void }> = ({ recipe, onChange }) => {
   const { hairBeads: worn, hairColour } = recipe;

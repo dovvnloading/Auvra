@@ -1,14 +1,16 @@
 import type { KitItem } from '../kit';
-import { tailoredNamed, type GarmentShape } from './garments';
+import { tailoredNamed, type GarmentShape, type TailoredSlot } from './garments';
 import type { FabricId } from './fabrics';
 import { padded, solidOf, tucked, type TailorsKit } from './layers';
 import { cutGarment, wear, type Cut } from './tailor';
+import type { TailoredCloth } from './tailored';
+import { throughLoops } from './wardrobe';
 
 /** What a tailor is asked for: a body, and what it is to wear. */
 export interface TailorOrder {
   positions: Float32Array;
   /** What is to be made, in the order it is put on. */
-  pieces: readonly { slot: 'top' | 'bottom' | 'over'; garment: string; shape: GarmentShape; fabric: FabricId }[];
+  pieces: readonly { slot: TailoredSlot; garment: string; shape: GarmentShape; fabric: FabricId }[];
   /** The kit's own clothes worn under them, the first put on first. */
   under: readonly KitItem[];
 }
@@ -42,6 +44,14 @@ const numberOf = (positions: Float32Array): number => {
   return sum >>> 0;
 };
 
+/** Trousers' cloth without the loops drawn on it. */
+const unlooped = new WeakMap<TailoredCloth, TailoredCloth>();
+const withoutLoops = (cloth: TailoredCloth): TailoredCloth => {
+  const known = unlooped.get(cloth) ?? { ...cloth, trims: cloth.trims.filter(({ loop }) => !loop) };
+  unlooped.set(cloth, known);
+  return known;
+};
+
 /** A tailor for one kit's bodies. The same order is always made the same. */
 export const openShop = (kit: TailorsKit): ((order: TailorOrder) => TailorsWork) => {
   const cuts = keeper<Cut>(CUTS_KEPT);
@@ -51,16 +61,19 @@ export const openShop = (kit: TailorsKit): ((order: TailorOrder) => TailorsWork)
     let below = [numberOf(positions), ...under.map(({ id }) => id)].join(' ');
     const layers = [...under];
     const shoes = under.filter((item) => item.slot === 'shoes');
+    const looped = throughLoops(Object.fromEntries(pieces.map((piece) => [piece.slot, piece])));
     for (const { slot, garment, shape, fabric } of pieces) {
       const known = tailoredNamed(garment);
       if (!known) continue;
       const cut = [garment, fabric, ...known.sliders.map((key) => shape[key])].join(' ');
       const making = cuts(cut, () => cutGarment(kit, known.making(shape, fabric)));
-      below = `${below}|${cut}`;
+      const { cloth } = making;
+      const own = slot === 'bottom' && looped;
+      below = `${below}|${cut}${own ? ' looped' : ''}`;
       const inside = layers.slice();
       layers.push(worn(below, () => ({
-        ...wear(kit, making, positions, { id: `tailored-${slot}`, label: known.label }, padded(kit, positions, inside), shoes.map((item) => solidOf(kit, positions, item))),
-        tailored: { slot, garment, cut, cloth: making.cloth },
+        ...wear(kit, making, positions, { id: `tailored-${slot}`, label: known.label }, padded(kit, positions, inside, making.making.round !== 'under'), shoes.map((item) => solidOf(kit, positions, item))),
+        tailored: { slot, garment, cut, cloth: own ? withoutLoops(cloth) : cloth },
       })));
     }
     const first = under.length;

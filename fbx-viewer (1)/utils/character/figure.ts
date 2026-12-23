@@ -11,6 +11,7 @@ import { growHairLocks, lockSkinWeights, placeHairLocks, readStrandField, roomFo
 import type { FaceMix } from './expressions';
 import type { CharacterKit, GrownHair, KitItem, KitSurface } from './kit';
 import { beadPictureKey, beadPictures } from './beadwork';
+import { gearPictureKey, gearPictures } from './gear';
 import { TONGUE_AT, jewelleryPictureKey, jewelleryPictures, pieceAt, type JewelleryPictures } from './jewellery';
 import { isUpperJaw, mouthLight } from './mouth';
 import { buildOf, type Build } from './movements';
@@ -21,7 +22,7 @@ import type { CharacterRecipe } from './recipe';
 import type { BodyPoint, Carry } from './shaping';
 import { spotOnBody } from './piercedSkin';
 import { PIERCING_SPOTS, areaOf, spotOf, type PiercingId, type PiercingSpot } from './piercings';
-import { BEARD_ROUGHNESS, BEARD_SPECULAR, COILS_RELIEF, EYES, HAIR_DRAWN_OUT, HAIR_SPECULAR, HAIR_UNDER_SHADE, JEWELLERY_COAT, MOUTH_SPECULAR, SPIT, TEETH_SHADE, coilsRoughness, hairHighlight, roughnessOf } from './looks';
+import { BEARD_ROUGHNESS, BEARD_SPECULAR, COILS_RELIEF, EYES, HAIR_DRAWN_OUT, HAIR_SPECULAR, HAIR_UNDER_SHADE, JEWELLERY_COAT, LENSES, MOUTH_SPECULAR, SPIT, TEETH_SHADE, coilsRoughness, hairHighlight, isPolished, roughnessOf } from './looks';
 import { eyeLook, skinLook, type SkinLook } from './skin';
 import { changedAreas, designEdge, designUnder, layersIn, sameLayers, type EdgePlace } from './markReach';
 import type { MarkLayer, Placed } from './skinMarks';
@@ -656,6 +657,8 @@ export class CharacterFigure {
   private readonly jewels = newSquares();
   /** What is worn in hair is made of, in the same way. */
   private readonly beads = newSquares();
+  /** What each piece of gear worn is made of, by its id. */
+  private readonly gear = new Map<string, Squares>();
   /** What was made to measure for it last, the recipe that was for, and its pictures by item id. */
   private made: { recipe: CharacterRecipe; work: TailorsWork } | null = null;
   private readonly tailored = new Map<string, TailoredPaint>();
@@ -948,7 +951,7 @@ export class CharacterFigure {
     this.dressed = seen;
     if (!wearsTailored(seen.clothes)) this.made = null;
     const worn = wornItems(this.kit, seen, this.shaper.positions, this.made?.work);
-    this.colourJewels(recipe);
+    this.colourJewels(seen, worn);
     let changed = reshaped || !previous;
     for (const [id, part] of this.parts) {
       if (worn.some((item) => item.id === id)) continue;
@@ -1355,7 +1358,8 @@ export class CharacterFigure {
   /** Grows the locks of a hair style just put on, or of the same one at another length: at once, where its pictures have been read before. */
   private async growLocks(part: FigurePart): Promise<void> {
     const { item } = part;
-    let locks = this.grown.get(item);
+    const asGrown = item.laidFrom ?? item;
+    let locks = this.grown.get(asGrown);
     if (!locks) {
       let field = this.fields.get(item.id);
       if (!field) {
@@ -1363,8 +1367,8 @@ export class CharacterFigure {
         this.fields.set(item.id, field);
         if (this.disposed || this.parts.get(item.id) !== part || part.item !== item) return;
       }
-      locks = growHairLocks(item, fitItem(item, this.kit.basePositions), field);
-      this.grown.set(item, locks);
+      locks = growHairLocks(asGrown, fitItem(asGrown, this.kit.basePositions), field);
+      this.grown.set(asGrown, locks);
     }
     part.grown = locks;
     const held = lockSkinWeights(locks, item.surface, part.held.bones, part.held.weights);
@@ -1399,7 +1403,7 @@ export class CharacterFigure {
       ? hairMaterial(look.coils ? coilsRoughness(look.coils) : roughnessOf(item), hair ?? this.coils)
       : item.kind === 'eyes'
         ? new THREE.MeshPhysicalMaterial({ ...base, map: this.eyes, clearcoat: EYES.coat, clearcoatRoughness: EYES.coatRoughness })
-        : light || item.kind === 'jewellery'
+        : light || item.kind === 'jewellery' || item.kind === 'gear' || item.kind === 'lenses'
           ? new THREE.MeshPhysicalMaterial({ ...base, specularIntensity: MOUTH_SPECULAR[item.kind], ...(item.kind === 'teeth' ? { clearcoat: SPIT.coat, clearcoatRoughness: SPIT.coatRoughness } : {}) })
           : new THREE.MeshStandardMaterial(base);
     if (look.strands && material instanceof THREE.MeshPhysicalMaterial) {
@@ -1426,7 +1430,7 @@ export class CharacterFigure {
       material.roughness = 1;
       material.metalness = 1;
     }
-    const squares = item.kind === 'jewellery' ? this.jewels : item.kind === 'beads' ? this.beads : null;
+    const squares = item.kind === 'jewellery' ? this.jewels : item.kind === 'beads' ? this.beads : item.kind === 'gear' || item.kind === 'lenses' ? this.gearSquares(item.id) : null;
     if (squares) {
       material.map = squares.colour;
       material.roughnessMap = squares.surface;
@@ -1434,7 +1438,15 @@ export class CharacterFigure {
       material.roughness = 1;
       material.metalness = 1;
     }
-    if (item.kind === 'jewellery' && material instanceof THREE.MeshPhysicalMaterial) {
+    if (item.kind === 'lenses' && material instanceof THREE.MeshPhysicalMaterial) {
+      material.transparent = true;
+      material.depthWrite = false;
+      material.opacity = LENSES.cover;
+      material.ior = LENSES.bends;
+      material.clearcoat = LENSES.coat;
+      material.clearcoatRoughness = LENSES.coatRoughness;
+    }
+    if (isPolished(item) && material instanceof THREE.MeshPhysicalMaterial) {
       material.clearcoat = JEWELLERY_COAT.coat;
       material.clearcoatRoughness = JEWELLERY_COAT.coatRoughness;
     }
@@ -1448,7 +1460,9 @@ export class CharacterFigure {
     surface.hang(held);
     const mesh = bentMesh(surface.geometry, material, this.bones);
     mesh.name = item.label;
-    mesh.castShadow = item.kind !== 'eyelashes' && item.kind !== 'eyebrows';
+    mesh.castShadow = item.kind !== 'eyelashes' && item.kind !== 'eyebrows' && item.kind !== 'lenses';
+    // Over brows and lashes, and under hair that falls over it.
+    if (item.kind === 'lenses') mesh.renderOrder = 2.9;
     // How far teeth are in the shade of the lips is in their own tint: a cast shadow would be a second one.
     mesh.receiveShadow = item.kind !== 'teeth';
     let fringe: THREE.Mesh | null = null;
@@ -1495,8 +1509,22 @@ export class CharacterFigure {
     this.attempt(this.growLocks(part));
   }
 
-  /** Has what jewellery and beads are made of in the colours a recipe asks for. */
-  private colourJewels({ piercings, hairBeads }: CharacterRecipe): void {
+  private gearSquares(id: string): Squares {
+    let squares = this.gear.get(id);
+    if (!squares) {
+      squares = newSquares();
+      this.gear.set(id, squares);
+    }
+    return squares;
+  }
+
+  /** Has what jewellery, beads and gear are made of in the colours a recipe asks for. */
+  private colourJewels(recipe: CharacterRecipe, worn: readonly KitItem[]): void {
+    const { piercings, hairBeads } = recipe;
+    for (const { id, kind } of worn) {
+      const pictures = () => gearPictures(id, recipe)!;
+      if (kind === 'gear' || kind === 'lenses') takeSquares(this.gearSquares(id), gearPictureKey(id, recipe), pictures);
+    }
     takeSquares(this.jewels, jewelleryPictureKey(piercings), () => jewelleryPictures(piercings));
     takeSquares(this.beads, beadPictureKey(hairBeads), () => beadPictures(hairBeads));
   }
@@ -1522,7 +1550,7 @@ export class CharacterFigure {
   }
 
   private isAside({ kind, slot }: KitItem): boolean {
-    return (this.aside.hair && (kind === 'hair' || kind === 'beads' || slot === 'hat')) || (this.aside.clothes && kind === 'clothes');
+    return (this.aside.hair && (kind === 'hair' || kind === 'beads' || slot === 'hat')) || (this.aside.clothes && (kind === 'clothes' || kind === 'gear' || kind === 'lenses'));
   }
 
   /** Leaves out the body under clothes, and what a stretched lobe is open to. */
@@ -1816,7 +1844,7 @@ export class CharacterFigure {
       this.beard.locks.dispose();
       disposeHairPaint(this.beard.paint);
     }
-    for (const { colour, surface } of [this.jewels, this.beads]) {
+    for (const { colour, surface } of [this.jewels, this.beads, ...this.gear.values()]) {
       colour.dispose();
       surface.dispose();
     }

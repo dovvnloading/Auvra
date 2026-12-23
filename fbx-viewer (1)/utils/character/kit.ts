@@ -45,8 +45,8 @@ export interface KitSlider extends SliderEnds {
 /** A movement of the face, as one shape for each of the three ancestries the body blends. */
 export interface KitExpression { id: string; african: number; asian: number; caucasian: number }
 
-/** What an add-on is. Jewellery (jewellery.ts) and what is worn in hair (beadwork.ts) are made for each character, not kept in the kit. */
-export type KitItemKind = 'eyes' | 'teeth' | 'tongue' | 'eyebrows' | 'eyelashes' | 'hair' | 'clothes' | 'jewellery' | 'beads';
+/** What an add-on is. Jewellery (jewellery.ts), what is worn in hair (beadwork.ts), and glasses, their lenses and buckles (gear.ts) are made for each character, not kept in the kit. */
+export type KitItemKind = 'eyes' | 'teeth' | 'tongue' | 'eyebrows' | 'eyelashes' | 'hair' | 'clothes' | 'jewellery' | 'beads' | 'gear' | 'lenses';
 export type KitItemSlot = 'outfit' | 'shoes' | 'hat';
 
 export interface KitMaterial {
@@ -199,7 +199,9 @@ export interface KitItem {
   /** First and last body vertex of each run the add-on covers, so the body under it is not drawn. */
   hiddenRuns: Uint16Array | null;
   /** Of its triangles, how many from the first are its outside, and from which on they are what is sewn on along its neckline, which may be a hood. All of them are its outside if this is left out. */
-  covers?: { outside: number; collar: number; hooded: boolean };
+  covers?: { outside: number; collar: number; hooded: boolean; round: 'under' | 'over' | null; band: number };
+  /** The first of its vertices that stand off the neck, as a hood, a collar or a scarf does, and the one after their last: hair falls over those. */
+  standsOff?: readonly [first: number, end: number];
   /** It was made to measure: where it is worn, what it is, how it was cut, and what its pictures are drawn from. */
   tailored?: { slot: TailoredSlot; garment: string; cut: string; cloth: TailoredCloth };
   /** Add-on vertices, each kept out from the skin triangle nearest it (kit vertices). */
@@ -212,6 +214,8 @@ export interface KitItem {
   grown?: GrownHair;
   /** For hair that has been cut (hairCut.ts): 1 for each vertex on the cut, past which its locks go on. */
   cut?: Uint8Array;
+  /** For hair that lies over clothes (hairOver.ts): the same hair before it did, on which its locks are grown. */
+  laidFrom?: KitItem;
   /** How many times as long as its style's the locks grown on it are. */
   locksLong?: number;
   /** A small preview picture, if it has one. */

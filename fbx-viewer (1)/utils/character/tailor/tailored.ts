@@ -1,4 +1,5 @@
 import type { ClothPattern } from '../clothLook';
+import type { FinishId } from '../piercings';
 import type { FabricId } from './fabrics';
 import type { Sewn, Trim } from './sewing';
 
@@ -10,6 +11,8 @@ export interface TailoredCloth {
   trims: readonly Trim[];
   /** How many pleats go round it. */
   pleats: number;
+  /** How large its weave or grain is beside that of other clothes: 1 the same. */
+  weave: number;
 }
 
 /** What a tailored garment is made of, and how it has been treated. Amounts are 0 to 1. */
@@ -25,6 +28,8 @@ export interface TailoredLook {
   dirtColour: string;
   washed: number;
   creased: number;
+  /** What its buckle is made of, if it has one. */
+  metal?: FinishId;
 }
 
 /** What a picture of a garment made to measure is painted from: a change of colour leaves the others as they are. */

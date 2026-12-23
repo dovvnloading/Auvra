@@ -6,10 +6,11 @@ import { NO_PIERCINGS, spotOf, twinOf, withPiercing, type FinishId, type JewelId
 import { randomTattoos } from './markSets';
 import { BEAD_SETS, NO_BEADS, takesBeads } from './hairBeads';
 import { DYE_LOOKS, PLAIN_DYE } from './hairDye';
+import { FRAMES, FRAME_MADE, freshGlasses, isColoured, type Glasses } from './glasses';
 import { hairLengths } from './hairLength';
 import type { CharacterRecipe } from './recipe';
 import { MOST_LAYERS, NO_MARKS } from './skinMarks';
-import { dressedAtRandom } from './tailor/dressing';
+import { dressedAtRandom, type Dice } from './tailor/dressing';
 import { NO_WARDROBE } from './tailor/wardrobe';
 import { GEM_COLOURS, GUM_COLOURS, MOST_SEED, TEETH, TOOTH_COLOURS, withCare, type TeethLook, type ToothWork } from './teeth';
 
@@ -166,6 +167,21 @@ const PIERCED: readonly (readonly [site: string, common: number, jewels: readonl
 ];
 const FINISHES_WORN: readonly (readonly [FinishId, number])[] = [['gold', 5], ['steel', 5], ['rose', 1.5], ['black', 1.2], ['blue', 0.2], ['violet', 0.2]];
 
+/** Glasses as someone might have them: clear ones, or now and then dark. */
+const glassesAtRandom = ({ random, pick }: Dice): Glasses => {
+  const frame = pick(FRAMES.map(({ id }) => [id, id === 'aviator' || id === 'large' ? 0.6 : 1] as const));
+  const fresh = freshGlasses(frame);
+  const made = random() < 0.4 ? pick(FRAME_MADE.map(({ id }) => [id, isColoured(id) ? 3 : id === 'blue' || id === 'violet' || id === 'green' ? 0.2 : 1] as const)) : fresh.made;
+  const dark = random() < 0.2 ? Math.round((0.5 + 0.45 * random()) * 100) / 100 : 0;
+  return {
+    ...fresh, made, dark,
+    colour: random() < 0.5 ? fresh.colour : pick<string>([['#17171a', 4], ['#6e3a1b', 2], ['#8a4f22', 2], ['#5c1620', 1], ['#27406b', 1], ['#d9c7a3', 0.7], ['#2f4a3a', 0.7]]),
+    size: Math.round((fresh.size + 0.15 * (random() - 0.5)) * 100) / 100,
+    down: random() < 0.25 ? Math.round(35 * random()) / 100 : 0,
+    fade: dark > 0 && random() < 0.4,
+  };
+};
+
 /** Rolls a new character out of `recipe`. */
 export const rollRecipe = (kit: CharacterKit, recipe: CharacterRecipe, { part, range, body, random = Math.random }: RollOptions): CharacterRecipe => {
   const strength = 0.35 + 1.15 * range;
@@ -311,6 +327,7 @@ export const rollRecipe = (kit: CharacterKit, recipe: CharacterRecipe, { part, r
       next.outfit = oneOf(theirs.length ? theirs : outfits)?.id ?? null;
       next.shoes = oneOf(worn('clothes', 'shoes'))?.id ?? null;
     }
+    next.glasses = random() < 0.18 + 0.2 * share((ageInYears(macros.age) - 35) / 40) ? glassesAtRandom({ random, pick }) : null;
     // Hair would come through a hat.
     next.hat = random() < 0.3 && !next.hair ? oneOf(worn('clothes', 'hat'))?.id ?? null : null;
     next.cloth = {};

@@ -3,7 +3,7 @@ import { encodePng } from '../../texturing/png';
 import { writeGlb } from '../gltfContainer';
 import { BodyShaper, addExpression, isOnFace } from './body';
 import { SHADING_KEY, type ShadingModel } from '../../runtime/materials/shadingModel';
-import { OWN_SHADE_KEY } from '../processing/ModelMaterials';
+import { CLEAR_KEY, OWN_SHADE_KEY } from '../processing/ModelMaterials';
 import { SWING_KEY } from '../../runtime/swing';
 import { coveredBodyVertices, fitItem } from './fit';
 import { growBeard, placeBeard } from './beard';
@@ -14,9 +14,10 @@ import { beardLook, dyedTints, hairLook, isDyed, naturalHair, paintedFor, type H
 import { sheetStrands, type StrandPlaces } from './hairStrands';
 import { growHairLocks, lockSkinWeights, placeHairLocks, readStrandField, roomForLocks, type GrownLocks, type PlacedLocks } from './hairLocks';
 import { beadPictures } from './beadwork';
+import { gearPictures } from './gear';
 import { jewelleryPictures } from './jewellery';
 import type { CharacterKit, KitItem, KitSurface } from './kit';
-import { BEARD_ROUGHNESS, BEARD_SPECULAR, COILS_RELIEF, EYES, HAIR_DRAWN_OUT, HAIR_SPECULAR, HAIR_UNDER_SHADE, JEWELLERY_COAT, MOUTH_SPECULAR, SPIT, TEETH_SHADE, coilsRoughness, hairHighlight, roughnessOf } from './looks';
+import { BEARD_ROUGHNESS, BEARD_SPECULAR, COILS_RELIEF, EYES, HAIR_DRAWN_OUT, HAIR_SPECULAR, HAIR_UNDER_SHADE, JEWELLERY_COAT, LENSES, MOUTH_SPECULAR, SPIT, TEETH_SHADE, coilsRoughness, hairHighlight, isPolished, roughnessOf } from './looks';
 import { mouthLight } from './mouth';
 import { movementClips, type MovementClip } from './movementClips';
 import { buildOf } from './movements';
@@ -178,6 +179,8 @@ interface MeshSource {
   coarse?: boolean;
   /** Its pictures have the shade it stands in. */
   shaded?: boolean;
+  /** Light goes through it: it casts no shadow. */
+  clear?: boolean;
   material: number;
 }
 
@@ -406,7 +409,7 @@ const hairPicture = (colour: Uint8Array, cover: Uint8Array, size: number): Promi
 /** The name of each kind of add-on's mesh in the model. */
 const MESH_NAMES: Record<string, string> = {
   eyes: 'Eyes', teeth: 'Teeth', tongue: 'Tongue', eyebrows: 'Brows', eyelashes: 'Lashes', hair: 'Hair', jewellery: 'Piercings', beads: 'Hair beads',
-  outfit: 'Outfit', shoes: 'Shoes', hat: 'Hat', top: 'Top', bottom: 'Bottom', over: 'Outerwear',
+  outfit: 'Outfit', shoes: 'Shoes', hat: 'Hat', top: 'Top', bottom: 'Bottom', over: 'Outerwear', hands: 'Gloves', waist: 'Belt', neck: 'Neckwear',
 };
 
 const SKIN_NAMES: Readonly<Record<SkinPart, string>> = { face: 'Face', body: 'Body' };
@@ -632,11 +635,15 @@ export const buildCharacterGlb = async (kit: CharacterKit, recipe: CharacterReci
       texture = teethTextures.colour;
       surface = teethTextures.surface;
       extensions.KHR_materials_clearcoat = { clearcoatFactor: SPIT.coat, clearcoatRoughnessFactor: SPIT.coatRoughness };
-    } else if (item.kind === 'jewellery' || item.kind === 'beads') {
-      const { width, height, colour, surface: made } = item.kind === 'beads' ? beadPictures(recipe.hairBeads) : jewelleryPictures(recipe.piercings);
+    } else if (item.kind === 'jewellery' || item.kind === 'beads' || item.kind === 'gear' || item.kind === 'lenses') {
+      const { width, height, colour, surface: made } = item.kind === 'beads' ? beadPictures(recipe.hairBeads) : item.kind === 'jewellery' ? jewelleryPictures(recipe.piercings) : gearPictures(item.id, recipe)!;
       texture = addTexture(await pngOf(colour, width, height));
       surface = addTexture(await pngOf(made, width, height));
-      if (item.kind === 'jewellery') extensions.KHR_materials_clearcoat = { clearcoatFactor: JEWELLERY_COAT.coat, clearcoatRoughnessFactor: JEWELLERY_COAT.coatRoughness };
+      if (isPolished(item)) extensions.KHR_materials_clearcoat = { clearcoatFactor: JEWELLERY_COAT.coat, clearcoatRoughnessFactor: JEWELLERY_COAT.coatRoughness };
+      if (item.kind === 'lenses') {
+        extensions.KHR_materials_clearcoat = { clearcoatFactor: LENSES.coat, clearcoatRoughnessFactor: LENSES.coatRoughness };
+        extensions.KHR_materials_ior = { ior: LENSES.bends };
+      }
     } else if (item.kind === 'eyebrows' || item.kind === 'eyelashes') {
       texture = addTexture(await colouredPicture(urlOf, item, recipe.browColour ?? naturalHair(recipe)));
     } else if (look.coils) {
@@ -664,13 +671,13 @@ export const buildCharacterGlb = async (kit: CharacterKit, recipe: CharacterReci
       name: item.label,
       pbrMetallicRoughness: {
         ...(texture !== undefined ? { baseColorTexture: { index: texture } } : {}),
-        ...(shade !== 1 || fine ? { baseColorFactor: [shade, shade, shade, fine ? FINE_HAIR_COVER : 1] } : {}),
+        ...(shade !== 1 || fine || item.kind === 'lenses' ? { baseColorFactor: [shade, shade, shade, fine ? FINE_HAIR_COVER : item.kind === 'lenses' ? LENSES.cover : 1] } : {}),
         ...(surface !== undefined ? { metallicRoughnessTexture: { index: surface }, metallicFactor: 1, roughnessFactor: 1 } : { metallicFactor: 0, roughnessFactor: look.coils ? coilsRoughness(look.coils) : roughnessOf(item) }),
       },
       ...(item.kind === 'teeth' || tailoredTextures.has(item) ? { occlusionTexture: { index: surface } } : {}),
       ...(normal !== undefined ? { normalTexture: { index: normal, ...(look.coils ? { scale: COILS_RELIEF } : {}) } } : {}),
       // Hair is cards: blended, which the model loader draws as a solid middle and a soft edge.
-      ...(seeThrough ? { alphaMode: 'BLEND' } : {}),
+      ...(seeThrough || item.kind === 'lenses' ? { alphaMode: 'BLEND' } : {}),
       ...(look.doubleSided ? { doubleSided: true } : {}),
       ...(Object.keys(extensions).length ? { extensions } : {}),
       ...(item.kind === 'hair' ? shadedAs('hair') : {}),
@@ -694,12 +701,14 @@ export const buildCharacterGlb = async (kit: CharacterKit, recipe: CharacterReci
       tangents: Boolean(look.strands),
       ...(isOnFace(kit, item) ? { moved: (body: Float32Array) => fitItem(item, body, undefined, positions), coarse: item.kind === 'teeth' } : {}),
       shaded: item.kind === 'teeth',
+      clear: item.kind === 'lenses',
       material: materials.length - 1,
     });
 
     const tufts = hairTextures.get(item)?.locks;
     if (!tufts) continue;
-    const locks = growHairLocks(item, fitItem(item, kit.basePositions), await readStrandField(item, urlOf));
+    const asGrown = item.laidFrom ?? item;
+    const locks = growHairLocks(asGrown, fitItem(asGrown, kit.basePositions), await readStrandField(item, urlOf));
     const placed = roomForLocks(locks);
     placeHairLocks(locks, item.surface, fitted[index], vertexNormals(item.surface, fitted[index], item.vertexCount), placed);
     addLocks(
@@ -709,7 +718,7 @@ export const buildCharacterGlb = async (kit: CharacterKit, recipe: CharacterReci
   }
 
   const meshes = meshSources.map((source) => writeMesh(chunk, source, lift, shapes));
-  const nodes: GltfNode[] = meshSources.map((source, index) => ({ name: source.name, mesh: index, skin: 0, ...(source.shaded ? { extras: { [OWN_SHADE_KEY]: true } } : {}) }));
+  const nodes: GltfNode[] = meshSources.map((source, index) => ({ name: source.name, mesh: index, skin: 0, ...(source.shaded ? { extras: { [OWN_SHADE_KEY]: true } } : source.clear ? { extras: { [CLEAR_KEY]: true } } : {}) }));
   const jointStart = nodes.length;
   const worldTurns = joints.map((joint) => new THREE.Quaternion(...joint.rotation));
   const worldPlaces = joints.map((joint) => new THREE.Vector3(...joint.position));

@@ -30,10 +30,13 @@ export const joinCardFringes = (root: THREE.Object3D): void => root.traverse((no
 /** userData flag on a mesh whose pictures already have the shade it stands in (teeth, by the lips): a shadow cast on it would be a second one. */
 export const OWN_SHADE_KEY = 'ownShade';
 
-/** Has a model's meshes cast and take shadows, but for a fringe, whose cards cast theirs already, and what is shaded as it is. */
+/** userData flag on a mesh that lets light through, as the lenses of glasses do: it would cast the shadow of a solid plate. */
+export const CLEAR_KEY = 'clear';
+
+/** Has a model's meshes cast and take shadows, but for a fringe, whose cards cast theirs already, what is clear, and what is shaded as it is. */
 export const setModelShadows = (root: THREE.Object3D, cast: boolean, take: boolean): void => root.traverse((node) => {
   if (!(node as THREE.Mesh).isMesh) return;
-  node.castShadow = cast && !isFringe(node);
+  node.castShadow = cast && !isFringe(node) && node.userData[CLEAR_KEY] !== true;
   node.receiveShadow = take && node.userData[OWN_SHADE_KEY] !== true;
 });
 

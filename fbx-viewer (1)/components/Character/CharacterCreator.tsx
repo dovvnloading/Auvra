@@ -760,6 +760,7 @@ export const CharacterCreator: React.FC = () => {
               }}
               movementAmount={movementAmount}
               onMovementAmount={setMovementAmount}
+              onLookAt={setView}
             />
           )}
         </div>

@@ -81,6 +81,23 @@ const spread = (mine: readonly number[], ends: Uint32Array, lengths: Float32Arra
   return at;
 };
 
+/** A piece as it is said to lie, about, turned over if that shows the wrong side of it. */
+const startAt = (held: readonly number[], own: Uint32Array, laid: (corner: number, triangle: number) => readonly [number, number]): Map<number, [number, number]> => {
+  const at = new Map<number, [number, number]>();
+  let turned = 0;
+  for (const triangle of held) {
+    const [a, b, c] = [0, 1, 2].map((one) => {
+      const corner = own[triangle * 3 + one];
+      const known = at.get(corner) ?? [...laid(corner, triangle)] as [number, number];
+      at.set(corner, known);
+      return known;
+    });
+    turned += (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+  }
+  if (turned > 0) for (const place of at.values()) place[0] = -place[0];
+  return at;
+};
+
 /**
  * Lets a piece shrink until each of its triangles is as nearly as can be the shape and size it is on the body: by turns,
  * each is turned to where it fits best, and every corner is put where its triangles together want it.
@@ -184,7 +201,7 @@ const settle = (flat: Map<number, [number, number]>, cloth: Float32Array, mine: 
 };
 
 /** Lays cloth flat. `lengthOf` says how long each edge is; `others` are more pieces to leave room for on its picture. */
-export const layFlat = ({ mesh, spots, sewn }: Pick<CutCloth, 'mesh' | 'spots' | 'sewn'>, lengthOf: (a: number, b: number) => number, others: readonly { wide: number; high: number }[] = []): FlatCloth => {
+export const layFlat = ({ mesh, spots, sewn, laid, exact }: Pick<CutCloth, 'mesh' | 'spots' | 'sewn' | 'laid' | 'exact'>, lengthOf: (a: number, b: number) => number, others: readonly { wide: number; high: number }[] = []): FlatCloth => {
   const { triangles } = mesh;
   const parents = Int32Array.from(triangles, (_, at) => at);
   const pieces = Int32Array.from({ length: triangles.length / 3 }, (_, triangle) => triangle);
@@ -257,9 +274,12 @@ export const layFlat = ({ mesh, spots, sewn }: Pick<CutCloth, 'mesh' | 'spots' |
     }
     const ends = Uint32Array.from([...lines.keys()].flatMap((line) => ClothMesh.ends(line)));
     const lengths = Float32Array.from(lines.values());
-    const flat = spread(mine, ends, lengths, outline(next, lengthOf, corners));
-    shrink(flat, held, own, (a, b) => lengthOf(corners[a], corners[b]));
-    settle(flat, cloth, mine);
+    const flat = laid ? startAt(held, own, (corner, triangle) => laid(corners[corner], triangle)) : spread(mine, ends, lengths, outline(next, lengthOf, corners));
+    if (laid) for (const [corner, place] of flat) cloth.set(place, corner * 2);
+    if (!exact) {
+      shrink(flat, held, own, (a, b) => lengthOf(corners[a], corners[b]));
+      settle(flat, cloth, mine);
+    }
     let [left, right, top, low] = [Infinity, -Infinity, Infinity, -Infinity];
     for (const corner of mine) {
       left = Math.min(left, cloth[corner * 2]);

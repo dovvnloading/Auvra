@@ -13,13 +13,20 @@ import type { TailoredCloth } from './tailored';
 export interface Making {
   pattern: Pattern;
   /** How it sits, once it is known how far each vertex is from its edges. */
-  sits: (cut: CutCloth) => Sits;
+  sits?: (cut: CutCloth) => Sits;
   finish: (name: EdgeName | SeamName, piece: PieceName, rim: boolean) => Finish;
   trims: readonly Trim[];
   /** What is sewn on along its neckline. */
   strip?: StripId;
   /** How many pleats go round it from its waistband down. */
   pleats?: number;
+  /** How large its weave or grain is beside that of other clothes: small things are made of finer stuff. */
+  weave?: number;
+  /** An edge its cloth is not folded in at: the threads of a fringe. */
+  raw?: EdgeName;
+  /** It goes round the neck: under a collar, or over it. What goes under is a band there, so many of its first vertices. */
+  round?: 'under' | 'over';
+  band?: number;
   /** How thick its cloth is, in decimetres. */
   thick: number;
   /** How far inside each edge skin can still be seen under it. */
@@ -30,7 +37,8 @@ export interface Making {
 export interface Cut {
   making: Making;
   cut: CutCloth;
-  sits: Sits;
+  /** Where it is on a body, and over the shoes that wears. */
+  puts: (positions: Float32Array, shoes: readonly Solid[]) => Float32Array;
   flat: FlatCloth;
   cloth: TailoredCloth;
   strip: Strip | null;
@@ -42,12 +50,16 @@ export interface Cut {
 const TURNED_IN = 0.12;
 
 export const cutGarment = (kit: TailorsKit, making: Making): Cut => {
-  const cut = cutOut(kit, making.pattern);
+  const own = making.pattern.own?.(kit);
+  const cut = own?.cut ?? cutOut(kit, making.pattern);
   const { mesh, rims } = cut;
-  const sits = making.sits(cut);
-  const hung = putOn(kit, cut, kit.basePositions, { ...sits, steps: 0 });
+  const sits = making.sits?.(cut);
+  const puts: Cut['puts'] = (positions, shoes) => (sits ? putOn(kit, cut, positions, sits, shoes) : own!.puts(positions));
+  const hung = sits ? putOn(kit, cut, kit.basePositions, { ...sits, steps: 0 }) : puts(kit.basePositions, []);
   const strip = making.strip ? cutStrip(cut, making.strip) : null;
   const flat = layFlat(cut, (a, b) => Math.hypot(hung[a * 3] - hung[b * 3], hung[a * 3 + 1] - hung[b * 3 + 1], hung[a * 3 + 2] - hung[b * 3 + 2]), strip ? [strip] : []);
+  const sewn: TailoredCloth = { sewn: sew(cut, flat, making.finish, strip), side: flat.side, trims: trimsOn(cut, flat, making.trims), pleats: making.pleats ?? 0, weave: making.weave ?? 1 };
+  if (own) return { making, cut, puts, flat, strip, cloth: sewn, hides: own.hides };
   const { triangles, arm, joints } = bodyMapOf(kit);
   const base = kit.basePositions;
   const under = [...new Set(triangles)].filter((vertex) => {
@@ -58,11 +70,12 @@ export const cutGarment = (kit: TailorsKit, making: Making): Cut => {
   const names = [...new Set(rims.values())];
   const off = names.map((name) => farFrom(mesh, [...rims].filter(([, own]) => own === name).map(([edge]) => edge), places, under.length));
   const hides = under.filter((_, at) => names.every((name, index) => off[index][at] > (making.shows[name] ?? 0.5)));
-  return { making, cut, sits, flat, strip, cloth: { sewn: sew(cut, flat, making.finish, strip), side: flat.side, trims: trimsOn(cut, flat, making.trims), pleats: making.pleats ?? 0 }, hides };
+  return { making, cut, puts, flat, strip, cloth: sewn, hides };
 };
 
 /** Whether a garment is over a place on the body: given three body vertices round it and their shares. */
-export const isOver = (kit: TailorsKit, { pattern: { edges } }: Making, vertices: readonly number[], weights: readonly number[]): boolean => {
+export const isOver = (kit: TailorsKit, { pattern: { edges, own } }: Making, vertices: readonly number[], weights: readonly number[]): boolean => {
+  if (own) return false;
   const { arm, joints } = bodyMapOf(kit);
   const base = kit.basePositions;
   const mean = (of: (vertex: number) => number) => vertices.reduce((sum, vertex, at) => sum + weights[at] * of(vertex), 0);
@@ -88,9 +101,9 @@ const unitOf = ([x, y, z]: Triple): Triple => {
 };
 
 /** Puts a cut garment on a body, as an add-on that hangs from that body's skin. `over` is the body as large as it is with what is worn under the garment, and `shoes` those it wears. */
-export const wear = (kit: TailorsKit, { making, cut, sits, flat, strip, hides }: Cut, positions: Float32Array, name: Pick<KitItem, 'id' | 'label' | 'slot'>, over: Float32Array = positions, shoes: readonly Solid[] = []): KitItem => {
+export const wear = (kit: TailorsKit, { making, cut, puts, flat, strip, hides }: Cut, positions: Float32Array, name: Pick<KitItem, 'id' | 'label' | 'slot'>, over: Float32Array = positions, shoes: readonly Solid[] = []): KitItem => {
   const { mesh, rims } = cut;
-  const at = putOn(kit, cut, over, sits, shoes);
+  const at = puts(over, shoes);
   const { count, triangles } = mesh;
   const placeOf = (vertex: number): Triple => [at[vertex * 3], at[vertex * 3 + 1], at[vertex * 3 + 2]];
   const normals = new Float32Array(count * 3);
@@ -112,7 +125,8 @@ export const wear = (kit: TailorsKit, { making, cut, sits, flat, strip, hides }:
   for (let corner = 0; corner < flat.triangles.length; corner += 1) {
     const [a, b, tip] = [corner, corner % 3 === 2 ? corner - 2 : corner + 1, corner % 3 ? corner - 1 : corner + 2].map((other) => flat.triangles[other]);
     const [one, two] = [a, b].map((other) => flat.corners[other]);
-    if (!rims.has(ClothMesh.edge(one, two))) continue;
+    const rim = rims.get(ClothMesh.edge(one, two));
+    if (!rim || rim === making.raw) continue;
     edges.push([a, b]);
     const square = (from: readonly number[], to: readonly number[], far: readonly number[]): number[] => {
       const along = to.map((value, axis) => value - from[axis]);
@@ -169,6 +183,7 @@ export const wear = (kit: TailorsKit, { making, cut, sits, flat, strip, hides }:
 
   const outside = flat.triangles.length / 3;
   const collar = faces.length / 3;
+  const seamed = on.length;
   if (strip) {
     const placed = placeStrip(strip, at, normals, triangles);
     const first = on.length;
@@ -199,9 +214,10 @@ export const wear = (kit: TailorsKit, { making, cut, sits, flat, strip, hides }:
       anchorOffsets[own * 3 + axis] = places[own * 3 + axis] - skin;
     }
   });
+  const standsOff: KitItem['standsOff'] = making.round === 'over' ? [0, making.band ?? 0] : strip ? [seamed, vertexCount] : undefined;
   return {
     ...name, kind: 'clothes', depth: 0, vertexCount, anchorVertices, anchorWeights, anchorOffsets, scales: [null, null, null],
     surface: { corners: Uint16Array.from(corners), uvs: Float32Array.from(uvs), triangles: Uint16Array.from(faces) },
-    covers: { outside, collar, hooded: making.strip === 'hood' }, hiddenRuns: runsOf(hides), offSkin: null, underCloth: null, thumbUrl: null, material: { mode: 'opaque', doubleSided: true } as KitItem['material'],
+    covers: { outside, collar, hooded: making.strip === 'hood', round: making.round ?? null, band: making.band ?? 0 }, ...(standsOff ? { standsOff } : {}), hiddenRuns: hides.length ? runsOf(hides) : null, offSkin: null, underCloth: null, thumbUrl: null, material: { mode: 'opaque', doubleSided: true } as KitItem['material'],
   };
 };

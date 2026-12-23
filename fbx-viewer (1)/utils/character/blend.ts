@@ -87,6 +87,7 @@ export const blendRecipes = (kit: CharacterKit, from: CharacterRecipe, to: Chara
       next.outfit = to.outfit;
       next.shoes = to.shoes;
       next.hat = to.hat;
+      next.glasses = to.glasses;
       next.cloth = to.cloth;
       next.clothes = to.clothes;
     }

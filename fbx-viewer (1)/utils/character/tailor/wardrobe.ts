@@ -1,4 +1,5 @@
 import { CLOTH_PATTERNS, GARMENTS, PATTERN_SIZES, PLAIN_CLOTH, type ClothLook, type ClothPart } from '../clothLook';
+import { FINISHES } from '../piercings';
 import { FABRICS } from './fabrics';
 import { TAILORED_SLOTS, tailoredNamed, type GarmentShape, type ShapeKey, type TailoredSlot } from './garments';
 import type { TailoredLook } from './tailored';
@@ -18,7 +19,7 @@ export type Wardrobe = Readonly<Record<TailoredSlot, TailoredPiece | null>> & {
   readonly tucked: boolean;
 };
 
-export const NO_WARDROBE: Wardrobe = { top: null, bottom: null, over: null, tucked: false };
+export const NO_WARDROBE: Wardrobe = { top: null, bottom: null, over: null, hands: null, waist: null, neck: null, tucked: false };
 
 const WHITE = '#f2efe8';
 const EARTH = '#5a4632';
@@ -33,7 +34,21 @@ export const freshPiece = (garment: string, shape: Partial<GarmentShape> = {}, l
   };
 };
 
-export const wearsTailored = ({ top, bottom, over }: Wardrobe): boolean => Boolean(top ?? bottom ?? over);
+/** Belts higher than this go round the waist of what is worn on top, and those below it through the loops of trousers. */
+const LOOPS_UP_TO = 0.4;
+const LOOPED: readonly string[] = ['jeans', 'chinos', 'cargo'];
+
+type Cut = Pick<TailoredPiece, 'garment' | 'shape'> | null | undefined;
+
+/** Whether a belt is worn low, on what is worn below: a dress has nothing there to put it on. */
+export const isLow = ({ waist, top }: { waist?: Cut; top?: Cut }): boolean => Boolean(waist && waist.shape.length < LOOPS_UP_TO && top?.garment !== 'dress');
+/** Whether a belt goes through the loops of trousers. */
+export const throughLoops = (clothes: { waist?: Cut; bottom?: Cut; top?: Cut }): boolean => isLow(clothes) && LOOPED.includes(clothes.bottom?.garment ?? '');
+
+/** Whether what is worn round the neck is tied under a collar, and so goes on before a jacket. */
+export const isTied = ({ neck }: { neck?: Pick<TailoredPiece, 'garment'> | null }): boolean => neck?.garment === 'tie' || neck?.garment === 'bow-tie';
+
+export const wearsTailored = (clothes: Wardrobe): boolean => TAILORED_SLOTS.some((slot) => clothes[slot]);
 
 const clamp = (value: unknown, low: number, high: number, fallback: number): number => (typeof value === 'number' && Number.isFinite(value) ? Math.min(high, Math.max(low, value)) : fallback);
 const colourOr = (value: unknown, fallback: string): string => (typeof value === 'string' && /^#[0-9a-f]{6}$/i.test(value) ? value.toLowerCase() : fallback);
@@ -62,13 +77,14 @@ const readPiece = (stored: unknown, slot: TailoredSlot): TailoredPiece | null =>
       dirtColour: colourOr(own.dirtColour, look.dirtColour),
       washed: amount('washed'),
       creased: amount('creased'),
+      ...(look.metal ? { metal: FINISHES.find(({ id }) => id === own.metal)?.id ?? look.metal } : {}),
     },
   };
 };
 
 export const readWardrobe = (stored: unknown): Wardrobe => {
   const source = recordOf(stored);
-  return { top: readPiece(source.top, 'top'), bottom: readPiece(source.bottom, 'bottom'), over: readPiece(source.over, 'over'), tucked: source.tucked === true };
+  return { ...Object.fromEntries(TAILORED_SLOTS.map((slot) => [slot, readPiece(source[slot], slot)])) as Record<TailoredSlot, TailoredPiece | null>, tucked: source.tucked === true };
 };
 
 /** The shape settings a garment has, in the order they are shown. */
@@ -90,14 +106,14 @@ type Apart = readonly [garment: string, shape?: Partial<GarmentShape>, look?: Pa
 const JEANS: Apart = ['jeans'];
 const TEE: Apart = ['tee'];
 /** What each of the kit's whole outfits comes apart into. */
-const SEPARATES: Readonly<Record<string, { top: Apart; bottom: Apart; over?: Apart; tucked?: boolean }>> = {
+const SEPARATES: Readonly<Record<string, { top: Apart; bottom: Apart; over?: Apart; neck?: Apart; tucked?: boolean }>> = {
   'clothes-denim-shirt-jeans': { top: ['shirt', {}, { fabric: 'denim' }], bottom: JEANS },
   'clothes-check-shirt-jeans': { top: ['shirt', {}, { pattern: 'tartan' }], bottom: JEANS },
   'clothes-jacket-jeans': { top: TEE, bottom: JEANS, over: ['bomber'] },
   'clothes-white-tee-jeans': { top: TEE, bottom: JEANS },
   'clothes-blue-tee-jeans': { top: TEE, bottom: JEANS },
   'clothes-long-sleeve-jeans': { top: ['long-sleeve'], bottom: JEANS },
-  'clothes-suit-tie': { top: ['shirt'], bottom: ['chinos', {}, { fabric: 'wool' }], over: ['blazer'], tucked: true },
+  'clothes-suit-tie': { top: ['shirt'], bottom: ['chinos', {}, { fabric: 'wool' }], over: ['blazer'], neck: ['tie', {}, { pattern: 'plain' }], tucked: true },
   'clothes-overalls': { top: TEE, bottom: JEANS },
   'clothes-fitted-tee-jeans': { top: ['tee', { fit: 0.1 }], bottom: ['jeans', { fit: 0.15 }] },
   'clothes-loose-tee-shorts': { top: ['tee', { fit: 0.6 }], bottom: ['shorts'] },
@@ -114,9 +130,11 @@ export const separatesOf = (outfit: string, cloth: Partial<Record<ClothPart, Clo
     return freshPiece(garment, shape, { ...look, ...(ground ? { colour: ground } : {}), ...(pattern === 'plain' ? {} : { pattern, second, size }) });
   };
   return {
+    ...NO_WARDROBE,
     top: inColour(apart.top, apart.over ? 'under' : 'top'),
     bottom: inColour(apart.bottom, 'bottom'),
     over: apart.over ? inColour(apart.over, 'top') : null,
+    neck: apart.neck ? inColour(apart.neck, 'tie') : null,
     tucked: apart.tucked ?? false,
   };
 };

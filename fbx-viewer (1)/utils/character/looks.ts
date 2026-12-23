@@ -17,8 +17,12 @@ export const EYES = { roughness: 0.42, coat: 1, coatRoughness: 0.025 } as const;
 /** Teeth sit in the shade of the mouth, which nothing else tells the light. */
 export const TEETH_SHADE = 0.92;
 
-/** Jewellery mirrors the light round it more than its pictures alone say: it is polished. */
+/** Jewellery and glasses mirror the light round them more than their pictures alone say: they are polished. */
+export const isPolished = ({ kind, id }: Pick<KitItem, 'kind' | 'id'>): boolean => kind === 'jewellery' || id === 'glasses';
 export const JEWELLERY_COAT = { coat: 0.35, coatRoughness: 0.04 } as const;
+
+/** Glass is clear but for what its picture covers, and mirrors all it can. The cover is a little under 1, or it would be drawn as a card is: solid in the middle, see-through at its edge. */
+export const LENSES = { cover: 0.99, bends: 2, coat: 1, coatRoughness: 0.02 } as const;
 
 /** Teeth and gums are wet: a thin clear coat, which the lips keep from mirroring all it would in the open. */
 export const SPIT = { coat: 0.55, coatRoughness: 0.07 } as const;

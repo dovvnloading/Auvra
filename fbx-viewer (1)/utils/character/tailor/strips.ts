@@ -34,6 +34,8 @@ const smooth = (value: number, from: number, to: number): number => {
 };
 
 const LAPELS_FROM = 0.36;
+/** Where a neckline comes down to this height in front, one strip ends and the next begins. */
+const PARTED_AT = 5.45;
 const SHAPES: Readonly<Record<StripId, Shape>> = {
   'shirt collar': {
     back: [[0, 0], [-0.02, 0.13], [-0.01, 0.27], [0.015, 0.33], [0.05, 0.33], [0.085, 0.25], [0.11, 0.1], [0.12, -0.04], [0.12, -0.14]],
@@ -84,6 +86,8 @@ export interface Strip {
   /** Where on the neckline each column is sewn on, from the front round to the front: between two of its vertices, and how far from the first to the second. */
   columns: readonly { from: number; to: number; share: number }[];
   rows: number;
+  /** How far along from the middle of the back it is parted, if it is. */
+  parted: number;
   /** By column: how far round towards the front it is, 0 at the middle of the back and 1 at the front. */
   turns: Float32Array;
   /** The vertices beside the neckline's that tell which way the cloth runs there, by column. */
@@ -133,15 +137,19 @@ export const cutStrip = ({ mesh, rims }: Pick<CutCloth, 'mesh' | 'rims'>, id: St
   const lengths = [0];
   for (let at = 1; at < vertices.length; at += 1) lengths.push(lengths[at - 1] + mesh.apart(vertices[at - 1], vertices[at]));
   const whole = lengths[lengths.length - 1];
+  // However long the neckline, its notch is at the front of the shoulder: what is behind that and what is before it are each drawn out to fit.
+  const inFront = vertices.map((vertex, at) => (places[vertex * 3 + 2] > 0.3 && places[vertex * 3 + 1] < PARTED_AT ? Math.abs(lengths[at] / whole - 0.5) * 2 : 1));
+  const notch = parted === undefined ? 1 : Math.max(0.2, Math.min(0.8, Math.min(...inFront)));
+  const turnAt = (far: number) => (parted === undefined ? far : far < notch ? (far / notch) * parted : parted + ((far - notch) / (1 - notch)) * (1 - parted));
   // Where its outline has a corner there must be columns to make it.
-  const extra = parted === undefined ? [] : [1, -1].flatMap((side) => [-0.02, -0.004, 0.004, 0.018, 0.034].map((by) => (0.5 + side * (parted + by) * 0.5) * whole));
+  const extra = parted === undefined ? [] : [1, -1].flatMap((side) => [-0.02, -0.004, 0.004, 0.018, 0.034].map((by) => (0.5 + side * (notch + by * (by < 0 ? notch / parted : (1 - notch) / (1 - parted))) * 0.5) * whole));
   const stops = [...lengths, ...extra].sort((a, b) => a - b);
   const columns = stops.map((stop) => {
     const next = Math.max(1, lengths.findIndex((length) => length >= stop));
     const span = lengths[next] - lengths[next - 1] || 1;
     return { from: vertices[next - 1], to: vertices[next], share: Math.max(0, Math.min(1, (stop - lengths[next - 1]) / span)) };
   });
-  const turns = Float32Array.from(stops, (stop) => (joined ? 1 - Math.abs(stop / whole - 0.5) * 2 : Math.abs(stop / whole - 0.5) * 2));
+  const turns = Float32Array.from(stops, (stop) => (joined ? 1 - Math.abs(stop / whole - 0.5) * 2 : turnAt(Math.abs(stop / whole - 0.5) * 2)));
   const rows = SHAPES[id].back.length + TURNED_UNDER.length;
   const cloth = new Float32Array(rows * columns.length * 2);
   const triangles: number[] = [];
@@ -162,21 +170,21 @@ export const cutStrip = ({ mesh, rims }: Pick<CutCloth, 'mesh' | 'rims'>, id: St
     high = Math.max(high, across);
   });
   const inwards = columns.map(({ from, to }) => [...beside.get(from)!, ...beside.get(to)!]);
-  return { id, columns, rows, turns, inwards, cloth, wide: whole, high, triangles: Uint32Array.from(triangles) };
+  return { id, columns, rows, parted: (notch * whole) / 2, turns, inwards, cloth, wide: whole, high, triangles: Uint32Array.from(triangles) };
 };
 
 /** How far each place of a strip is from its free edge or its ends and how far along that is, then how far it is from where it is parted and how far along that. */
-export const stripLines = ({ id, columns, rows, turns, cloth, wide }: Strip): Float32Array => {
+export const stripLines = ({ id, columns, rows, parted: notch, turns, cloth, wide }: Strip): Float32Array => {
   const out = new Float32Array(rows * columns.length * 4);
   const { parted } = SHAPES[id];
   const last = rows - 1 - TURNED_UNDER.length;
-  turns.forEach((turn, column) => {
+  turns.forEach((_, column) => {
     const edge = cloth[(last * columns.length + column) * 2 + 1];
     for (let row = 0; row < rows; row += 1) {
       const at = row * columns.length + column;
       const [along, across] = [cloth[at * 2], cloth[at * 2 + 1]];
       const [toEdge, toEnd] = [Math.abs(edge - across), Math.min(along, wide - along)];
-      const line = parted === undefined ? [9, 0] : [Math.abs(turn - parted) * wide * 0.5, across];
+      const line = parted === undefined ? [9, 0] : [Math.abs(Math.abs(along - wide / 2) - notch), across];
       out.set([...(toEdge <= toEnd ? [toEdge, along] : [toEnd, across]), ...line], at * 4);
     }
   });
