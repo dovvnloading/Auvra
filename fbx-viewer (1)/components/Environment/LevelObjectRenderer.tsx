@@ -7,6 +7,7 @@ import { LoadedModelData, LevelObject } from '../../types';
 import { getComponentDefinition } from '../../runtime/components/registry';
 import { useModelSwing } from '../../runtime/useModelSwing';
 import { cloneCharacterModel } from '../../utils/mountedParts';
+import { setModelShadows } from '../../utils/processing/ModelMaterials';
 import { applyMaterialInstances } from '../../utils/materialInstances';
 
 /**
@@ -80,11 +81,8 @@ export const LevelObjectRenderer = forwardRef<THREE.Group, LevelObjectRendererPr
         c.userData = { ...c.userData, levelObjectId: data.id };
         c.traverse((child) => {
             child.userData = { ...child.userData, levelObjectId: data.id };
-            if ((child as THREE.Mesh).isMesh) {
-                child.castShadow = castShadow;
-                child.receiveShadow = receiveShadow;
-            }
         });
+        setModelShadows(c, castShadow, receiveShadow);
         return c;
     }, [isGizmo, model, data.id, castShadow, receiveShadow]);
 

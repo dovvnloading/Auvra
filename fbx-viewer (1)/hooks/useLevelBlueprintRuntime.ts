@@ -25,6 +25,7 @@ import { releaseSessionMaterials, setObjectMaterialValue } from '../utils/materi
 import { findActorObject3D, isPureWorldNodeType, PLAYER_ACTOR_ID, setActorMorphTarget, WORLD_NODE_EXECUTORS, WorldExecutionContext, WorldNodeServices } from './levelBlueprintNodes/world';
 import { getLiveSpline, liveSplineQuery } from '../runtime/splineRegistry';
 import { KMH, vehicleSession, type VehicleSessionEvent } from '../runtime/vehicles';
+import { say } from '../runtime/face/speaking';
 import { particleEmitters } from '../runtime/particleEmitters';
 import { setWorldTime, setWorldWeather, worldTime, worldWeather } from '../runtime/weather';
 import { setWorldSkyPreset } from '../runtime/sky/skyDirector';
@@ -270,6 +271,7 @@ export const useLevelBlueprintRuntime = ({
     const services = useMemo<WorldNodeServices>(() => ({
         spawnPrefab: (prefabId, position) => world.current.runtimeServices?.spawnPrefab(prefabId, position) ?? [],
         playSound: (audioId, bus) => world.current.runtimeServices?.playSound(audioId, bus),
+        say: (objectId, voice, text) => { say({ objectId, voice, text }); },
         makeNoise: (position, radius) => world.current.noises?.report(position, radius, null),
         getObject: id => world.current.getObject?.(id) ?? null,
         setObjectTransform: (id, partial) => world.current.setObjectTransform?.(id, partial),

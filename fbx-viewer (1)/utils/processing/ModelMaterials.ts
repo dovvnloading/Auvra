@@ -19,6 +19,24 @@ export const CARD_ALPHA_CUTOFF = 0.5;
 /** userData flag on the copy of a mesh that draws its cards' fringe. */
 export const CARD_FRINGE_KEY = 'alphaCardFringe';
 
+const isFringe = (node: THREE.Object3D): boolean => node.userData[CARD_FRINGE_KEY] === true;
+
+/** Has the fringes of a copied model move with their cards again: a copy gives each mesh blend shape amounts of its own, and clips set only the cards'. */
+export const joinCardFringes = (root: THREE.Object3D): void => root.traverse((node) => {
+  const cards = node.parent as THREE.Mesh | null;
+  if (isFringe(node) && cards?.morphTargetInfluences) (node as THREE.Mesh).morphTargetInfluences = cards.morphTargetInfluences;
+});
+
+/** userData flag on a mesh whose pictures already have the shade it stands in (teeth, by the lips): a shadow cast on it would be a second one. */
+export const OWN_SHADE_KEY = 'ownShade';
+
+/** Has a model's meshes cast and take shadows, but for a fringe, whose cards cast theirs already, and what is shaded as it is. */
+export const setModelShadows = (root: THREE.Object3D, cast: boolean, take: boolean): void => root.traverse((node) => {
+  if (!(node as THREE.Mesh).isMesh) return;
+  node.castShadow = cast && !isFringe(node);
+  node.receiveShadow = take && node.userData[OWN_SHADE_KEY] !== true;
+});
+
 /** A card: see-through by its texture's alpha at full opacity and blended normally (not glass, not a glow). */
 export const isAlphaCard = (material: THREE.Material): boolean => {
   const m = material as THREE.MeshPhysicalMaterial;

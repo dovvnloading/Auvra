@@ -3,6 +3,7 @@ import { resolve } from 'node:path';
 import { gunzipSync } from 'node:zlib';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { findClipForRole } from '../../components/AnimationGraph/utils/clipMatching';
+import { FACE_SHAPES, SPEECH_SHAPES } from '../../runtime/face/faceNames';
 import { BodyShaper, DEFAULT_MACROS, type BodyMacros } from '../../utils/character/body';
 import { CharacterKit } from '../../utils/character/kit';
 import { movementClips } from '../../utils/character/movementClips';
@@ -43,9 +44,9 @@ const placesIn = ({ positions, skeleton }: Body, pose: Pose) => {
 };
 
 describe('movements', () => {
-  it('come round to where they began, using only face movements the kit has', () => {
+  it('come round to where they began, using only shapes a face is known to have', () => {
     const { build } = bodyOf();
-    const known = new Set(kit.expressions.map(({ id }) => id));
+    const known = new Set([...FACE_SHAPES, ...SPEECH_SHAPES].map(({ name }) => name));
     for (const movement of MOVEMENTS) {
       const [first, last] = [movement.at(build, 0), movement.at(build, 1)];
       const numbers = (value: unknown): number[] => (typeof value === 'number' ? [value] : value && typeof value === 'object' ? Object.values(value).flatMap(numbers) : []);
@@ -127,7 +128,7 @@ describe('clips of movements', () => {
       }
       for (const amounts of face.values()) expect(amounts).toHaveLength(times.length);
     }
-    expect(clips.find(({ name }) => name === 'Talk')!.face.has('mouth-open')).toBe(true);
+    expect(clips.find(({ name }) => name === 'Talk')!.face.has('viseme_aa')).toBe(true);
   });
 });
 

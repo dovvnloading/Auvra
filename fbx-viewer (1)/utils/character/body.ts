@@ -1,4 +1,5 @@
 import type { CharacterKit, KitItem, KitSlider } from './kit';
+import { madeShape, speechMix, type Ancestry } from './faceShapes';
 import { faceShape, keepTongueIn } from './mouth';
 import { NO_PIERCINGS, type Piercings } from './piercings';
 import { stretchKey, stretchLobes } from './stretchedLobes';
@@ -253,6 +254,8 @@ export const faceScale = (kit: CharacterKit, positions: Float32Array): number =>
   return base > 0 ? span(positions) / base : 1;
 };
 
+const ANCESTRIES: readonly Ancestry[] = ['african', 'asian', 'caucasian'];
+
 /** Every vertex of the body a face movement can move. */
 const movedByFace = new WeakMap<CharacterKit, Uint8Array>();
 
@@ -264,6 +267,8 @@ export const isOnFace = (kit: CharacterKit, { anchorVertices, anchorWeights }: P
     for (const { african, asian, caucasian } of kit.expressions) {
       for (const index of [african, asian, caucasian]) for (const vertex of faceShape(kit, index).vertices) moved[vertex] = 1;
     }
+    // Eyes turn and a tongue comes out by shapes the kit has none of.
+    for (const name of ['eyeLookOutLeft', 'eyeLookOutRight', 'tongueOut']) for (const vertex of madeShape(kit, name, 'caucasian')!.vertices) moved[vertex] = 1;
     movedByFace.set(kit, moved);
   }
   for (let anchor = 0; anchor < anchorVertices.length; anchor += 1) if (anchorWeights[anchor] && moved[anchorVertices[anchor]]) return true;
@@ -271,20 +276,27 @@ export const isOnFace = (kit: CharacterKit, { anchorVertices, anchorWeights }: P
 };
 
 /**
- * Adds the face movement `id` at `amount` to `out` (kit vertex places): the three ancestries'
- * versions of it mixed as the body mixes them, sized to the head of the body shaped to `positions`
- * (they are made on the kit's own head).
+ * Adds the face movement `id` at `amount` to `out` (kit vertex places): one of the kit's, or one of the shapes made of them
+ * (faceShapes.ts). The three ancestries' versions of it are mixed as the body mixes them, sized to the head of the body
+ * shaped to `positions` (they are made on the kit's own head).
  */
 export const addExpression = (kit: CharacterKit, macros: BodyMacros, positions: Float32Array, id: string, amount: number, out: Float32Array): void => {
+  if (!amount) return;
+  const said = speechMix(id);
+  if (said) {
+    for (const [part, share] of Object.entries(said)) addExpression(kit, macros, positions, part, share * amount, out);
+    return;
+  }
   const expression = kit.expressions.find((entry) => entry.id === id);
-  if (!expression || !amount) return;
   const shares = [Math.max(0, macros.african), Math.max(0, macros.asian), Math.max(0, macros.caucasian)];
   const total = shares[0] + shares[1] + shares[2];
   const scale = faceScale(kit, positions) * amount;
-  [expression.african, expression.asian, expression.caucasian].forEach((index, at) => {
+  ANCESTRIES.forEach((ancestry, at) => {
     const share = total > 0 ? shares[at] / total : 1 / 3;
     if (!(share > 0)) return;
-    const { vertices, offsets } = faceShape(kit, index);
+    const shape = expression ? faceShape(kit, expression[ancestry]) : madeShape(kit, id, ancestry);
+    if (!shape) return;
+    const { vertices, offsets } = shape;
     const weight = share * scale;
     for (let step = 0; step < vertices.length; step += 1) {
       const vertex = vertices[step] * 3;

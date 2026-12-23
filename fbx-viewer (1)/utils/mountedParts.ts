@@ -1,5 +1,6 @@
 import type * as THREE from 'three';
 import { SkeletonUtils } from 'three-stdlib';
+import { joinCardFringes } from './processing/ModelMaterials';
 
 /**
  * MOUNTED PARTS
@@ -20,6 +21,7 @@ export const markMountedPart = (object: THREE.Object3D): void => {
 /** Copies a character model, skeleton and all, without the parts mounted on the source. */
 export const cloneCharacterModel = <T extends THREE.Object3D>(source: T): T => {
     const copy = SkeletonUtils.clone(source) as T;
+    joinCardFringes(copy);
     const mounted: THREE.Object3D[] = [];
     copy.traverse(node => {
         if (node !== copy && node.userData[MOUNTED_PART] === true) mounted.push(node);

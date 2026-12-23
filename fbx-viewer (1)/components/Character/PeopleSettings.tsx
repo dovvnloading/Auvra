@@ -79,6 +79,9 @@ export const PeopleSettings: React.FC<PeopleSettingsProps> = ({ kit, recipe, onC
     if (made !== recipe) onChange(made, 'blend');
   };
 
+  // Speech and recordings that were kept stay, whoever they are for next.
+  const withTakes = (person: CharacterRecipe): CharacterRecipe => (recipe.takes.length ? { ...person, takes: recipe.takes } : person);
+
   const anchor = useRef<HTMLButtonElement>(null);
   const [choosing, setChoosing] = useState(false);
   const everyone: readonly Other[] = [
@@ -95,10 +98,10 @@ export const PeopleSettings: React.FC<PeopleSettingsProps> = ({ kit, recipe, onC
             <ItemPicker
               label="Ready-made people"
               choices={people.map((person) => ({ id: person.id, label: person.name, picture: person.portrait }))}
-              value={people.find((person) => sameRecipe(person.recipe, recipe))?.id ?? null}
+              value={people.find((person) => sameRecipe(withTakes(person.recipe), recipe))?.id ?? null}
               onChange={(id) => {
                 const person = people.find((candidate) => candidate.id === id);
-                if (person) onChange(person.recipe);
+                if (person) onChange(withTakes(person.recipe));
               }}
               captions
               columns={4}

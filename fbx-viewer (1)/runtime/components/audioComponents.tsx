@@ -8,6 +8,7 @@ import { useGameContent } from '../GameContentContext';
 import { useRuntimeServices } from '../RuntimeServicesContext';
 import type { ComponentDefinition, ComponentRenderProps } from './types';
 import { useAudioOcclusion } from '../audioOcclusion';
+import { mouthOfPlaying, speak } from '../face/speaking';
 import { SpatialAudioListener, SpatialPositionalAudio } from '../spatialAudio';
 
 // --- SHARED AUDIO PLUMBING (level emitters, weapon sounds and the audioSource component) ---
@@ -102,7 +103,7 @@ export const findAudioAsset = (assets: AudioData[], reference: string): AudioDat
 // --- AUDIO SOURCE COMPONENT ---
 
 export const AUDIO_SOURCE_DEFAULTS = {
-    audioId: '', volume: 1, loop: true, spatial: true, autoplay: true, bus: 'sfx' as AudioBus, refDistance: 1
+    audioId: '', volume: 1, loop: true, spatial: true, autoplay: true, bus: 'sfx' as AudioBus, refDistance: 1, voice: false
 };
 
 const readNumber = (component: LevelComponent, key: string, fallback: number): number => {
@@ -128,7 +129,8 @@ export const readAudioSourceSettings = (component: LevelComponent): typeof AUDIO
         spatial: readBoolean(component, 'spatial', AUDIO_SOURCE_DEFAULTS.spatial),
         autoplay: readBoolean(component, 'autoplay', AUDIO_SOURCE_DEFAULTS.autoplay),
         bus: isAudioBus(bus) ? bus : AUDIO_SOURCE_DEFAULTS.bus,
-        refDistance: clamp(readNumber(component, 'refDistance', AUDIO_SOURCE_DEFAULTS.refDistance), 0.01, 1000)
+        refDistance: clamp(readNumber(component, 'refDistance', AUDIO_SOURCE_DEFAULTS.refDistance), 0.01, 1000),
+        voice: readBoolean(component, 'voice', AUDIO_SOURCE_DEFAULTS.voice)
     };
 };
 
@@ -137,7 +139,7 @@ const AudioSourcePlayback: React.FC<ComponentRenderProps> = ({ component, object
     const camera = useThree(state => state.camera);
     const { audioAssets } = useGameContent();
     const mixer = useRuntimeMixer();
-    const { audioId, volume, loop, spatial, autoplay, bus, refDistance } = readAudioSourceSettings(component);
+    const { audioId, volume, loop, spatial, autoplay, bus, refDistance, voice } = readAudioSourceSettings(component);
     const url = findAudioAsset(audioAssets, audioId)?.url;
     const [sound, setSound] = useState<Sound | null>(null);
     const autoplayRef = useRef(autoplay);
@@ -179,6 +181,9 @@ const AudioSourcePlayback: React.FC<ComponentRenderProps> = ({ component, object
         routeSoundToBus(sound, mixer, bus);
     }, [sound, mixer, volume, loop, refDistance, bus]);
 
+    // The object's Face component moves its mouth with it.
+    useEffect(() => (sound && voice ? speak(object.id, mouthOfPlaying(sound)) : undefined), [sound, voice, object.id]);
+
     return sound ? <primitive object={sound} /> : null;
 };
 
@@ -212,7 +217,8 @@ export const AUDIO_COMPONENTS: ComponentDefinition[] = [
                     { label: 'UI', value: 'ui' }, { label: 'Master', value: 'master' }
                 ]
             },
-            { key: 'refDistance', label: 'Full-Volume Distance', type: 'number', default: AUDIO_SOURCE_DEFAULTS.refDistance, min: 0.01, max: 1000, step: 0.1 }
+            { key: 'refDistance', label: 'Full-Volume Distance', type: 'number', default: AUDIO_SOURCE_DEFAULTS.refDistance, min: 0.01, max: 1000, step: 0.1 },
+            { key: 'voice', label: "The Object's Voice (moves its Face)", type: 'boolean', default: AUDIO_SOURCE_DEFAULTS.voice }
         ],
         Render: AudioSourceRender
     }

@@ -23,7 +23,7 @@ const HISTORY_COALESCE_MS = 1000;
 /** Palette sections for the registry-driven nodes, in display order. */
 const WORLD_PALETTE_GROUPS: { label: string, types: WorldNodeType[] }[] = [
     { label: 'Actors', types: ['SpawnPrefab', 'GetActorTransform', 'SetActorTransform', 'ApplyImpulse', 'Raycast'] },
-    { label: 'Audio & Input', types: ['PlaySound', 'MakeNoise', 'InputActionPressed'] },
+    { label: 'Audio & Input', types: ['PlaySound', 'Say', 'MakeNoise', 'InputActionPressed'] },
     { label: 'Animation', types: ['PlayPlayerAnimation', 'SetMorphTarget'] },
     { label: 'Materials', types: ['SetMaterialNumber', 'SetMaterialColour'] },
     { label: 'Player', types: ['DamagePlayer', 'HealPlayer', 'GetPlayerHealth', 'AddAmmo', 'GiveWeapon'] },

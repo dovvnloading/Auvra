@@ -218,6 +218,20 @@ const RegistryNodeFields: React.FC<RegistryNodeFieldsProps> = ({
             );
         }
 
+        if (node.type === 'Say' && pin.name === 'Voice') {
+            const missing = text !== '' && audioAssets.length > 0 && !audioAssets.some(a => a.id === text);
+            return (
+                <>
+                    <select id={fieldId(pin)} value={text} onChange={(e) => setDefault(pin, e.target.value, titled(audioAssets.find(a => a.id === e.target.value)?.name))} className={FIELD_CLASS}>
+                        <option value="">None: only its lips move</option>
+                        {missing && <option value={text} disabled>Missing sound</option>}
+                        {audioAssets.map(audio => <option key={audio.id} value={audio.id}>{audio.name}</option>)}
+                    </select>
+                    {missing && <Warning>Missing sound: it was deleted.</Warning>}
+                </>
+            );
+        }
+
         if (node.type === 'PlaySound' && pin.name === 'Sound') {
             const missing = text !== '' && audioAssets.length > 0 && !audioAssets.some(a => a.id === text);
             return (

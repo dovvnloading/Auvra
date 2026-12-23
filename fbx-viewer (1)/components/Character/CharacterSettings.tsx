@@ -3,7 +3,6 @@ import { SearchIcon } from '../UI/Icons';
 import { ColourField } from '../UI/ColourPicker';
 import { Section, TextInput } from '../UI/kit';
 import { DEFAULT_MACROS, ageInYears, ageSetting, isOneWay, type BodyMacros } from '../../utils/character/body';
-import { FACE_MOVEMENTS, FACE_PARTS } from '../../utils/character/faceMovements';
 import type { CharacterKit, KitItemKind, KitItemSlot, KitSlider } from '../../utils/character/kit';
 import { naturalHair } from '../../utils/character/hairDye';
 import { takesBeads } from '../../utils/character/hairBeads';
@@ -15,9 +14,11 @@ import { swingingHair } from '../../utils/character/softParts';
 import { ItemPicker, SettingGroup, SettingRow, type PickerChoice } from './controls';
 import { ClothColours } from './ClothSettings';
 import { BeadSettings } from './BeadSettings';
+import { FaceShapePicker, TakeSettings } from './FaceSettings';
 import { HairColour, HairLength } from './HairSettings';
 import { FacialHair, FollowingColour, MakeupGroup } from './LookSettings';
 import { DETAIL_GROUPS, SLIDER_ORDER, SLIDER_WORDS, type DetailPage } from './sliderWords';
+import type { TakeWork } from './useTakes';
 
 export type SettingsPage = 'people' | 'body' | 'face' | 'skin' | 'teeth' | 'piercings' | 'hair' | 'clothes';
 
@@ -59,15 +60,17 @@ export interface CharacterSettingsProps {
   reveal: { group: string } | null;
   /** The body's height as made, in centimetres, once known. */
   heightCm: number | null;
-  /** The face movement being shown, by kit expression id, and how far. */
-  movement: string | null;
-  onMovement: (id: string | null) => void;
+  /** Performances of the face, on the stage. */
+  takes: TakeWork;
+  /** The shapes of the face being shown, by their names, and how far. */
+  movement: readonly string[];
+  onMovement: (names: readonly string[]) => void;
   movementAmount: number;
   onMovementAmount: (amount: number) => void;
 }
 
 /** The settings of the character being made, a page at a time. */
-export const CharacterSettings: React.FC<CharacterSettingsProps> = ({ kit, recipe, onChange, page, reveal, heightCm, movement, onMovement, movementAmount, onMovementAmount }) => {
+export const CharacterSettings: React.FC<CharacterSettingsProps> = ({ kit, recipe, onChange, page, reveal, heightCm, takes, movement, onMovement, movementAmount, onMovementAmount }) => {
   const [search, setSearch] = useState('');
   const [, setOpenCount] = useState(openGroups.size);
   const { macros, details } = recipe;
@@ -308,32 +311,11 @@ export const CharacterSettings: React.FC<CharacterSettingsProps> = ({ kit, recip
         <MakeupGroup recipe={recipe} onChange={onChange} open={openGroups.has('makeup')} onToggle={() => toggleGroup('makeup')} />
         <h3 className="px-3 pb-1.5 pt-3 text-2xs font-medium text-ink-3">Shape</h3>
         {shapeGroups('face')}
-        <SettingGroup label="Face movements" open={openGroups.has('movements')} onToggle={() => toggleGroup('movements')} changed={0} onReset={() => undefined}>
-          <p className="text-2xs leading-4 text-ink-3">Saved with the character as shapes a game sets by these names. Pick one to see it.</p>
-          {FACE_PARTS.map((part) => (
-            <div key={part.id}>
-              <h4 className="mb-1 text-2xs text-ink-3">{part.label}</h4>
-              <div className="flex flex-wrap gap-1">
-                {FACE_MOVEMENTS.filter((entry) => entry.part === part.id && kit.expressions.some((expression) => expression.id === entry.id)).map((entry) => {
-                  const shown = movement === entry.id;
-                  return (
-                    <button
-                      key={entry.id}
-                      type="button"
-                      aria-pressed={shown}
-                      onClick={() => onMovement(shown ? null : entry.id)}
-                      className={`h-6 rounded px-2 text-2xs transition-colors duration-75 ${shown ? 'bg-accent/20 text-accent' : 'bg-well text-ink-2 hover:bg-white/5 hover:text-ink'}`}
-                    >
-                      {entry.name}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          ))}
-          {movement && (
-            <SettingRow label="How far" value={movementAmount} min={0} max={1} shown={`${Math.round(movementAmount * 100)}%`} changed={false} onChange={onMovementAmount} onReset={() => undefined} />
-          )}
+        <SettingGroup label="Speech and recordings" open={openGroups.has('takes')} onToggle={() => toggleGroup('takes')} changed={0} onReset={() => undefined}>
+          <TakeSettings recipe={recipe} onChange={onChange} work={takes} />
+        </SettingGroup>
+        <SettingGroup label="Movements of the face" open={openGroups.has('movements')} onToggle={() => toggleGroup('movements')} changed={0} onReset={() => undefined}>
+          <FaceShapePicker shown={movement} onShow={onMovement} amount={movementAmount} onAmount={onMovementAmount} />
         </SettingGroup>
       </>
     );

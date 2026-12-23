@@ -117,17 +117,21 @@ const readMouth = (kit: CharacterKit): Mouth => {
 
 const mouths = new WeakMap<CharacterKit, { mouth: Mouth; shapes: Map<number, SparseShape> }>();
 
+/** How far a movement turns the jaw, in radians, and where about, up and forward: from how much more its front teeth drop than its back ones. */
+export const jawTurn = (kit: CharacterKit, moveOf: (vertex: number) => Vector): { turn: number; hinge: readonly [number, number] } => {
+  const [front, back] = [JAW_FRONT, JAW_BACK].map((helper) => kit.bodyVertexCount + helper).map((vertex) => ({ place: readAt(kit.basePositions, vertex * 3), move: moveOf(vertex) }));
+  const turn = (back.move[1] - front.move[1]) / (front.place[2] - back.place[2]);
+  return { turn, hinge: turn ? [front.place[1] - front.move[2] / turn, front.place[2] + front.move[1] / turn] : [front.place[1], back.place[2]] };
+};
+
 const putRight = (kit: CharacterKit, { covered, lining, tongue }: Mouth, shape: SparseShape): SparseShape => {
   const moves = new Map<number, Vector>();
   shape.vertices.forEach((vertex, at) => moves.set(vertex, readAt(shape.offsets, at * 3)));
   const moveOf = (vertex: number): Vector => moves.get(vertex) ?? [0, 0, 0];
   const places = kit.basePositions;
 
-  // The jaw turns about a hinge: how far, from how much more its front teeth drop than its back ones.
-  const [front, back] = [JAW_FRONT, JAW_BACK].map((helper) => kit.bodyVertexCount + helper).map((vertex) => ({ place: readAt(places, vertex * 3), move: moveOf(vertex) }));
-  const turn = (back.move[1] - front.move[1]) / (front.place[2] - back.place[2]);
+  const { turn, hinge } = jawTurn(kit, moveOf);
   if (Math.abs(turn) > JAW_MOVES) {
-    const hinge = [front.place[1] - front.move[2] / turn, front.place[2] + front.move[1] / turn];
     for (const vertex of tongue) {
       const [, y, z] = readAt(places, vertex * 3);
       // The root of the tongue, behind the hinge, stays where it is.
@@ -211,6 +215,13 @@ const mouthOf = (kit: CharacterKit) => {
   return known;
 };
 
+/** The vertices of the mouth's lining, but for those at the lips' edge, and those a tongue hangs from. */
+export const liningOf = (kit: CharacterKit): ReadonlySet<number> => new Set(mouthOf(kit).mouth.lining.keys());
+export const tongueOf = (kit: CharacterKit): readonly number[] => mouthOf(kit).mouth.tongue;
+
+/** A movement of the face with the skin beside the mouth evened out and the inside of the mouth put right. */
+export const rightShape = (kit: CharacterKit, shape: SparseShape): SparseShape => putRight(kit, mouthOf(kit).mouth, evenFolds(kit, shape));
+
 /** Draws back the tongue of a body whose jaw has come too short for it: its tip the whole way, and less and less towards its root. */
 export const keepTongueIn = (kit: CharacterKit, positions: Float32Array): void => {
   const { tongue } = mouthOf(kit).mouth;
@@ -221,12 +232,12 @@ export const keepTongueIn = (kit: CharacterKit, positions: Float32Array): void =
   tongue.forEach((vertex, at) => { positions[vertex * 3 + 2] -= (over * (reach[at] - back)) / (front - back); });
 };
 
-/** A face movement's shape, by its number in the kit, with the skin beside the mouth evened out and the inside of the mouth put right. Worked out once and kept. */
+/** A face movement's shape, by its number in the kit, put right. Worked out once and kept. */
 export const faceShape = (kit: CharacterKit, index: number): SparseShape => {
   const known = mouthOf(kit);
   let shape = known.shapes.get(index);
   if (!shape) {
-    shape = putRight(kit, known.mouth, evenFolds(kit, kit.shape(index)));
+    shape = rightShape(kit, kit.shape(index));
     known.shapes.set(index, shape);
   }
   return shape;

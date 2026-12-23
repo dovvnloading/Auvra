@@ -30,7 +30,7 @@ describe('component registry', () => {
       'navLink', 'navObstacle', 'spline', 'splineMesh', 'splineScatter', 'followSpline', 'proceduralScatter', 'water', 'lodGroup', 'distanceCull', 'levelStreaming', 'worldGrid',
       'particles', 'decal', 'postProcess', 'reflectionProbe', 'lightBakeVolume', 'dynamicGi',
       'audioSource', 'reverbZone', 'musicPlayer',
-      'animation', 'lookAtIK', 'footIK', 'twoBoneIK', 'proceduralRig', 'timeline',
+      'animation', 'face', 'lookAtIK', 'footIK', 'twoBoneIK', 'proceduralRig', 'timeline',
       'script', 'netSync', 'dialogue', 'pickup', 'abilities',
     ]);
     expect(COMPONENT_GROUPS.flatMap(group => group.definitions)).toEqual(COMPONENT_DEFINITIONS);

@@ -7,6 +7,7 @@ import type { CharacterKit, KitItemKind, KitItemSlot } from './kit';
 import { isEyeColour } from './skin';
 import { NO_MARKS, readMarks, sameMarks, type MarkLayer } from './skinMarks';
 import { NO_PIERCINGS, changedPiercings, readPiercings, type Piercings } from './piercings';
+import { NO_TAKES, readTakes, sameTakes, type Take } from './takes';
 import { PLAIN_TEETH, changedTeeth, readTeeth, type TeethLook } from './teeth';
 
 /**
@@ -59,6 +60,8 @@ export interface CharacterRecipe {
   piercings: Piercings;
   /** Tattoos, scars, paint and the like put on the skin by hand, the lowest first. */
   marks: readonly MarkLayer[];
+  /** Lines it says and performances of its face, saved with it as animations. */
+  takes: readonly Take[];
 }
 
 export const RECIPE_VERSION = 1;
@@ -122,6 +125,7 @@ export const startingRecipe = (body: 'female' | 'male'): CharacterRecipe => ({
   teeth: PLAIN_TEETH,
   piercings: NO_PIERCINGS,
   marks: NO_MARKS,
+  takes: NO_TAKES,
 });
 
 const clamp = (value: unknown, low: number, high: number, fallback: number): number => (
@@ -199,6 +203,7 @@ export const readRecipe = (kit: CharacterKit, stored: unknown): CharacterRecipe 
     teeth: readTeeth(source.teeth),
     piercings: readPiercings(source.piercings),
     marks: readMarks(source.marks),
+    takes: readTakes(source.takes),
   };
 };
 
@@ -225,6 +230,7 @@ export const changedSettings = (a: CharacterRecipe, b: CharacterRecipe): string[
   ...changedTeeth(a.teeth, b.teeth),
   ...changedPiercings(a.piercings, b.piercings),
   ...(sameMarks(a.marks, b.marks) ? [] : ['marks']),
+  ...(sameTakes(a.takes, b.takes) ? [] : ['takes']),
 ];
 
 /** Whether two recipes make the same character. */

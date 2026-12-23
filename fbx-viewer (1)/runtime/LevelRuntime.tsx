@@ -1,4 +1,5 @@
 import { cloneCharacterModel } from '../utils/mountedParts';
+import { setModelShadows } from '../utils/processing/ModelMaterials';
 import React, { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { useFrame, useThree } from '@react-three/fiber';
@@ -59,6 +60,7 @@ import { worldGridSettingsOf } from './worldGrid';
 import { WorldGridLayer } from './WorldGridLayer';
 import { CameraDirectorDriver } from './components/cameraComponent';
 import { DialogueDriver } from './components/dialogueComponent';
+import { VoiceDriver } from './face/VoiceDriver';
 import { VehicleDriver, VehicleSkidMarks } from './components/vehicleComponent';
 import { VehicleCameraRig } from './VehicleCamera';
 import { useVehicleSessionState, VehicleOverlay } from './VehicleOverlay';
@@ -411,12 +413,7 @@ const LevelObjectNode: React.FC<{ object: LevelObject; plan: LevelRenderPlan; mo
         try {
             // Keeps the model root's own (import normalisation) transform, like the instanced layers.
             const clone = cloneCharacterModel(model.object);
-            clone.traverse(child => {
-                if ((child as THREE.Mesh).isMesh) {
-                    child.castShadow = true;
-                    child.receiveShadow = true;
-                }
-            });
+            setModelShadows(clone, true, true);
             return clone;
         } catch (e) {
             frontendDiagnostics.failure('level_object_clone_failed', e);
@@ -924,6 +921,7 @@ const LevelSession: React.FC<LevelSessionProps> = ({ level, navigation, content,
                 initialYaw={sessionStart.rotation[1]}
             />
             <DialogueDriver enabled={!isGameOver && !paused && !driving} />
+            <VoiceDriver objects={runtimeLevelObjects} />
             {/* After the character's rig: while the player drives, the chase camera has the view. */}
             <VehicleCameraRig active={controlsEnabled} />
             <VehicleDriver enabled={controlsEnabled} />

@@ -1,6 +1,8 @@
-/** Whole expressions, each a mix of the face movements a character's model carries (see faceMovements.ts), by kit expression id. */
+import type { FaceMix } from '../../runtime/face/faceNames';
 
-export type FaceMix = Readonly<Record<string, number>>;
+/** Whole expressions, each a mix of the face movements the kit has, by its ids for them. */
+
+export type { FaceMix };
 
 export interface Expression { id: string; label: string; moves: FaceMix }
 

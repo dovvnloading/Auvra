@@ -46,7 +46,7 @@ const withoutEmpty = <T extends object>(value: T, keys: readonly (keyof T)[]): T
 
 export const updateLine = (data: DialogueData, id: string, changes: Partial<Omit<DialogueLine, 'id' | 'choices'>>): DialogueData => ({
     ...data,
-    lines: data.lines.map(line => (line.id === id ? withoutEmpty({ ...line, ...changes }, ['setVariable', 'event']) : line)),
+    lines: data.lines.map(line => (line.id === id ? withoutEmpty({ ...line, ...changes }, ['voice', 'setVariable', 'event']) : line)),
 });
 
 export const addChoice = (data: DialogueData, lineId: string): DialogueData => ({

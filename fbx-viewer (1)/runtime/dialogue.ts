@@ -30,6 +30,8 @@ export interface DialogueLine {
     id: string;
     speaker: string;
     text: string;
+    /** The recording of the line, an audio asset's id: played from whoever says it. */
+    voice?: string;
     /** Followed when the line has no choices to offer; null ends the conversation. */
     next: string | null;
     choices?: DialogueChoice[];
@@ -51,9 +53,9 @@ const text = (value: unknown, max: number): string => (typeof value === 'string'
 const id = (value: unknown): string | null => (typeof value === 'string' && value ? value.slice(0, DIALOGUE_LIMITS.maxName) : null);
 const optionalName = (value: unknown): string | undefined => (typeof value === 'string' && value.trim() ? value.trim().slice(0, DIALOGUE_LIMITS.maxName) : undefined);
 
-/** Variable and event names a line or choice carries, left out when empty. */
-const effects = (raw: Record<string, unknown>, keys: readonly ('requires' | 'setVariable' | 'event')[]) => {
-    const out: { requires?: string; setVariable?: string; event?: string } = {};
+/** Names a line or choice carries (a recording, variables, an event), left out when empty. */
+const effects = (raw: Record<string, unknown>, keys: readonly ('voice' | 'requires' | 'setVariable' | 'event')[]) => {
+    const out: { voice?: string; requires?: string; setVariable?: string; event?: string } = {};
     for (const key of keys) {
         const name = optionalName(raw[key]);
         if (name) out[key] = name;
@@ -84,7 +86,7 @@ export const normalizeDialogue = (value: unknown): DialogueData => {
             text: text(raw.text, DIALOGUE_LIMITS.maxText),
             next: id(raw.next),
             ...(choices.length ? { choices } : {}),
-            ...effects(raw, ['setVariable', 'event']),
+            ...effects(raw, ['voice', 'setVariable', 'event']),
         });
     }
     const startId = typeof value.startId === 'string' && seen.has(value.startId) ? value.startId : lines[0]?.id ?? '';

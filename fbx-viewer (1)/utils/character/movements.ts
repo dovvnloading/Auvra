@@ -272,7 +272,7 @@ const run: Movement = {
         arms: armsOf(swing(phase + 0.5), swing(phase), 0.62),
         legs: legsTo(build, footOf(build, gait, phase), footOf(build, gait, phase + 0.5), shift, hips),
       },
-      face: { 'mouth-open': 0.12 },
+      face: { jawOpen: 0.12 },
     };
   },
 };
@@ -351,19 +351,16 @@ const look: Movement = {
   },
 };
 
-/**
- * Mouths of speech, as mixes of the kit's face movements: open as in "ah", wide as in "ee", round as in "oo", lips shut
- * as in "m", teeth on the lip as in "f", and what the rest are said with.
- */
+/** Mouths of speech, by the shapes speech is made with (faceShapes.ts), none held as hard as it can be. */
 const MOUTHS = {
-  ah: { 'mouth-open': 0.42, 'mouth-parling': 0.15 },
-  eh: { 'mouth-open': 0.26, 'mouth-retraction': 0.3, 'mouth-parling': 0.2 },
-  ee: { 'mouth-open': 0.12, 'mouth-retraction': 0.5, 'mouth-parling': 0.35 },
-  oh: { 'mouth-open': 0.3, 'mouth-pursing': 0.45 },
-  oo: { 'mouth-open': 0.12, 'mouth-pursing': 0.8 },
-  mm: { 'mouth-compression': 0.35 },
-  ff: { 'mouth-open': 0.06, 'mouth-parling': 0.3, 'mouth-retraction': 0.15 },
-  ss: { 'mouth-open': 0.07, 'mouth-parling': 0.45, 'mouth-retraction': 0.25 },
+  ah: { viseme_aa: 0.92 },
+  eh: { viseme_E: 0.9 },
+  ee: { viseme_I: 0.9 },
+  oh: { viseme_O: 0.9 },
+  oo: { viseme_U: 0.95 },
+  mm: { viseme_PP: 0.8 },
+  ff: { viseme_FF: 0.85 },
+  ss: { viseme_SS: 0.75 },
   rest: {},
 } as const satisfies Record<string, FaceMix>;
 
@@ -420,11 +417,25 @@ const talk: Movement = {
     const brows = 0.32 * smooth(1.4 * loud * wave(phase * 7, 0.15));
     return {
       pose: { ...pose, arms: { left: arm(left, 'left'), right: arm(right, 'right') }, back: added(pose.back!, [1.2 * (left + right), 3 * (left - right), 0]), head: added(pose.head!, [nod, 4 * wave(phase * 5, 0.22), 2.4 * wave(phase * 3, 0.4)]) },
-      face: { ...face, 'eyebrows-left-up': brows, 'eyebrows-right-up': brows },
+      face: { ...face, browInnerUp: brows, browOuterUpLeft: brows, browOuterUpRight: brows },
     };
   },
 };
 
 export const MOVEMENTS: readonly Movement[] = [stand, look, talk, walk, run];
+
+/** Someone standing who does with head and face what is given for each moment, in seconds. `looks` is whether that has its eyes look somewhere. */
+export const performing = ({ id, label, seconds, looks, face, head }: {
+  id: string; label: string; seconds: number; looks: boolean; face: (seconds: number) => FaceMix; head: (seconds: number) => Turn;
+}): Movement => ({
+  id, label,
+  seconds: () => seconds,
+  at: (build, phase) => {
+    const now = phase * seconds;
+    // Its breath goes as far as the middle and back again, so that it ends as it began.
+    const pose = standing(build, (seconds / 2 - Math.abs(now - seconds / 2)) / STANDING_SECONDS);
+    return { pose: { ...pose, head: added(pose.head!, head(now)) }, face: face(now), ...(looks ? { gaze: [0, 0] } : {}) };
+  },
+});
 
 export const movementNamed = (id: string): Movement | undefined => MOVEMENTS.find((movement) => movement.id === id);

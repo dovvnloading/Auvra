@@ -9,6 +9,7 @@ import type { CharacterKit, KitSlider } from '../../utils/character/kit';
 import { loadCharacterKit, textureUrl } from '../../utils/character/loadKit';
 import { spotOf, twinOf, type PiercingId } from '../../utils/character/piercings';
 import type { Movement } from '../../utils/character/movements';
+import { movementOfTake } from '../../utils/character/takes';
 import { POSES, type Pose } from '../../utils/character/pose';
 import type { RollPart } from '../../utils/character/random';
 import { changedSettings, sameRecipe, startingRecipe, type CharacterRecipe } from '../../utils/character/recipe';
@@ -31,11 +32,12 @@ import { StageBoundary } from './StageBoundary';
 import { groupOfSliders, partOfSlider } from './sliderWords';
 import type { PickHow } from './ToothChart';
 import { useSkinWork } from './useSkinWork';
+import { useTakes } from './useTakes';
 
 const PAGES: readonly { value: SettingsPage; label: string; hint: string }[] = [
   { value: 'people', label: 'People', hint: 'Ready-made and random people, and blending one into another' },
   { value: 'body', label: 'Body', hint: 'Build, age, height, ancestry and body shape' },
-  { value: 'face', label: 'Face', hint: 'Eyes, brows, lashes, make-up, face shape and face movements' },
+  { value: 'face', label: 'Face', hint: 'Eyes, brows, lashes, make-up, face shape, speech and the movements of the face' },
   { value: 'skin', label: 'Skin', hint: 'Tattoos, paint, scars, bruises, blood and dirt, and the skin all over' },
   { value: 'teeth', label: 'Dentistry', hint: 'Teeth: colour, crookedness, caps, fillings, stones, braces and missing ones' },
   { value: 'piercings', label: 'Piercings', hint: 'Rings, studs and stones in the ears, face and body, and the holes they leave' },
@@ -112,6 +114,9 @@ let handUsed = false;
 const FIRST_PLACE: PiercingId = 'lobe-l';
 /** The mouth held open, to work on the tongue in it. */
 const TONGUE_SHOWN: FaceMix = { 'mouth-open': 0.85, 'mouth-depression-retraction': 0.35 };
+/** What a shape of the face has to be seen with to be seen: a tongue through open lips, lips that meet over an open jaw. */
+const SEEN_WITH: Readonly<Record<string, FaceMix>> = { tongueOut: { jawOpen: 0.3 }, mouthClose: { jawOpen: 0.8 } };
+const shownShapes = (names: readonly string[], amount: number): FaceMix => Object.fromEntries(names.flatMap((name): [string, number][] => [[name, amount], ...(SEEN_WITH[name] ? Object.entries(SEEN_WITH[name]).map(([other, share]): [string, number] => [other, share * amount]) : [])]));
 
 /** Moves of one setting this close together, in milliseconds, are one change to undo: a slider being dragged. */
 const SAME_CHANGE = 700;
@@ -342,16 +347,20 @@ export const CharacterCreator: React.FC = () => {
   }, [figure, draft.recipe]);
 
   // A face movement shown while the face page is open.
-  const [movement, setMovement] = useState<string | null>(null);
+  const [movement, setMovement] = useState<readonly string[]>([]);
   const [movementAmount, setMovementAmount] = useState(1);
-  useEffect(() => { if (page !== 'face') setMovement(null); }, [page]);
+  useEffect(() => { if (page !== 'face') setMovement([]); }, [page]);
   const [pose, setPose] = useState(POSES[0]);
   // It keeps moving but for work that needs it to hold still, where it goes back to its pose.
   const [moves, setMoves] = useState<Movement | null>(null);
   const heldStill = onTeeth || onPiercings || (onSkin && work.tab !== 'over');
-  const moving = heldStill ? null : moves;
+  const takes = useTakes();
+  const { stop: stopTake } = takes;
+  useEffect(() => { if (heldStill || page !== 'face') stopTake(); }, [heldStill, page, stopTake]);
+  const moving = heldStill ? null : takes.playing ? movementOfTake(takes.playing) : moves;
   const doing = moving ?? pose;
   const act = (next: Pose | Movement) => {
+    stopTake();
     if ('at' in next) setMoves(next);
     else {
       setMoves(null);
@@ -360,13 +369,13 @@ export const CharacterCreator: React.FC = () => {
   };
   const [expression, setExpression] = useState(EXPRESSIONS[0]);
   const [lively, setLively] = useState(true);
-  // One movement of the face is shown by itself, and the mouth is held open for work on the teeth and the tongue.
+  // A movement of the face is shown by itself, and the mouth is held open for work on the teeth and the tongue.
   const onTongue = onPiercings && view === 'close' && spotOf(placeAt)?.site.region === 'tongue';
   const role = useMemo(() => {
     const teethShown = MOUTH_POSES.find(({ value }) => value === mouth)!.face;
-    const face: FaceMix = onTeeth ? teethShown : onTongue ? TONGUE_SHOWN : movement ? { [movement]: movementAmount } : expression.moves;
+    const face: FaceMix = onTeeth ? teethShown : onTongue ? TONGUE_SHOWN : takes.playing ? {} : movement.length ? shownShapes(movement, movementAmount) : expression.moves;
     return { doing, face, lively, breathes: lively && !heldStill };
-  }, [doing, expression, heldStill, lively, mouth, movement, movementAmount, onTeeth, onTongue]);
+  }, [doing, expression, heldStill, lively, mouth, movement, movementAmount, onTeeth, onTongue, takes.playing]);
 
   const characters = useMemo(
     () => models.filter((model) => model.category !== 'Animation' && isCharacterModel(model.object)).sort((a, b) => a.name.localeCompare(b.name)),
@@ -389,7 +398,7 @@ export const CharacterCreator: React.FC = () => {
   const startNew = async (body: 'female' | 'male' | 'random') => {
     if (!kit || !(await leaveDraft())) return;
     setMessage(null);
-    setMovement(null);
+    setMovement([]);
     const begun = newDraft(body === 'random' ? 'female' : body, models);
     if (body !== 'random') setDraft(begun);
     else {
@@ -407,7 +416,7 @@ export const CharacterCreator: React.FC = () => {
       return;
     }
     setMessage(null);
-    setMovement(null);
+    setMovement([]);
     setDraft({ recipe, modelId: character.id, name: shownName(character), saved: { recipe, name: shownName(character) }, sitting: nextSitting() });
   };
 
@@ -620,7 +629,7 @@ export const CharacterCreator: React.FC = () => {
                 canMove={!heldStill}
                 expression={expression}
                 onExpression={(next) => {
-                  setMovement(null);
+                  setMovement([]);
                   setExpression(next);
                 }}
                 mouth={onTeeth ? mouth : null}
@@ -734,8 +743,12 @@ export const CharacterCreator: React.FC = () => {
               reveal={reveal}
               page={page}
               heightCm={heightCm}
+              takes={takes}
               movement={movement}
-              onMovement={setMovement}
+              onMovement={(names) => {
+                takes.stop();
+                setMovement(names);
+              }}
               movementAmount={movementAmount}
               onMovementAmount={setMovementAmount}
             />

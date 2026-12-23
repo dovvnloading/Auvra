@@ -10,6 +10,8 @@ interface DialogueEditorModalProps {
     dialogue: DialogueData;
     /** Level variable names offered for Requires and Sets. */
     variableNames?: string[];
+    /** Sounds offered as a line's voice. */
+    voices?: readonly { id: string; name: string }[];
     subtitle?: string;
     /** Receives the edited dialogue when Save is pressed with changes; onClose follows. */
     onSave: (dialogue: DialogueData) => void;
@@ -38,7 +40,7 @@ const NextSelect: React.FC<{ data: DialogueData; value: string | null; label: st
  * Edits a Dialogue component's conversation: the list of lines on the left, the selected line and its
  * choices on the right. Nothing reaches the level until Save.
  */
-export const DialogueEditorModal: React.FC<DialogueEditorModalProps> = ({ dialogue, variableNames = [], subtitle, onSave, onClose }) => {
+export const DialogueEditorModal: React.FC<DialogueEditorModalProps> = ({ dialogue, variableNames = [], voices = [], subtitle, onSave, onClose }) => {
     const [draft, setDraft] = useState(dialogue);
     const [selectedId, setSelectedId] = useState(dialogue.startId || dialogue.lines[0]?.id || '');
     const [confirmDiscard, setConfirmDiscard] = useState(false);
@@ -188,6 +190,13 @@ export const DialogueEditorModal: React.FC<DialogueEditorModalProps> = ({ dialog
                                 </Field>
                                 <Field label="Text">
                                     <textarea value={line.text} maxLength={DIALOGUE_LIMITS.maxText} onChange={(event) => setDraft(updateLine(draft, line.id, { text: event.target.value }))} className={`${INPUT} h-24 resize-none`} placeholder="What they say" />
+                                </Field>
+                                <Field label="Voice">
+                                    <select value={line.voice ?? ''} onChange={(event) => setDraft(updateLine(draft, line.id, { voice: event.target.value }))} className={INPUT}>
+                                        <option value="">None: the lips say the text</option>
+                                        {line.voice && !voices.some(voice => voice.id === line.voice) && <option value={line.voice}>Missing sound</option>}
+                                        {voices.map(voice => <option key={voice.id} value={voice.id}>{voice.name}</option>)}
+                                    </select>
                                 </Field>
                                 <div className="grid grid-cols-2 gap-3">
                                     <Field label="Sets variable (on) when shown">
