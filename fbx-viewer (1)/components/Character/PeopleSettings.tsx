@@ -5,7 +5,7 @@ import { loadReadyPeople, type ReadyPerson } from '../../utils/character/loadKit
 import type { RollOptions, RollPart } from '../../utils/character/random';
 import { rollRecipe } from '../../utils/character/random';
 import { sameRecipe, type CharacterRecipe } from '../../utils/character/recipe';
-import { ChevronDownIcon, DiceIcon, PersonIcon } from '../UI/Icons';
+import { ChevronDownIcon, DiceIcon, ImageIcon, PersonIcon } from '../UI/Icons';
 import { Button, Popover, Section, Segmented } from '../UI/kit';
 import { ItemPicker, SettingRow } from './controls';
 
@@ -45,10 +45,12 @@ export interface PeopleSettingsProps {
   onChange: (recipe: CharacterRecipe, what?: string) => void;
   /** The project's other characters, to blend with. */
   others: readonly Other[];
+  /** Begins to match the face to a photo. */
+  onPhoto: () => void;
 }
 
 /** Where a character begins: ready-made people, random ones, and blending in someone else. */
-export const PeopleSettings: React.FC<PeopleSettingsProps> = ({ kit, recipe, onChange, others }) => {
+export const PeopleSettings: React.FC<PeopleSettingsProps> = ({ kit, recipe, onChange, others, onPhoto }) => {
   const [people, setPeople] = useState<readonly ReadyPerson[]>([]);
   const [problem, setProblem] = useState<string | null>(null);
   useEffect(() => {
@@ -91,6 +93,10 @@ export const PeopleSettings: React.FC<PeopleSettingsProps> = ({ kit, recipe, onC
 
   return (
     <>
+      <Section title="Someone on a photo">
+        <Button icon={<ImageIcon size={13} />} onClick={onPhoto} className="w-full">Match a photo</Button>
+        <p className="mt-1.5 text-2xs leading-4 text-ink-3">Shapes the face after a photo of someone and takes the colours of skin, eyes and hair from it.</p>
+      </Section>
       <Section title="Ready-made people">
         {problem
           ? <p className="text-2xs leading-4 text-ink-3">{problem}</p>

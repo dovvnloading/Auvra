@@ -4,9 +4,10 @@ import { IconButton, Section } from '../UI/kit';
 import { DiceIcon, ResetIcon } from '../UI/Icons';
 import { BEARDS, MAKEUP_COLOURS, PLAIN_SKIN, SCARS, type MakeupColours, type SkinDetails } from '../../utils/character/detail';
 import { naturalHair } from '../../utils/character/hairDye';
-import { beardPicture } from '../../utils/character/loadKit';
-import type { CharacterRecipe } from '../../utils/character/recipe';
-import { ItemPicker, SettingGroup, SettingRow } from './controls';
+import type { CharacterKit } from '../../utils/character/kit';
+import { beardPicture, hairPicture } from '../../utils/character/loadKit';
+import { wearing, type CharacterRecipe } from '../../utils/character/recipe';
+import { ItemPicker, SettingGroup, SettingRow, type PickerChoice } from './controls';
 
 /** What is painted on a face or grows on it: its skin, scars, make-up and facial hair. */
 
@@ -129,15 +130,40 @@ export const FollowingColour: React.FC<{ label: string; value: string | null; ha
   </div>
 );
 
+interface StylesProps extends LookProps {
+  columns?: 3 | 4;
+}
+
+/** Every way to wear the hair, by its picture. */
+export const HairStyles: React.FC<StylesProps & { kit: CharacterKit }> = ({ kit, recipe, onChange, columns }) => {
+  const styles = (coily: boolean): PickerChoice[] => kit.items
+    .filter((item) => item.kind === 'hair' && Boolean(item.material.coils) === coily)
+    .map(({ id, label, thumbUrl }) => ({ id, label, picture: hairPicture(id) ?? thumbUrl }));
+  const choose = (id: string | null) => onChange(wearing(recipe, 'hair', id));
+  return (
+    <>
+      <h4 className="mb-1 text-2xs text-ink-3">Straight and wavy</h4>
+      <ItemPicker label="Straight and wavy hair" choices={[{ id: null, label: 'No hair', picture: null }, ...styles(false)]} value={recipe.hair} onChange={choose} captions columns={columns} />
+      <h4 className="mb-1 mt-2 text-2xs text-ink-3">Coils, braids and locs</h4>
+      <ItemPicker label="Coils, braids and locs" choices={styles(true)} value={recipe.hair} onChange={choose} captions columns={columns} />
+    </>
+  );
+};
+
+export const Beards: React.FC<StylesProps> = ({ recipe, onChange, columns }) => (
+  <ItemPicker
+    label="Facial hair"
+    choices={[{ id: null, label: 'None', picture: null }, ...BEARDS.map(({ id, label }) => ({ id, label, picture: beardPicture(id) }))]}
+    value={recipe.beard}
+    onChange={(beard) => onChange({ ...recipe, beard })}
+    captions
+    columns={columns}
+  />
+);
+
 export const FacialHair: React.FC<LookProps> = ({ recipe, onChange }) => (
   <Section title="Facial hair">
-    <ItemPicker
-      label="Facial hair"
-      choices={[{ id: null, label: 'None', picture: null }, ...BEARDS.map(({ id, label }) => ({ id, label, picture: beardPicture(id) }))]}
-      value={recipe.beard}
-      onChange={(beard) => onChange({ ...recipe, beard })}
-      captions
-    />
+    <Beards recipe={recipe} onChange={onChange} />
     <div className="mt-2 space-y-2">
       <AmountRow recipe={recipe} onChange={onChange} of="stubble" label="Stubble" />
       {(recipe.beard || recipe.skin.stubble > 0) && (

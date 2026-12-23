@@ -949,6 +949,11 @@ export class CharacterFigure {
     return [THREE.MathUtils.radToDeg(Math.atan2(way.x, way.z)), THREE.MathUtils.radToDeg(Math.atan2(way.y, Math.hypot(way.x, way.z)))];
   }
 
+  /** Where a place of the body at rest is while it stands still, in the root's space. */
+  restAt([x, y, z]: Readonly<Vector>): THREE.Vector3 {
+    return new THREE.Vector3(x * KIT_METRES, y * KIT_METRES + this.lifted.position.y, z * KIT_METRES);
+  }
+
   /** The body at rest, as it is shaped now: what a sculpting brush works on. */
   get rest(): Float32Array {
     return this.shaper.positions;

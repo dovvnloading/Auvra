@@ -72,6 +72,12 @@ const FACE_SPREADS: readonly (readonly [RegExp, number, number?])[] = [
   [/^asym-/, 0.13],
 ];
 
+/** Where a slider of the face usually is on someone, and how far from there it strays; null for one of another part of the body. */
+export const usualFace = (id: string, kind: 'female' | 'male'): { middle: number; spread: number } | null => {
+  const row = FACE_SPREADS.find(([pattern]) => pattern.test(id));
+  return row ? { middle: (row[2] ?? 0) + (kind === 'female' ? WOMENS_AVERAGE[id] ?? 0 : 0), spread: row[1] } : null;
+};
+
 const BODY_SPREADS: readonly (readonly [RegExp, number, number?])[] = [
   [/-trans-|^leg-valgus|^stomach-(pregnant|navel)|^neck-double|^breast-point|^asymm?-/, 0],
   [/^measure-(shoulder|hips|waist)/, 0.24],

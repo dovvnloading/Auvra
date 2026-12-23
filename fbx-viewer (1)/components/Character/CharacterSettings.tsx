@@ -7,7 +7,6 @@ import type { CharacterKit, KitItemKind, KitSlider } from '../../utils/character
 import { naturalHair } from '../../utils/character/hairDye';
 import { takesBeads } from '../../utils/character/hairBeads';
 import { hairLengths } from '../../utils/character/hairLength';
-import { hairPicture } from '../../utils/character/loadKit';
 import { NATURAL_SWAY, wearing, withShape, type CharacterRecipe, type RecipeItemKey } from '../../utils/character/recipe';
 import { EYE_COLOURS, irisColours } from '../../utils/character/skin';
 import { swingingHair } from '../../utils/character/softParts';
@@ -16,7 +15,7 @@ import { ClothesSettings } from './ClothesSettings';
 import { BeadSettings } from './BeadSettings';
 import { FaceShapePicker, TakeSettings } from './FaceSettings';
 import { HairColour, HairLength } from './HairSettings';
-import { FacialHair, FollowingColour, MakeupGroup } from './LookSettings';
+import { FacialHair, FollowingColour, HairStyles, MakeupGroup } from './LookSettings';
 import { DETAIL_GROUPS, SLIDER_ORDER, SLIDER_WORDS, type DetailPage } from './sliderWords';
 import type { TakeWork } from './useTakes';
 
@@ -124,10 +123,6 @@ export const CharacterSettings: React.FC<CharacterSettingsProps> = ({ kit, recip
     { id: null, label: 'None', picture: null },
     ...kit.items.filter((item) => item.kind === kind).map((item) => ({ id: item.id, label: item.label, picture: item.thumbUrl })),
   ];
-
-  const hairStyles = (coily: boolean): PickerChoice[] => kit.items
-    .filter((item) => item.kind === 'hair' && Boolean(item.material.coils) === coily)
-    .map(({ id, label, thumbUrl }) => ({ id, label, picture: hairPicture(id) ?? thumbUrl }));
 
   const toggleGroup = (id: string) => {
     if (openGroups.has(id)) openGroups.delete(id);
@@ -342,10 +337,7 @@ export const CharacterSettings: React.FC<CharacterSettingsProps> = ({ kit, recip
     return (
       <>
         <Section title="Style">
-          <h4 className="mb-1 text-2xs text-ink-3">Straight and wavy</h4>
-          <ItemPicker label="Straight and wavy hair" choices={[{ id: null, label: 'No hair', picture: null }, ...hairStyles(false)]} value={recipe.hair} onChange={(id) => setItem('hair', id)} captions />
-          <h4 className="mb-1 mt-2 text-2xs text-ink-3">Coils, braids and locs</h4>
-          <ItemPicker label="Coils, braids and locs" choices={hairStyles(true)} value={recipe.hair} onChange={(id) => setItem('hair', id)} captions />
+          <HairStyles kit={kit} recipe={recipe} onChange={onChange} />
         </Section>
         {(swingingHair(recipe.hair) || hairLengths(recipe.hair)) && (
           <Section title="Length and movement">

@@ -12,6 +12,7 @@ import { spotOf, type PiercingId } from '../../utils/character/piercings';
 import type { Vector } from '../../utils/character/vectors';
 import { TEETH } from '../../utils/character/teeth';
 import { MadeOnStage } from './MadeOnStage';
+import { PhotoEye, type PhotoEyeProps } from './PhotoEye';
 import { MarksByHand, MarksOverlay, type MarksByHandProps } from './MarksByHand';
 import { PiercingsByHand, type PiercingsByHandProps } from './PiercingsByHand';
 import { SculptByHand, type SculptByHandProps } from './SculptByHand';
@@ -199,11 +200,14 @@ const CameraRig: React.FC<{ figure: CharacterFigure; view: CharacterView; closeT
   const framedOnce = useRef(false);
   /** How far horns and ears stood over the head as it was framed; null once the view was turned by hand. */
   const framedOver = useRef<number | null>(null);
+  /** How wide the stage was for its height when it was framed. */
+  const framedWide = useRef(aspect);
 
   useEffect(() => {
     if (!controls) return;
     goal.current = goalFor(figure, viewNow.current, closeNow.current, camera.fov, aspectNow.current);
     framedOver.current = figure.grownOver();
+    framedWide.current = aspectNow.current;
     focus.current = goal.current.target.clone();
     seen.current = figure.revision;
     // The first framing is a cut, not a move from wherever the camera began.
@@ -249,6 +253,11 @@ const CameraRig: React.FC<{ figure: CharacterFigure; view: CharacterView; closeT
         framedOver.current = over;
         goal.current = goalFor(figure, viewNow.current, closeNow.current, camera.fov, aspectNow.current);
       }
+    }
+    // A stage made wider or narrower shows as much of the character as before, again only while the view is as it was framed.
+    if (framedOver.current !== null && !stays && Math.abs(aspectNow.current - framedWide.current) > 0.02) {
+      framedWide.current = aspectNow.current;
+      goal.current = goalFor(figure, viewNow.current, closeNow.current, camera.fov, aspectNow.current);
     }
     const wanted = goal.current;
     if (!wanted) return;
@@ -313,6 +322,8 @@ export interface CharacterStageProps {
   sculpt: Omit<SculptByHandProps, 'figure' | 'holding' | 'overlay'> | null;
   /** The place the close view is on. */
   closeTo: CloseUp;
+  /** Seeing it as the camera saw someone on a photo it is matched to; `beside` that photo or behind it. */
+  photo: (Omit<PhotoEyeProps, 'figure' | 'camera' | 'place'> & { camera: PhotoEyeProps['camera'] | null; place: PhotoEyeProps['place'] | null; beside: boolean }) | null;
   /** The model as it will be saved, to look at in the character's place, and whether its triangles are drawn on it. */
   made: { model: MadeModel; lines: boolean } | null;
   /** The name of the part of the body a slider shapes. */
@@ -320,7 +331,7 @@ export interface CharacterStageProps {
 }
 
 /** The character on a lit stage with a floor. */
-export const CharacterStage: React.FC<CharacterStageProps> = ({ figure, view, lighting, floor, turntable, frameSignal, role, hand, teeth, piercings, marks, sculpt, closeTo, made, partName }) => {
+export const CharacterStage: React.FC<CharacterStageProps> = ({ figure, view, lighting, floor, turntable, frameSignal, role, hand, teeth, piercings, marks, sculpt, closeTo, photo, made, partName }) => {
   const rig = PORTRAIT[lighting];
   // A brush is worked with from as near as need be.
   const near = marks || sculpt ? 'close' : view;
@@ -337,7 +348,7 @@ export const CharacterStage: React.FC<CharacterStageProps> = ({ figure, view, li
     label.current.style.transform = `translate(${Math.round(at.x + 16)}px, ${Math.round(at.y + 14)}px)`;
   };
   return (
-    <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_50%_62%,#6d6f74_0%,#505257_42%,#2b2c30_100%)]">
+    <div className={`absolute inset-y-0 right-0 ${photo?.beside ? 'left-1/2' : 'left-0'} bg-[radial-gradient(ellipse_at_50%_62%,#6d6f74_0%,#505257_42%,#2b2c30_100%)]`}>
       <AuvraCanvas surfaceId="preview-character-creator" role="preview" frameloop="demand" shadows="soft" camera={{ position: [0.8, 1.3, 4], fov: 30, near: 0.01, far: 200 }} className="absolute inset-0">
         <PortraitSurround lighting={lighting} />
         {rig.ambient > 0 && <ambientLight intensity={rig.ambient} />}
@@ -369,7 +380,9 @@ export const CharacterStage: React.FC<CharacterStageProps> = ({ figure, view, li
         )}
 
         <OrbitControls makeDefault enableDamping autoRotate={turntable} autoRotateSpeed={1.1} zoomToCursor={marks !== null || sculpt !== null} minDistance={NEAREST[near]} maxDistance={40} minPolarAngle={0} maxPolarAngle={LOWEST[near]} />
-        <CameraRig figure={figure} view={view} closeTo={closeTo} frameSignal={frameSignal} holding={holding} stays={sculpt !== null} />
+        {photo?.camera && photo.place
+          ? <PhotoEye figure={figure} camera={photo.camera} place={photo.place} linked={photo.linked} onFree={photo.onFree} />
+          : <CameraRig figure={figure} view={view} closeTo={closeTo} frameSignal={frameSignal} holding={holding} stays={sculpt !== null} />}
         <DrawOnChange figure={figure} lighting={lighting} floor={floor} turntable={turntable} />
         <StageActor figure={figure} holding={holding} floor={lines} lines={STAGE_UNIT / 3} {...role} />
         {hand && <ShapeByHand {...hand} figure={figure} holding={holding} onHand={(at) => nameBeside(at && { ...at, name: partName(at.slider) })} />}
