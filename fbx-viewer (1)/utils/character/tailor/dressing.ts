@@ -1,8 +1,9 @@
 import type { ClothPattern } from '../clothLook';
+import type { FinishId } from '../piercings';
 import type { FabricId } from './fabrics';
 import { tailoredNamed, type GarmentShape, type ShapeKey, type TailoredSlot } from './garments';
 import type { TailoredLook } from './tailored';
-import { freshPiece, type TailoredPiece, type Wardrobe } from './wardrobe';
+import { freshPiece, isTied, type TailoredPiece, type Wardrobe } from './wardrobe';
 
 /** Picks clothes that go together, as people put them on: made to measure, and the shoes to them. */
 
@@ -25,6 +26,8 @@ interface Style {
   /** How often something is worn over the top, and how often the top is tucked in. */
   layered: number;
   tucked?: number;
+  /** How often a shirt has a tie or a bow tie with it. */
+  tied?: number;
   /** How hard a life clothes like these have, 0 to 1. */
   rough: number;
   shoes: Common<string>;
@@ -48,7 +51,7 @@ const STYLES: readonly Style[] = [
     shoes: [[TRAINERS, 3], [BLUE_TRAINERS, 2]],
   },
   {
-    common: 2.5, rough: 0, layered: 0.7, tucked: 0.75,
+    common: 2.5, rough: 0, layered: 0.7, tucked: 0.75, tied: 0.45,
     tops: [['shirt', 6], ['roll-neck', 2.5], ['polo', 1]],
     bottoms: [['chinos', 1]],
     overs: [['blazer', 5], ['coat', 2.5], ['cardigan', 1]],
@@ -83,6 +86,17 @@ const STYLES: readonly Style[] = [
   },
 ];
 
+/** What is worn round the neck and on the hands with a jacket, and how often. */
+const COLD: Readonly<Record<string, { neck: number; hands: readonly [often: number, Common<string>] }>> = {
+  coat: { neck: 0.5, hands: [0.3, [['gloves', 3], ['knit-gloves', 2]]] },
+  'leather-jacket': { neck: 0.15, hands: [0.25, [['gloves', 1], ['fingerless-gloves', 2]]] },
+  'denim-jacket': { neck: 0.2, hands: [0.08, [['knit-gloves', 1], ['fingerless-gloves', 1]]] },
+  bomber: { neck: 0.2, hands: [0.1, [['knit-gloves', 1]]] },
+  cardigan: { neck: 0.2, hands: [0, []] },
+};
+/** Trousers a belt shows on, once a top is tucked into them. */
+const BELTED: readonly string[] = ['jeans', 'chinos', 'cargo'];
+
 /** What else than its usual fabric a garment is made of. */
 const FABRICS_OF: Readonly<Record<string, Common<FabricId>>> = {
   'long-sleeve': [['jersey', 3], ['rib', 1]],
@@ -96,6 +110,9 @@ const FABRICS_OF: Readonly<Record<string, Common<FabricId>>> = {
   'leather-jacket': [['leather', 4], ['suede', 1]],
   blazer: [['wool', 4], ['tweed', 1.5], ['corduroy', 1], ['velvet', 0.4], ['linen', 0.8]],
   coat: [['wool', 4], ['tweed', 1.2]],
+  scarf: [['wool', 3], ['knit', 2]],
+  tie: [['satin', 5], ['wool', 1], ['knit', 0.7]],
+  'bow-tie': [['satin', 4], ['velvet', 1]],
 };
 
 const DENIMS = ['#33496b', '#26344f', '#1d1f24', '#6d84a3', '#8fa0b5'];
@@ -111,7 +128,11 @@ const COLOURS: Readonly<Record<TailoredSlot, readonly string[]>> = {
   top: ['#e8e4da', '#f0efeb', '#23262b', '#6b2f35', '#2f4a3a', '#27406b', '#8a9aa8', '#c9b08a', '#7a3b2c', '#54606b', '#b5533c', '#d2b45e', '#5b3f5e', '#3f7a78', '#cfa0a0'],
   bottom: ['#23262b', '#3a3f46', '#5b4f3f', '#a68d68', '#2b3550', '#6d6a58', '#4a2f2a', '#565a42'],
   over: ['#2b3140', '#8a6f4f', '#3a3f46', '#5b4f3f', '#23262b', '#4b2530', '#6a6f78', '#3d4433'],
+  hands: ['#23262b', '#4d5560', '#6b2f35', '#5b4f3f', '#2f4a3a'],
+  neck: ['#7a3b34', '#6d6f72', '#c9bda6', '#2f4858', '#8c6d3a', '#3b4a3a'],
+  waist: ['#3b2a1e', '#1d1a18', '#5a3a24'],
 };
+const TIE_COLOURS = ['#26324d', '#5c1f2a', '#1d1e22', '#2f4a3a', '#4a2f55', '#6e5a2c', '#3f6a78', '#8a8f98'];
 
 /** How often a garment has a pattern, and which. */
 const PATTERNS_OF: Readonly<Record<string, readonly [often: number, Common<ClothPattern>]>> = {
@@ -127,6 +148,9 @@ const PATTERNS_OF: Readonly<Record<string, readonly [often: number, Common<Cloth
   bomber: [0.06, [['camouflage', 1]]],
   blazer: [0.25, [['pinstripes', 2], ['checks', 2]]],
   coat: [0.15, [['checks', 1]]],
+  scarf: [0.55, [['tartan', 3], ['stripes', 1.5], ['checks', 1]]],
+  tie: [0.6, [['stripes', 3], ['dots', 1.5], ['checks', 0.7]]],
+  'bow-tie': [0.3, [['dots', 3], ['stripes', 1], ['tartan', 1]]],
 };
 /** Fabrics whose own look a pattern would hide. */
 const UNPRINTED: readonly FabricId[] = ['denim', 'leather', 'suede', 'tweed', 'corduroy', 'velvet'];
@@ -141,7 +165,7 @@ const pieceOf = (garment: string, { random, pick }: Dice, rough: number): Tailor
   const { slot, sliders, shape: usual, look: comes } = tailoredNamed(garment)!;
   const oneOf = (colours: readonly string[]) => colours[Math.floor(random() * colours.length)];
   const fabric = FABRICS_OF[garment] ? pick(FABRICS_OF[garment]) : comes.fabric;
-  const colours = OWN_COLOURS[fabric] ?? COLOURS[slot];
+  const colours = isTied({ neck: { garment } }) ? TIE_COLOURS : OWN_COLOURS[fabric] ?? COLOURS[slot];
   const colour = fabric === comes.fabric && random() < 0.3 ? comes.colour : oneOf(colours);
   const [often, patterns] = PATTERNS_OF[garment] ?? [0, []];
   const printed = !UNPRINTED.includes(fabric) && random() < often;
@@ -164,6 +188,13 @@ const pieceOf = (garment: string, { random, pick }: Dice, rough: number): Tailor
   return freshPiece(garment, shape, look);
 };
 
+/** A belt as someone might have it: through the loops of trousers, or round the waist of a dress. */
+const beltOf = (dice: Dice, high: boolean): TailoredPiece => {
+  const belt = pieceOf('belt', dice, 0);
+  const metal = dice.pick<FinishId>([['steel', 5], ['gold', 3], ['black', 1]]);
+  return { ...belt, shape: high ? { ...belt.shape, length: 0.55 } : belt.shape, look: { ...belt.look, metal } };
+};
+
 /** Clothes that go together and shoes to them, by the kit's names. */
 export const dressedAtRandom = (dice: Dice, body: 'female' | 'male'): { clothes: Wardrobe; shoes: string } => {
   const { random, pick } = dice;
@@ -174,5 +205,14 @@ export const dressedAtRandom = (dice: Dice, body: 'female' | 'male'): { clothes:
   // Two hoods, or a hood under lapels, are seldom worn.
   const overs = style.overs.filter(([garment]) => top.garment !== 'hoodie' || garment !== 'cardigan');
   const over = random() < style.layered && overs.length ? piece(overs) : null;
-  return { clothes: { top, bottom, over, tucked: bottom !== null && random() < (style.tucked ?? 0) }, shoes: pick(style.shoes) };
+  const cold = over ? COLD[over.garment] : undefined;
+  const tied = top.garment === 'shirt' && !(cold && random() < cold.neck) && random() < (style.tied ?? 0) * (body === 'female' ? 0.25 : 1);
+  const tucked = bottom !== null && (tied || random() < (style.tucked ?? 0));
+  // A scarf goes where no hood or high collar is already.
+  const wrapped = !tied && cold && !['hoodie', 'roll-neck'].includes(top.garment) && random() < cold.neck;
+  const neck = tied ? piece([['tie', 6], ['bow-tie', 1]]) : wrapped ? piece([['scarf', 4], ['snood', 1]]) : null;
+  const hands = cold && random() < cold.hands[0] ? piece(cold.hands[1]) : null;
+  const belted = top.garment === 'dress' ? random() < 0.3 : tucked && BELTED.includes(bottom?.garment ?? '') && random() < 0.75;
+  const waist = belted ? beltOf(dice, top.garment === 'dress') : null;
+  return { clothes: { top, bottom, over, hands, waist, neck, tucked }, shoes: pick(style.shoes) };
 };

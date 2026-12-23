@@ -3,8 +3,9 @@ import { fitItem } from './fit';
 import { FINISHES, hasStone, sizesOf, spotOf, type FinishId, type Piercing, type PiercingId, type PiercingSizes, type PiercingSpot, type Piercings } from './piercings';
 import { piercedPlace, type PiercedEnd, type PiercedPlace } from './piercedSkin';
 import { tunnelOf, type Tunnel } from './stretchedLobes';
+import { ball, outwards, seatFacing, turn, wire, type Smith } from './smithing';
 import { CUT_OUTLINES, Fittings, onSeat, setStone, type Flat2, type Seat } from './stones';
-import { cross, dot, minus, plus, readAt, unit, type Vector } from './vectors';
+import { dot, minus, plus, readAt, unit, type Vector } from './vectors';
 
 /**
  * Makes the jewellery a character is pierced with: every piece sits on the skin as that body has it and goes through
@@ -30,12 +31,6 @@ const finishOf = (id: FinishId): number => Math.max(0, FINISHES.findIndex((finis
 /** The colours of the stones worn, each once. */
 const stonesOf = (worn: Piercings): string[] => [...new Set(Object.values(worn).filter(({ jewel }) => hasStone(jewel)).map(({ stone }) => stone))].slice(0, MOST_STONES);
 
-const outwards = (out: Vector): Seat['right'] => unit(Math.abs(out[1]) > 0.96 ? [1, 0, 0] : cross([0, 1, 0], out));
-/** A seat facing `out`, standing upright. */
-const seatFacing = (at: Vector, out: Vector): Seat => {
-  const right = outwards(out);
-  return { at, right, up: cross(out, right), out };
-};
 const flipped = ([x, y, z]: Vector): Vector => [-x, -y, -z];
 
 /**
@@ -44,61 +39,8 @@ const flipped = ([x, y, z]: Vector): Vector => [-x, -y, -z];
  */
 export interface LooseJewel { id: PiercingId; from: number; to: number; places: readonly Vector[] }
 
-/** What one piece is made with: where its parts go, what of, what holds them, and what is told of its parts that hang free. */
-interface Work { into: Fittings; metal: number; stone: number; heldBy: number; free: (from: number, places: readonly Vector[]) => void }
-
-/** Turns outlines about the way out of a seat: each a run of places by how far from the middle and how high, smooth along itself and sharp where one ends. */
-const turn = ({ into, metal, heldBy }: Work, seat: Seat, runs: readonly (readonly Flat2[])[], sides = 16): void => {
-  for (const run of runs) {
-    const rings = run.map(([reach, high]) => into.points(
-      reach < 1e-6 ? [onSeat(seat, 0, 0, high)] : Array.from({ length: sides }, (_, side) => onSeat(seat, Math.cos((side / sides) * Math.PI * 2) * reach, Math.sin((side / sides) * Math.PI * 2) * reach, high)),
-      metal, heldBy,
-    ));
-    for (let at = 1; at < run.length; at += 1) {
-      const [low, high] = [rings[at - 1], rings[at]];
-      const [lowPoint, highPoint] = [run[at - 1][0] < 1e-6, run[at][0] < 1e-6];
-      for (let side = 0; side < sides; side += 1) {
-        const next = (side + 1) % sides;
-        if (!lowPoint) into.triangles.push(low + side, low + next, highPoint ? high : high + next);
-        if (!highPoint) into.triangles.push(lowPoint ? low : low + side, high + next, high + side);
-      }
-    }
-  }
-};
-
-const ball = (work: Work, at: Vector, radius: number): void => {
-  const steps = 10;
-  turn(work, seatFacing(at, [0, 1, 0]), [Array.from({ length: steps + 1 }, (_, step): Flat2 => {
-    const angle = (step / steps - 0.5) * Math.PI;
-    return [step === 0 || step === steps ? 0 : Math.cos(angle) * radius, Math.sin(angle) * radius];
-  })]);
-};
-
-/** A round wire through some places. */
-const wire = ({ into, metal }: Work, places: readonly Vector[], radius: number, heldBy: (at: number) => number, closed = false): void => {
-  const sides = 10;
-  const count = places.length;
-  let side: Vector | null = null;
-  const rings = places.map((place, at) => {
-    const way = unit(minus(places[closed ? (at + 1) % count : Math.min(count - 1, at + 1)], places[closed ? (at + count - 1) % count : Math.max(0, at - 1)]));
-    // Carried along from one ring to the next, so that the wire does not twist.
-    const from: Vector = side ?? outwards(way);
-    side = unit(plus(from, way, -dot(from, way)));
-    const other = cross(way, side);
-    const across = side;
-    return into.points(Array.from({ length: sides }, (_, step) => {
-      const angle = (step / sides) * Math.PI * 2;
-      return plus(plus(place, across, Math.cos(angle) * radius), other, Math.sin(angle) * radius);
-    }), metal, heldBy(at));
-  });
-  for (let at = 0; at + (closed ? 0 : 1) < count; at += 1) {
-    const [here, there] = [rings[at], rings[(at + 1) % count]];
-    for (let step = 0; step < sides; step += 1) {
-      const next = (step + 1) % sides;
-      into.triangles.push(here + step, here + next, there + next, here + step, there + next, there + step);
-    }
-  }
-};
+/** What one piece is made with besides: its stone, and what is told of its parts that hang free. */
+interface Work extends Smith { stone: number; free: (from: number, places: readonly Vector[]) => void }
 
 /** A stone in its setting, closed behind. */
 const stone = (work: Work, seat: Seat, cut: Piercing['cut'], radius: number): void => {

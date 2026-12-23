@@ -25,8 +25,8 @@ export interface OnBody {
 
 /** The edges cloth can have. */
 export type EdgeName = 'neck' | 'hem' | 'cuff' | 'armhole' | 'waist' | 'front' | 'collar';
-/** The seams it is sewn together at. */
-export type SeamName = 'armhole' | 'side' | 'shoulder' | 'under' | 'inside' | 'middle' | 'notch';
+/** The seams it is sewn together at; at a join the cloth runs on, and is only cut apart to lie flat. */
+export type SeamName = 'armhole' | 'side' | 'shoulder' | 'under' | 'inside' | 'middle' | 'notch' | 'join';
 
 /** A value that is above 0 where there is cloth and 0 along its edge, about as large as that is far away. */
 export type Edge = (at: OnBody) => number;
@@ -48,6 +48,8 @@ export interface Pattern {
   fine: number;
   /** It hangs round both legs as one, as a shirt does and trousers do not. */
   whole?: boolean;
+  /** It is not cut from cloth laid over the body, and has no other edges. */
+  own?: OwnCloth;
 }
 
 const ARMHOLE: readonly [number, number] = [1.75, 5.65];
@@ -103,7 +105,14 @@ export interface CutCloth {
   away: ReadonlyMap<EdgeName | SeamName, Float32Array>;
   /** The vertices that hang free of the body. */
   hanging: ReadonlyMap<number, Hanging>;
+  /** About where a vertex of a triangle goes on its flat piece, if that is known: across and down. */
+  laid?: (vertex: number, triangle: number) => readonly [number, number];
+  /** That is just where it goes. */
+  exact?: boolean;
 }
+
+/** Cloth with a shape of its own: gloves, belts, scarves. How it is cut, where it lies on a body as large as that is with what is under it, and the body vertices no one sees. */
+export type OwnCloth = (kit: TailorsKit) => { cut: CutCloth; puts: (positions: Float32Array) => Float32Array; hides: number[] };
 
 /** How far places are from the nearest of some edges of a mesh. */
 export const farFrom = (mesh: ClothMesh, lines: readonly number[], places: ArrayLike<number>, count: number): Float32Array => {

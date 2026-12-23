@@ -1,8 +1,10 @@
 import { beadsIn } from './beadwork';
 import { dentureOf } from './dentistry';
 import { coveredBodyVertices } from './fit';
+import { gearOn } from './gear';
 import { takesBeads } from './hairBeads';
 import { hairOf } from './hairLength';
+import { laidOver } from './hairOver';
 import { jewelleryOf } from './jewellery';
 import type { CharacterKit, KitItem } from './kit';
 import { spotOnBody } from './piercedSkin';
@@ -12,7 +14,7 @@ import { TAILORED_SLOTS, tailoredNamed } from './tailor/garments';
 import type { TailorsWork } from './tailor/shop';
 import { isOver } from './tailor/tailor';
 
-/** The add-ons a character wears, with teeth of its own, what was made to measure for it, what is in its hair and what it is pierced with, on a body whose kit vertices are at `positions`. */
+/** The add-ons a character wears, with teeth of its own, what was made to measure for it, what is in its hair, its glasses and buckle and what it is pierced with, on a body whose kit vertices are at `positions`. */
 export const wornItems = (kit: CharacterKit, recipe: CharacterRecipe, positions: Float32Array, work: TailorsWork | null = null): KitItem[] => {
   const items = wornItemIds(recipe)
     .map((id) => kit.item(id))
@@ -23,9 +25,12 @@ export const wornItems = (kit: CharacterKit, recipe: CharacterRecipe, positions:
     items.forEach((item, at) => { items[at] = work.under.find(({ id }) => id === item.id) ?? item; });
     items.push(...work.made.filter(({ tailored }) => tailored && recipe.clothes[tailored.slot]));
   }
-  const hair = items.find(({ kind }) => kind === 'hair');
+  const at = items.findIndex(({ kind }) => kind === 'hair');
+  if (at >= 0) items[at] = laidOver(kit, items[at], items, positions);
+  const hair = items[at];
   const beads = hair?.grown && takesBeads(hair.id) ? beadsIn(kit, hair, recipe.hairBeads) : null;
   if (beads) items.push(beads);
+  items.push(...gearOn(kit, recipe, positions, items));
   if (!Object.keys(recipe.piercings).length) return items;
   const covering = items.filter((item) => item.hiddenRuns);
   const jewellery = jewelleryOf(kit, recipe.piercings, positions, covering.length ? coveredBodyVertices(kit, covering) : null);

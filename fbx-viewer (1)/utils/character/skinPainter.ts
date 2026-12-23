@@ -789,7 +789,7 @@ export class SkinPainter {
     const worn = trims.slice(0, MOST_TRIMS);
     const every: Values = { window: SKIN_WINDOWS.body, rows: -1, fabric: number, texel: side / CLOTH_SIZE, used: [look.worn, look.dirt, look.washed, look.creased] };
     const { flat, sheets } = bench.lay(cloth, `${look.fabric}/${look.creased}`, {
-      ...every, grain: fabric.grain, relief: fabric.relief, finishes: sewn.finishes, folds: sewn.folds, closings: sewn.closings, heights: sewn.heights, closingColours: sewn.colours, trimCount: worn.length, pleats: cloth.pleats,
+      ...every, grain: fabric.grain * cloth.weave, relief: fabric.relief * Math.sqrt(cloth.weave), finishes: sewn.finishes, folds: sewn.folds, closings: sewn.closings, heights: sewn.heights, closingColours: sewn.colours, trimCount: worn.length, pleats: cloth.pleats,
       trims: Float32Array.from(worn.flatMap(({ at, half }) => [...at, ...half])),
       trimForms: Float32Array.from(worn.flatMap(({ kind, on, round = 0, turn = 0 }) => [round, TRIMS.indexOf(kind), PIECES.indexOf(on), turn])),
       trimColours: Float32Array.from(worn.flatMap(({ colour, strong }) => [...linear(colour ?? '#808080'), strong ? 1 : 0])),

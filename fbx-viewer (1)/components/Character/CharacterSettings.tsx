@@ -67,10 +67,12 @@ export interface CharacterSettingsProps {
   onMovement: (names: readonly string[]) => void;
   movementAmount: number;
   onMovementAmount: (amount: number) => void;
+  /** Asks for the whole body or the face to be in view. */
+  onLookAt: (view: 'body' | 'face') => void;
 }
 
 /** The settings of the character being made, a page at a time. */
-export const CharacterSettings: React.FC<CharacterSettingsProps> = ({ kit, recipe, onChange, page, reveal, heightCm, takes, movement, onMovement, movementAmount, onMovementAmount }) => {
+export const CharacterSettings: React.FC<CharacterSettingsProps> = ({ kit, recipe, onChange, page, reveal, heightCm, takes, movement, onMovement, movementAmount, onMovementAmount, onLookAt }) => {
   const [search, setSearch] = useState('');
   const [, setOpenCount] = useState(openGroups.size);
   const { macros, details } = recipe;
@@ -357,5 +359,5 @@ export const CharacterSettings: React.FC<CharacterSettingsProps> = ({ kit, recip
     );
   }
 
-  return <ClothesSettings kit={kit} recipe={recipe} onChange={onChange} />;
+  return <ClothesSettings kit={kit} recipe={recipe} onChange={onChange} onLookAt={onLookAt} />;
 };

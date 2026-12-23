@@ -76,6 +76,14 @@ export const SettingGroup: React.FC<{
   </div>
 );
 
+/** A choice with its name before it. */
+export const Labelled: React.FC<{ label: string; children: React.ReactNode }> = ({ label, children }) => (
+  <div className="flex min-h-7 items-center gap-2">
+    <span className="w-14 shrink-0 text-xs text-ink-2">{label}</span>
+    {children}
+  </div>
+);
+
 export interface PickerChoice {
   /** Null for wearing none. */
   id: string | null;

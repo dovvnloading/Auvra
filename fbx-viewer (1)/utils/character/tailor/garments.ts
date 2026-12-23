@@ -1,9 +1,13 @@
 import type { ClothPattern } from '../clothLook';
+import type { FinishId } from '../piercings';
 import type { CutCloth, Edge, EdgeName, Pattern, SeamName } from './cutting';
 import { fabricNamed, type FabricId } from './fabrics';
 import type { Loose } from './fitting';
 import type { Closing, Finish, Trim } from './sewing';
+import { gloves } from './gloves';
+import { BAND_VERTICES, WRAP_VERTICES, bowTie, scarf, snood, tie } from './neckwear';
 import { FREE_FROM } from './skirts';
+import { strap } from './straps';
 import type { StripId } from './strips';
 import type { Making } from './tailor';
 
@@ -25,8 +29,8 @@ export interface GarmentShape {
 export type ShapeKey = keyof GarmentShape;
 
 /** Where a tailored garment is worn. */
-export type TailoredSlot = 'top' | 'bottom' | 'over';
-export const TAILORED_SLOTS: readonly TailoredSlot[] = ['top', 'bottom', 'over'];
+export type TailoredSlot = 'top' | 'bottom' | 'over' | 'hands' | 'waist' | 'neck';
+export const TAILORED_SLOTS: readonly TailoredSlot[] = ['top', 'bottom', 'over', 'hands', 'waist', 'neck'];
 
 const mix = (from: number, to: number, share: number): number => from + (to - from) * share;
 const smooth = (value: number, from: number, to: number): number => {
@@ -231,8 +235,10 @@ const tankMaking = (shape: GarmentShape, fabric: FabricId): Making => top(shape,
   finish: (name, piece, rim) => (rim && name === 'neck' ? { band: 0.1, fold: 0.3, rows: [0.085] } : jerseyFinish(name, piece, rim)),
 });
 
+const isKnit = (fabric: FabricId): boolean => ['jersey', 'rib', 'fleece', 'knit'].includes(fabric);
+
 const dressMaking = (shape: GarmentShape, fabric: FabricId): Making => {
-  const knit = ['jersey', 'rib', 'fleece', 'knit'].includes(fabric);
+  const knit = isKnit(fabric);
   const finish: FinishOf = (name, piece, rim) => (knit ? jerseyFinish(name, piece, rim) : rim ? { band: name === 'hem' ? 0.24 : 0.1, fold: 0.35, rows: [name === 'hem' ? 0.22 : 0.085], pucker: 0.25 } : STITCHED_SEAMS[name as SeamName] ?? {});
   return top(shape, fabric, {
     neck: neckAt(mix(5.5, 4.1, shape.neck), mix(5.85, 5.2, shape.neck), mix(0.75, 1.15, shape.neck)),
@@ -420,8 +426,8 @@ const jeansMaking = (shape: GarmentShape, fabric: FabricId): Making => trousers(
       { kind: 'pocket', on: `${side} back`, at: [0.92 * way, 0.12], half: [0.6, 0.66], round: 0.05, strong: true },
       { kind: 'scoop', on: `${side} front`, at: [1.75 * way, 0.93], half: [0.85, 0.62] },
       { kind: 'rivet', on: `${side} front`, at: [1.75 * way, 0.93], by: [-0.88 * way, 0.06], half: [0.045, 0.045], colour: COPPER, strong: true },
-      { kind: 'band', on: `${side} front`, at: [0.8 * way, 1.0], half: [0.05, 0.27], round: 0.01 },
-      { kind: 'band', on: `${side} back`, at: [1.05 * way, 1.2], half: [0.05, 0.27], round: 0.01 },
+      { kind: 'band', on: `${side} front`, at: [0.8 * way, 1.0], half: [0.05, 0.27], round: 0.01, loop: true },
+      { kind: 'band', on: `${side} back`, at: [1.05 * way, 1.2], half: [0.05, 0.27], round: 0.01, loop: true },
     ] as Trim[]),
     { kind: 'band', on: 'right back', at: [-0.6, 1.24], half: [0.22, 0.15], round: 0.02, colour: '#8a5a34', strong: true },
     { kind: 'stitched', on: 'left front', at: [0, 0.55], half: [0.34, 0.85], round: 0.32 },
@@ -438,8 +444,8 @@ const chinoTrims = (more: (side: 'left' | 'right', way: 1 | -1) => Trim[] = () =
     { kind: 'opening', on: `${side} back`, at: [0.95 * way, 0.62], half: [0.55, 0.055] },
     { kind: 'button', on: `${side} back`, at: [0.95 * way, 0.46], half: [0.05, 0.05], colour: '#5b4a38' },
     { kind: 'line', on: `${side} front`, at: [1.62 * way, 0.45], half: [0.66, 0.9], turn: Math.PI / 2 + way * 0.42 },
-    { kind: 'band', on: `${side} front`, at: [0.8 * way, 1.0], half: [0.045, 0.27], round: 0.01 },
-    { kind: 'band', on: `${side} back`, at: [1.05 * way, 1.2], half: [0.045, 0.27], round: 0.01 },
+    { kind: 'band', on: `${side} front`, at: [0.8 * way, 1.0], half: [0.045, 0.27], round: 0.01, loop: true },
+    { kind: 'band', on: `${side} back`, at: [1.05 * way, 1.2], half: [0.045, 0.27], round: 0.01, loop: true },
     ...more(side, way),
   ] as Trim[]),
   { kind: 'stitched', on: 'left front', at: [0, 0.55], half: [0.3, 0.85], round: 0.28 },
@@ -507,6 +513,75 @@ const skirtMaking = (shape: GarmentShape, fabric: FabricId, pleated = false): Ma
   };
 };
 
+const glovesMaking = (shape: GarmentShape, fabric: FabricId): Making => {
+  const { thick } = fabricNamed(fabric);
+  const knit = isKnit(fabric);
+  const from = mix(4.62, 2.95, shape.length);
+  return {
+    pattern: { edges: [], fine: 0, own: gloves({ from, fingers: shape.sleeves }, 0.01 + Math.min(thick, 0.03) * 0.6) },
+    finish: (name, _, rim) => {
+      if (name === 'cuff') return knit ? { band: Math.min(0.55, 0.3 + shape.length), ribbed: true } : { band: 0.09, fold: 0.3, rows: [0.07], pucker: 0.2 };
+      if (rim) return knit ? { band: 0.07, ribbed: true } : { band: 0.04, fold: 0.25, rows: [0.03] };
+      return name === 'join' ? {} : knit ? { deep: 0.35 } : { deep: 0.7, rows: [0.022], fold: 0.2 };
+    },
+    // Three lines of raised stitching run up the back of a leather glove.
+    trims: knit ? [] : both((side) => [-0.24, 0, 0.24].map((across): Trim => ({ kind: 'line', on: `${side} sleeve`, at: [across, 5.18], half: [0.2, 0.5], turn: Math.PI / 2 }))),
+    thick: Math.min(thick, 0.03),
+    weave: knit ? 0.5 : 0.36,
+    shows: {},
+  };
+};
+
+const beltMaking = (shape: GarmentShape, fabric: FabricId): Making => {
+  const thick = Math.max(0.03, fabricNamed(fabric).thick);
+  const half = mix(0.09, 0.34, shape.fit);
+  return {
+    pattern: { edges: [], fine: 0, own: strap(mix(0.95, 2.75, shape.length), half, 0.02 + thick) },
+    finish: (_, __, rim) => (rim ? { band: 0.02, fold: 0.1, rows: [0.035], deep: 0.2 } : {}),
+    // Its end goes on past the buckle, with holes in it.
+    trims: [
+      { kind: 'band', on: 'left front', at: [0.32, 0], half: [0.36, half + 0.05], round: 0.06 },
+      ...[0.31, 0.42].map((across): Trim => ({ kind: 'button', on: 'left front', at: [across, 0], half: [0.016, 0.016], colour: '#0c0a09' })),
+    ],
+    thick,
+    weave: 0.42,
+    shows: {},
+  };
+};
+
+/** What is wound round the neck lies so far off what is under it, besides how thick it is. */
+const WOUND = 0.015;
+
+const scarfMaking = (shape: GarmentShape, fabric: FabricId): Making => {
+  const { thick } = fabricNamed(fabric);
+  return {
+    pattern: { edges: [], fine: 0, own: scarf({ loose: shape.fit, high: shape.neck, long: shape.length, fringe: shape.flare }, WOUND + thick / 2) },
+    finish: (name, _, rim) => (rim && name === 'front' ? { band: 0.03, fold: 0.25 } : rim && name === 'hem' ? { band: 0.12, fold: 0.4, rows: [0.1] } : {}),
+    trims: [], thick: Math.min(thick, 0.04), raw: 'cuff', round: 'over', band: WRAP_VERTICES, shows: {},
+  };
+};
+
+const snoodMaking = (shape: GarmentShape, fabric: FabricId): Making => {
+  const { thick } = fabricNamed(fabric);
+  return {
+    pattern: { edges: [], fine: 0, own: snood({ loose: shape.fit, high: shape.neck }, WOUND + thick / 2) },
+    finish: () => ({}), trims: [], thick: Math.min(thick, 0.04), weave: isKnit(fabric) ? 0.7 : 1, round: 'over', band: WRAP_VERTICES, shows: {},
+  };
+};
+
+/** How high the knot of a tie is: up at the collar, or pulled down from it. */
+const knotAt = ({ neck }: GarmentShape): number => mix(5.42, 4.85, neck);
+
+const tieMaking = (shape: GarmentShape, fabric: FabricId): Making => ({
+  pattern: { edges: [], fine: 0, own: tie(mix(0.42, 1, shape.fit), knotAt(shape), mix(3.2, 0.7, shape.length), 0.02) },
+  finish: () => ({}), trims: [], thick: Math.max(0.02, fabricNamed(fabric).thick), raw: 'cuff', round: 'under', band: BAND_VERTICES, shows: {},
+});
+
+const bowTieMaking = (shape: GarmentShape, fabric: FabricId): Making => ({
+  pattern: { edges: [], fine: 0, own: bowTie(mix(0.85, 1.5, shape.fit), mix(0.3, 0.75, shape.flare), knotAt(shape), 0.02) },
+  finish: () => ({}), trims: [], thick: Math.max(0.02, fabricNamed(fabric).thick), raw: 'cuff', round: 'under', band: BAND_VERTICES, shows: {},
+});
+
 /** What a garment is made of and how it is coloured, unless it is chosen otherwise. */
 export interface GarmentLook {
   fabric: FabricId;
@@ -518,6 +593,8 @@ export interface GarmentLook {
   thread?: string;
   washed?: number;
   creased?: number;
+  /** What its buckle is made of, if it has one. */
+  metal?: FinishId;
 }
 
 export interface TailoredGarment {
@@ -563,6 +640,15 @@ export const TAILORED: readonly TailoredGarment[] = [
   garment('blazer', 'Blazer', 'over', blazerMaking, ['fit', 'length', 'neck', 'open'], { fabric: 'wool', colour: '#2b3140', creased: 0 }, { fit: 0.25, length: 0.85, neck: 0.5 }),
   garment('coat', 'Coat', 'over', coatMaking, ['fit', 'length', 'neck', 'flare', 'open'], { fabric: 'wool', colour: '#8a6f4f', creased: 0 }, { fit: 0.3, length: 0.5, neck: 0.4, flare: 0.1 }),
   garment('cardigan', 'Cardigan', 'over', cardiganMaking, [...OVER, 'neck'], { fabric: 'knit', colour: '#6d6a5e' }, { fit: 0.35, sleeves: 1, open: 0.4, length: 0.85, neck: 0.5 }),
+  garment('gloves', 'Leather gloves', 'hands', glovesMaking, ['length', 'sleeves'], { fabric: 'leather', colour: '#2a211c', creased: 0.35 }, { length: 0.08, sleeves: 1 }),
+  garment('knit-gloves', 'Knitted gloves', 'hands', glovesMaking, ['length', 'sleeves'], { fabric: 'knit', colour: '#4d5560', creased: 0.05 }, { length: 0.18, sleeves: 1 }),
+  garment('fingerless-gloves', 'Fingerless gloves', 'hands', glovesMaking, ['length', 'sleeves'], { fabric: 'leather', colour: '#1f1d1c', creased: 0.35 }, { length: 0.05, sleeves: 0.1 }),
+  garment('long-gloves', 'Long gloves', 'hands', glovesMaking, ['length', 'sleeves'], { fabric: 'satin', colour: '#1c1a20', creased: 0.2 }, { length: 0.95, sleeves: 1 }),
+  garment('belt', 'Belt', 'waist', beltMaking, ['length', 'fit'], { fabric: 'leather', colour: '#3b2a1e', creased: 0.1, metal: 'steel' }, { length: 0.13, fit: 0.3 }),
+  garment('scarf', 'Scarf', 'neck', scarfMaking, ['length', 'fit', 'neck', 'flare'], { fabric: 'wool', colour: '#7a3b34', creased: 0.1 }, { length: 0.5, fit: 0.35, neck: 0.5, flare: 0.5 }),
+  garment('snood', 'Snood', 'neck', snoodMaking, ['fit', 'neck'], { fabric: 'knit', colour: '#6d6f72', creased: 0 }, { fit: 0.5, neck: 0.5 }),
+  garment('tie', 'Tie', 'neck', tieMaking, ['length', 'fit', 'neck'], { fabric: 'satin', colour: '#26324d', pattern: 'stripes', second: '#8f9bb3', creased: 0 }, { length: 0.75, fit: 0.55, neck: 0 }),
+  garment('bow-tie', 'Bow tie', 'neck', bowTieMaking, ['fit', 'flare', 'neck'], { fabric: 'satin', colour: '#17181b', creased: 0 }, { fit: 0.4, flare: 0.45, neck: 0 }),
 ];
 
 export const tailoredNamed = (id: string): TailoredGarment | undefined => TAILORED.find((one) => one.id === id);

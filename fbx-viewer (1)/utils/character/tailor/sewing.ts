@@ -42,6 +42,8 @@ export interface Trim {
   colour?: string;
   /** It is metal; a patch is stitched round twice; a band keeps its own colour. */
   strong?: boolean;
+  /** It is a loop for a belt: with one through it, it is made and not drawn (buckles.ts). */
+  loop?: boolean;
 }
 
 /** Trims with their middles found on the flat cloth. */
@@ -212,7 +214,8 @@ export const sew = ({ mesh, spots, rims, sewn, pieces, away }: CutCloth, flat: F
   for (const [piece, byName] of groups) for (const [key, held] of byName) measure(piece, key, held);
   /** The edge and the seam that show at a place of a piece. Where two edges meet, ribbing runs through to the end and the other edge is drawn over it. */
   const bothNear = (x: number, y: number, byName: ReadonlyMap<string, Line[]>, piece: PieceName): (Line | null)[] => {
-    const found = [...byName.values()].map((held) => ({ ...nearest(x, y, held), rim: held[0].rim })).sort((a, b) => a.apart - b.apart);
+    // Nothing shows at a join, so what is near it is the next line.
+    const found = [...byName.values()].filter((held) => held[0].name !== 'join').map((held) => ({ ...nearest(x, y, held), rim: held[0].rim })).sort((a, b) => a.apart - b.apart);
     const edges = found.filter(({ rim }) => rim);
     const edge = edges.find(({ line, apart }) => {
       const { ribbed, band = 0 } = finishOf(line!.name, piece, true);

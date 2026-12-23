@@ -7,6 +7,8 @@ import { minus, readAt, type Vector } from './vectors';
 const DRAWN_IN_FROM = 0;
 const DRAWN_IN_BY = 0.2;
 const DRAWN_IN = 0.13;
+/** Gloves bend just as the skin they are cut from, and fingers are thin. */
+const DRAWN_IN_GLOVES = 0.015;
 /** How many edges of the body on, at most, skin that no cloth hangs from is found to be under some. */
 const SPREADS = 6;
 
@@ -95,13 +97,15 @@ export const drawnIn = (kit: CharacterKit, items: readonly KitItem[], positions:
   const over = items.filter((item) => item.hiddenRuns);
   if (!over.length) return null;
   const normals = vertexNormals(kit.body, positions, kit.bodyVertexCount);
-  const under = over.map((item) => depthUnder(kit, item));
+  const under = over.map((item) => ({ depth: depthUnder(kit, item), most: item.tailored?.slot === 'hands' ? DRAWN_IN_GLOVES : DRAWN_IN }));
   const out = new Float32Array(positions.length);
   for (let vertex = 0; vertex < kit.bodyVertexCount; vertex += 1) {
-    const share = Math.min(1, (Math.max(...under.map((depth) => depth[vertex])) - DRAWN_IN_FROM) / (DRAWN_IN_BY - DRAWN_IN_FROM));
-    if (share <= 0) continue;
-    const by = -DRAWN_IN * share * share * (3 - 2 * share);
-    for (let axis = 0; axis < 3; axis += 1) out[vertex * 3 + axis] = normals[vertex * 3 + axis] * by;
+    let by = 0;
+    for (const { depth, most } of under) {
+      const share = Math.min(1, (depth[vertex] - DRAWN_IN_FROM) / (DRAWN_IN_BY - DRAWN_IN_FROM));
+      if (share > 0) by = Math.max(by, most * share * share * (3 - 2 * share));
+    }
+    if (by) for (let axis = 0; axis < 3; axis += 1) out[vertex * 3 + axis] = normals[vertex * 3 + axis] * -by;
   }
   return out;
 };

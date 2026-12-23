@@ -12,7 +12,7 @@ import { TAILORED, tailoredNamed } from '../../utils/character/tailor/garments';
 import { tucked } from '../../utils/character/tailor/layers';
 import { openShop, type TailorOrder } from '../../utils/character/tailor/shop';
 import { cutGarment } from '../../utils/character/tailor/tailor';
-import { NO_WARDROBE, changedWardrobe, freshPiece, readWardrobe, separatesOf, wearsTailored } from '../../utils/character/tailor/wardrobe';
+import { NO_WARDROBE, changedWardrobe, freshPiece, isTied, readWardrobe, separatesOf, wearsTailored } from '../../utils/character/tailor/wardrobe';
 import { clothesOver } from '../../utils/character/worn';
 
 const dataFile = (name: string) => readFileSync(resolve(__dirname, '../../data/character', name));
@@ -63,7 +63,11 @@ describe('separate clothes', () => {
     const suited = wearing(startingRecipe('male'), 'outfit', 'clothes-suit-tie');
     const changed = dressedIn(suited, 'top', 'roll-neck');
     expect(changed.outfit).toBeNull();
-    expect(changed.clothes).toMatchObject({ top: { garment: 'roll-neck' }, bottom: { garment: 'chinos' }, over: { garment: 'blazer' }, tucked: true });
+    expect(changed.clothes).toMatchObject({ top: { garment: 'roll-neck' }, bottom: { garment: 'chinos' }, over: { garment: 'blazer' }, neck: null, tucked: true });
+    expect(dressedIn(suited, 'bottom', 'jeans').clothes).toMatchObject({ top: { garment: 'shirt' }, neck: { garment: 'tie' } });
+    // Another tie takes the place of its own, and a scarf goes over it.
+    expect(dressedIn(suited, 'neck', 'bow-tie')).toMatchObject({ outfit: null, clothes: { top: { garment: 'shirt' }, neck: { garment: 'bow-tie' } } });
+    expect(dressedIn(suited, 'neck', 'scarf')).toMatchObject({ outfit: 'clothes-suit-tie', clothes: { top: null, neck: { garment: 'scarf' } } });
     expect(dressedIn(suited, 'top', null)).toMatchObject({ outfit: null, clothes: { top: null, bottom: { garment: 'chinos' } } });
     expect(dressedIn(suited, 'over', 'coat')).toMatchObject({ outfit: 'clothes-suit-tie', clothes: { top: null, over: { garment: 'coat' } } });
     const outfits = kit.items.filter(({ kind, slot }) => kind === 'clothes' && slot === 'outfit');
@@ -81,11 +85,15 @@ describe('separate clothes', () => {
   it('dresses people at random in clothes that go together', () => {
     const womens = new Set(['dress', 'skirt', 'pleated-skirt', 'leggings']);
     const seen = new Set<string>();
+    const extras = new Set<string>();
     for (const body of ['male', 'female'] as const) {
       const random = dice(body === 'male' ? 7 : 8);
       for (let roll = 0; roll < 120; roll += 1) {
         const recipe = rollRecipe(kit, startingRecipe(body), { part: 'clothes', range: 0.5, random });
-        const { top, bottom, over } = recipe.clothes;
+        const { top, bottom, over, neck, hands, waist, tucked: isTucked } = recipe.clothes;
+        for (const piece of [neck, hands, waist]) if (piece) extras.add(piece.garment);
+        if (recipe.glasses) extras.add('glasses');
+        if (isTied({ neck })) expect([top?.garment, isTucked]).toEqual(['shirt', true]);
         expect(Boolean(recipe.outfit)).toBe(!top);
         expect(kit.item(recipe.shoes!)?.slot).toBe('shoes');
         if (top) expect(Boolean(bottom)).toBe(top.garment !== 'dress');
@@ -94,10 +102,12 @@ describe('separate clothes', () => {
           seen.add(piece.garment);
           if (body === 'male') expect(womens.has(piece.garment)).toBe(false);
         }
-        expect(readRecipe(kit, JSON.parse(JSON.stringify(recipe))).clothes).toEqual(recipe.clothes);
+        const read = readRecipe(kit, JSON.parse(JSON.stringify(recipe)));
+        expect([read.clothes, read.glasses]).toEqual([recipe.clothes, recipe.glasses]);
       }
     }
-    expect([...seen].sort()).toEqual(TAILORED.map(({ id }) => id).sort());
+    expect([...seen].sort()).toEqual(TAILORED.filter(({ slot }) => ['top', 'bottom', 'over'].includes(slot)).map(({ id }) => id).sort());
+    for (const extra of ['belt', 'scarf', 'tie', 'glasses']) expect([...extras]).toContain(extra);
   });
 });
 

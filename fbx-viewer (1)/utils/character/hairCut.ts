@@ -18,7 +18,7 @@ const SHEET_ABOVE = 0.1;
 const UNEVEN = 0.07;
 
 /** For each vertex of a surface, the lowest any of the piece it is joined in reaches. */
-const lowestOf = ({ corners, triangles }: KitSurface, positions: Float32Array, count: number): Float32Array => {
+export const lowestOf = ({ corners, triangles }: KitSurface, positions: Float32Array, count: number): Float32Array => {
   const joined = Int32Array.from({ length: count }, (_, vertex) => vertex);
   const first = (vertex: number): number => {
     let at = vertex;

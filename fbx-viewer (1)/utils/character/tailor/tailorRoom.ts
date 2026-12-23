@@ -1,9 +1,10 @@
 import type { TailorReply, TailorRequest } from '../../../workers/tailor.worker';
 import type { CharacterKit } from '../kit';
 import type { CharacterRecipe } from '../recipe';
+import { TAILORED_SLOTS, type TailoredSlot } from './garments';
 import type { TailorsKit } from './layers';
 import { openShop, type TailorOrder, type TailorsWork } from './shop';
-import { wearsTailored } from './wardrobe';
+import { isLow, isTied, wearsTailored } from './wardrobe';
 
 /** Clothes are made beside the page, so that it never stops while they are. */
 
@@ -13,18 +14,24 @@ const WORKS_KEPT = 6;
 
 /** What is asked of the clothes alone, whatever body wears them: colours are no part of it. */
 export const clothesKey = ({ clothes, outfit, shoes }: CharacterRecipe): string => JSON.stringify([
-  ...[clothes.top, clothes.bottom, clothes.over].map((piece) => piece && [piece.garment, piece.shape, piece.look.fabric]), clothes.tucked, outfit, shoes,
+  ...TAILORED_SLOTS.map((slot) => clothes[slot] && [clothes[slot].garment, clothes[slot].shape, clothes[slot].look.fabric]), clothes.tucked, outfit, shoes,
 ]);
 
 /** What is asked of a tailor, as one word. */
 export const orderKey = (recipe: CharacterRecipe): string => `${clothesKey(recipe)} ${JSON.stringify([recipe.macros, Object.entries(recipe.details).sort(([a], [b]) => (a < b ? -1 : 1))])}`;
 
-const orderOf = (kit: CharacterKit, { clothes, outfit, shoes }: CharacterRecipe, positions: Float32Array): TailorOrder => {
+/** What goes on after what: a glove goes under a sleeve, and a jacket over nearly all. */
+const putOnOrder = ({ top, waist, neck, tucked }: CharacterRecipe['clothes']): readonly TailoredSlot[] => {
   // A dress is not tucked into anything.
-  const inside = clothes.tucked && clothes.top?.garment !== 'dress';
+  const inside = tucked && top?.garment !== 'dress';
+  const low = isLow({ waist, top });
+  return ['hands', ...(inside ? (['top', 'bottom', 'waist'] as const) : low ? (['bottom', 'waist', 'top'] as const) : (['bottom', 'top', 'waist'] as const)), ...(isTied({ neck }) ? (['neck', 'over'] as const) : (['over', 'neck'] as const))];
+};
+
+const orderOf = (kit: CharacterKit, { clothes, outfit, shoes }: CharacterRecipe, positions: Float32Array): TailorOrder => {
   return {
     positions: positions.slice(),
-    pieces: (inside ? (['top', 'bottom', 'over'] as const) : (['bottom', 'top', 'over'] as const)).flatMap((slot) => {
+    pieces: putOnOrder(clothes).flatMap((slot) => {
       const piece = clothes[slot];
       return piece ? [{ slot, garment: piece.garment, shape: piece.shape, fabric: piece.look.fabric }] : [];
     }),
