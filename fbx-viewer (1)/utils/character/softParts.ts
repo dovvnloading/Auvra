@@ -5,7 +5,7 @@ import { fitItem, itemSkinWeights } from './fit';
 import { threadedOn } from './beadwork';
 import { looseJewels } from './jewellery';
 import { MOST_END_BONES, planEnds } from './looseCloth';
-import { Rehang, middleOf, smooth, some, spotAt, type Manner, type PlannedChain, type SoftPlan } from './rehang';
+import { Rehang, middleOf, smooth, some, spotAt, type Manner, type PlannedChain, type SoftPlan, type Spot } from './rehang';
 import type { CharacterKit, KitItem, KitSurface } from './kit';
 import { KIT_METRES, type CharacterSkeleton } from './skeleton';
 import type { Held } from './stageBones';

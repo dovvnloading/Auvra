@@ -1056,24 +1056,34 @@ export class FabricSurface {
   /**
    * Folds it was made with come and go as it hangs: what is left of them is what it keeps, and what holds on to the edge
    * above. What is turned up or in goes with what faces out where it lies, and where it lies on the body in two layers,
-   * as where it is buttoned, each stays where it is.
+   * as where it is buttoned, each stays where it is. Folds that are kept stand out from the net: their depths would go
+   * into what the net lies on.
    */
   private letFoldsGo(): void {
-    const { laid: { at, layered }, own, net: { sheet: { feel: { keeps }, columns, fitted } } } = this;
+    const { laid: { at, layered }, own, net: { sheet: { feel: { keeps }, columns, rows, fitted } } } = this;
     const outer = new Map<number, number>();
     const made = own.slice();
     const count = layered.length;
     const isOut = (one: number): boolean => made[one * OWN + 5] >= 0;
     // On the body no two lie at the same place of the net, but where it was found only roughly.
     const whereOf = (one: number): number => (at[one * 2 + 1] <= fitted ? -1 - one : Math.round(at[one * 2 + 1] * 256) * (columns + 1) * 256 + Math.round(at[one * 2] * 256));
-    for (let one = 0; one < count; one += 1) if (isOut(one) && !outer.has(whereOf(one))) outer.set(whereOf(one), one);
+    // How far in the deepest folds go, by row.
+    const deep = new Float32Array(rows + 1);
+    for (let one = 0; one < count; one += 1) {
+      if (!isOut(one) || layered[one]) continue;
+      if (!outer.has(whereOf(one))) outer.set(whereOf(one), one);
+      const row = Math.floor(this.at[one * 2 + 1]);
+      for (const by of [row, row + 1]) if (by > fitted + 1) deep[by] = Math.max(deep[by], -made[one * OWN + 2]);
+    }
     for (let one = 0; one < count; one += 1) {
       const first = outer.get(whereOf(one));
       if (layered[one] || first === undefined) continue;
       const lets = (1 - keeps) * Math.min(1, this.at[one * 2 + 1] / Math.max(1, fitted));
       const turned = isOut(one) ? 1 : -1;
       // Only how far out it is: what is past the net's edges stays so.
-      own[one * OWN + 2] -= made[first * OWN + 2] * lets;
+      const row = Math.floor(this.at[one * 2 + 1]);
+      const stands = deep[row] + (deep[row + 1] - deep[row]) * (this.at[one * 2 + 1] - row);
+      own[one * OWN + 2] += stands * keeps - made[first * OWN + 2] * lets;
       for (let way = 0; way < 3; way += 1) own[one * OWN + 3 + way] += ((way === 2 ? 1 : 0) - made[first * OWN + 3 + way]) * lets * turned;
     }
   }

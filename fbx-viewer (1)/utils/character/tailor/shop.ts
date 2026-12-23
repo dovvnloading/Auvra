@@ -83,7 +83,7 @@ export const openShop = (kit: TailorsKit): ((order: TailorOrder) => TailorsWork)
       layers.push(worn(below, () => {
         const over = padded(kit, positions, inside, making.making.round !== 'under');
         const made = fabricNamed(fabric);
-        const falls = kept ? null : { bends: made.feel.bends, feel: feelOf(made, making.pleats !== undefined) };
+        const falls = kept ? null : { bends: made.feel.bends, feel: feelOf(made, making.making.pleats !== undefined) };
         return {
           ...wear(making, positions, { id: `tailored-${slot}`, label: known.label }, over, shoes.map((item) => solidOf(kit, positions, item)), falls),
           tailored: { slot, garment, cut, cloth: own ? withoutLoops(cloth) : cloth },

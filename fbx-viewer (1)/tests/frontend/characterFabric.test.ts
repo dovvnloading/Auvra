@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { gunzipSync } from 'node:zlib';
 import * as THREE from 'three';
-import { describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it } from 'vitest';
 import { FabricSimulation, type Air, type Fabrics } from '../../runtime/fabric';
 import { CLOTH_PARTS, FABRIC_KEY, readFabrics, writeFabrics } from '../../runtime/fabricData';
 import { ModelFabric } from '../../runtime/modelFabric';
@@ -205,13 +205,26 @@ describe('a model with cloth', () => {
 });
 
 describe('clothes that hang free', () => {
-  it('go with a runner, over the legs and what is worn on them, and into the saved model', () => {
+  const recipe = startingRecipe('male');
+  let kit: CharacterKit;
+  let body: Float32Array;
+  beforeAll(() => {
     const bytes = gunzipSync(readFileSync(resolve(__dirname, '../../data/character/body.kit')));
-    const kit = new CharacterKit(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer);
-    const recipe = startingRecipe('male');
+    kit = new CharacterKit(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer);
     const shaper = new BodyShaper(kit);
     shaper.shape(recipe.macros, recipe.details);
-    const body = shaper.positions.slice();
+    body = shaper.positions.slice();
+  });
+
+  it('keep the pleats pressed into them, and no other folds', () => {
+    const keeps = ['skirt', 'pleated-skirt'].map((garment) => {
+      const { shape, look } = freshPiece(garment);
+      return openShop(kit)({ positions: body, pieces: [{ slot: 'bottom', garment, shape, fabric: look.fabric }], under: [] }).made[0].loosely!.net!.feel.keeps;
+    });
+    expect(keeps).toEqual([0, 1]);
+  }, 60_000);
+
+  it('go with a runner, over the legs and what is worn on them, and into the saved model', () => {
     const pieces = ([['bottom', 'jeans'], ['over', 'coat']] as const).map(([slot, garment]) => {
       const { shape, look } = freshPiece(garment, garment === 'coat' ? { length: 0.8, open: 0.3 } : {});
       return { slot, garment, shape, fabric: look.fabric };
