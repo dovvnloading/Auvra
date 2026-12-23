@@ -8,13 +8,21 @@ import type { CharacterKit, KitItem } from './kit';
 import { spotOnBody } from './piercedSkin';
 import { spotOf, type PiercingId } from './piercings';
 import { wornItemIds, type CharacterRecipe } from './recipe';
+import { TAILORED_SLOTS, tailoredNamed } from './tailor/garments';
+import type { TailorsWork } from './tailor/shop';
+import { isOver } from './tailor/tailor';
 
-/** The add-ons a character wears, with teeth of its own, what is in its hair and what it is pierced with, on a body whose kit vertices are at `positions`. */
-export const wornItems = (kit: CharacterKit, recipe: CharacterRecipe, positions: Float32Array): KitItem[] => {
+/** The add-ons a character wears, with teeth of its own, what was made to measure for it, what is in its hair and what it is pierced with, on a body whose kit vertices are at `positions`. */
+export const wornItems = (kit: CharacterKit, recipe: CharacterRecipe, positions: Float32Array, work: TailorsWork | null = null): KitItem[] => {
   const items = wornItemIds(recipe)
     .map((id) => kit.item(id))
     .filter((item): item is KitItem => Boolean(item))
     .map((item) => (item.kind === 'teeth' ? dentureOf(kit, recipe.teeth).item : item.kind === 'hair' ? hairOf(kit, item, recipe.hairLength) : item));
+  if (work) {
+    // The kit's own clothes lie closer under what was made to go over them.
+    items.forEach((item, at) => { items[at] = work.under.find(({ id }) => id === item.id) ?? item; });
+    items.push(...work.made.filter(({ tailored }) => tailored && recipe.clothes[tailored.slot]));
+  }
   const hair = items.find(({ kind }) => kind === 'hair');
   const beads = hair?.grown && takesBeads(hair.id) ? beadsIn(kit, hair, recipe.hairBeads) : null;
   if (beads) items.push(beads);
@@ -34,5 +42,11 @@ export const clothesOver = (kit: CharacterKit, recipe: CharacterRecipe, id: Pier
     const covered = coveredBodyVertices(kit, [item]);
     return skin.on.vertices.every((vertex) => covered[vertex]);
   });
-  return over?.label ?? null;
+  if (over) return over.label;
+  for (const slot of TAILORED_SLOTS) {
+    const piece = recipe.clothes[slot];
+    const garment = piece && tailoredNamed(piece.garment);
+    if (garment && isOver(kit, garment.making(piece.shape, piece.look.fabric), skin.on.vertices, skin.on.weights)) return garment.label;
+  }
+  return null;
 };

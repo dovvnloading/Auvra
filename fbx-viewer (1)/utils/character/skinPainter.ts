@@ -4,6 +4,11 @@ import { COILS_SIZE, STRANDS_DRAWN_FRAGMENT, STRANDS_VERTEX, STRAND_CORNER, stra
 import { coilyStyle } from './coilyHair';
 import { cutCloth, type ClothCut } from './clothCut';
 import { teethToPaint } from './dentistry';
+import { fabricNamed, fabricNumber } from './tailor/fabrics';
+import { MOST_TRIMS, TAILORED_COLOUR_FRAGMENT, TAILORED_LAYING_FRAGMENT, TAILORED_NORMAL_FRAGMENT, TAILORED_SURFACE_FRAGMENT, TAILORED_VERTEX, TRIMS } from './tailor/clothShader';
+import { PIECES } from './tailor/cutting';
+import { SOUP } from './tailor/sewing';
+import type { TailoredCloth, TailoredLook } from './tailor/tailored';
 import { CLOTH_PATTERNS, GARMENTS, isUndyed, type ClothLook, type ClothPart, type GarmentPart } from './clothLook';
 import { BEARDS, MOST_STROKES, STUBBLE_PARTS, beardParts } from './detail';
 import { TUFTS } from './hairLocks';
@@ -44,7 +49,7 @@ const EYES_SIZE = 1024;
 const CHANCES_ACROSS = 64;
 const CHANCE_UNITS = { grainTable: 14, scatterTable: 15 } as const;
 /** The lists handed to a shader whose entries are four numbers each; every other list's are two. */
-const LISTS_OF_FOUR: ReadonlySet<string> = new Set(['strokes', 'holes', 'holeKinds', 'ageEnds', 'ageForms', 'toothWork', 'toothOwn', 'toothTint', 'gemColours', 'turns']);
+const LISTS_OF_FOUR: ReadonlySet<string> = new Set(['strokes', 'holes', 'holeKinds', 'ageEnds', 'ageForms', 'toothWork', 'toothOwn', 'toothTint', 'gemColours', 'turns', 'finishes', 'folds', 'trims', 'trimForms', 'trimColours', 'closings', 'closingColours']);
 const HAIR_SIZE = 2048;
 const TUFTS_SIZE = 1024;
 /** Larger than the stored pictures of clothes, so that a pattern printed on one is sharp. */
@@ -53,6 +58,8 @@ const CLOTH_SIZE = 2048;
 export type HairPicture = 'colour' | 'normal' | 'cover';
 export const HAIR_PICTURES: readonly HairPicture[] = ['colour', 'normal', 'cover'];
 const HAIR_FRAGMENTS: Readonly<Record<HairPicture, string>> = { colour: HAIR_COLOUR_FRAGMENT, normal: HAIR_NORMAL_FRAGMENT, cover: HAIR_COVER_FRAGMENT };
+
+const TAILORED_PICTURES: Readonly<Record<SkinPicture, string>> = { colour: TAILORED_COLOUR_FRAGMENT, normal: TAILORED_NORMAL_FRAGMENT, surface: TAILORED_SURFACE_FRAGMENT };
 
 const linear = (hex: string): [number, number, number] => [1, 3, 5].map((at) => {
   const value = Number.parseInt(hex.slice(at, at + 2), 16) / 255;
@@ -65,7 +72,7 @@ const hairValues = ({ colour, grey, among }: HairPainted): Values => ({ colour: 
 interface Program { handle: WebGLProgram; places: Map<string, WebGLUniformLocation | null> }
 
 /** Something laid out flat, as its picture has it, ready to be drawn. */
-interface Flat { shape: WebGLVertexArrayObject; count: number; wide: boolean }
+interface Flat { shape: WebGLVertexArrayObject; count: number; wide: boolean; vertex?: string }
 
 /** A stretch of a flat thing's triangles, and what it is drawn with. */
 interface FlatRun { start: number; count: number; values: Values }
@@ -104,6 +111,8 @@ export class Bench {
   hair: { id: string; shade: WebGLTexture; across: WebGLTexture; cover: WebGLTexture; strands: WebGLTexture } | null = null;
   private readonly programs = new Map<string, Program>();
   private readonly frame: WebGLFramebuffer;
+  /** The tailored garment last laid: its cloth, what it was laid as, and the three sheets it is on. */
+  laid: { cloth: TailoredCloth; key: string; flat: Flat; sheets: [WebGLTexture, WebGLTexture, WebGLTexture]; frame: WebGLFramebuffer } | null = null;
   /** What marks where something has been drawn already, by the size of the textures it is for: it has to be of their size. */
   private readonly drawn = new Map<number, WebGLRenderbuffer>();
   private readonly body: Flat;
@@ -174,6 +183,24 @@ export class Bench {
     return { shape, count: triangles.length, wide: triangles instanceof Uint32Array };
   }
 
+  /** Lays tailored cloth out flat, from what `sew` worked out. */
+  sewn(soup: Float32Array): Flat {
+    const { gl } = this;
+    const shape = gl.createVertexArray()!;
+    gl.bindVertexArray(shape);
+    gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+    gl.bufferData(gl.ARRAY_BUFFER, soup, gl.STATIC_DRAW);
+    for (const [at, size, from] of [[0, 2, 0], [1, 3, 2], [2, 4, 5], [3, 4, 9], [4, 1, 13]]) {
+      gl.enableVertexAttribArray(at);
+      gl.vertexAttribPointer(at, size, gl.FLOAT, false, SOUP * 4, from * 4);
+    }
+    const count = soup.length / SOUP;
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer());
+    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, Uint32Array.from({ length: count }, (_, corner) => corner), gl.STATIC_DRAW);
+    gl.bindVertexArray(null);
+    return { shape, count, wide: true, vertex: TAILORED_VERTEX };
+  }
+
   /** Makes the strands of coily hair ready to be drawn. */
   strands(): Flat {
     const { gl } = this;
@@ -235,7 +262,7 @@ export class Bench {
         gl.attachShader(handle, shader);
         if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS) && !gl.isContextLost()) throw new Error(`The skin painter could not start: ${gl.getShaderInfoLog(shader) ?? ''}`);
       }
-      for (const [at, attributes] of [['uv'], ['place', 'strand'], ['openness', 'edges'], ['leaning', 'facing']].entries()) for (const attribute of attributes) gl.bindAttribLocation(handle, at, attribute);
+      for (const [at, attributes] of [['uv'], ['place', 'strand'], ['openness', 'edges', 'lines'], ['leaning', 'facing', 'cloth'], ['piece']].entries()) for (const attribute of attributes) gl.bindAttribLocation(handle, at, attribute);
       gl.linkProgram(handle);
       if (!gl.getProgramParameter(handle, gl.LINK_STATUS) && !gl.isContextLost()) throw new Error(`The skin painter could not start: ${gl.getProgramInfoLog(handle) ?? ''}`);
       program = { handle, places: new Map() };
@@ -263,6 +290,34 @@ export class Bench {
       else if (value.length === 3) gl.uniform3f(place, value[0], value[1], value[2]);
       else gl.uniform4f(place, value[0], value[1], value[2], value[3]);
     }
+  }
+
+  /** Lays tailored cloth on its sheets, which stay as they are until it or how it lies changes. */
+  lay(cloth: TailoredCloth, key: string, values: Values): { flat: Flat; sheets: Values } {
+    const { gl } = this;
+    if (!this.laid) {
+      const sheets = [this.texture(gl.RGBA16F, CLOTH_SIZE, false), this.texture(gl.RGBA8, CLOTH_SIZE, false), this.texture(gl.RGBA8, CLOTH_SIZE, false)] as [WebGLTexture, WebGLTexture, WebGLTexture];
+      this.laid = { cloth, key: '', flat: this.sewn(cloth.sewn.soup), sheets, frame: gl.createFramebuffer()! };
+      this.into(sheets[0], CLOTH_SIZE);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, this.laid.frame);
+      sheets.forEach((sheet, at) => gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0 + at, gl.TEXTURE_2D, sheet, 0));
+      gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_STENCIL_ATTACHMENT, gl.RENDERBUFFER, this.drawn.get(CLOTH_SIZE)!);
+      gl.drawBuffers(sheets.map((_, at) => gl.COLOR_ATTACHMENT0 + at));
+    }
+    const { laid } = this;
+    if (laid.cloth !== cloth) {
+      gl.deleteVertexArray(laid.flat.shape);
+      Object.assign(laid, { cloth, key: '', flat: this.sewn(cloth.sewn.soup) });
+    }
+    if (laid.key !== key) {
+      gl.bindFramebuffer(gl.FRAMEBUFFER, laid.frame);
+      gl.viewport(0, 0, CLOTH_SIZE, CLOTH_SIZE);
+      gl.clearColor(0, 0, 0, 0);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+      this.drawFlat(laid.flat, TAILORED_LAYING_FRAGMENT, CLOTH_SIZE, [{ start: 0, count: laid.flat.count, values }]);
+      laid.key = key;
+    }
+    return { flat: laid.flat, sheets: { threads: laid.sheets[0], other: laid.sheets[1], rest: laid.sheets[2] } };
   }
 
   /** What is drawn next goes into a texture, or with null onto the canvas. */
@@ -293,13 +348,13 @@ export class Bench {
   }
 
   /** Draws something laid out flat, then again moved a little each way where nothing is drawn yet, so each piece's edge is spread past itself. */
-  drawFlat({ shape, wide }: Flat, fragment: string, size: number, runs: readonly FlatRun[]): void {
+  drawFlat({ shape, wide, vertex = FLAT_BODY_VERTEX }: Flat, fragment: string, size: number, runs: readonly FlatRun[]): void {
     const { gl } = this;
     const draw = (x: number, y: number) => {
       const nudge = [(x * 2) / size, (y * 2) / size];
       runs.forEach(({ start, count, values }, at) => {
         // One run's values stay as they were set; several take turns.
-        this.use(FLAT_BODY_VERTEX, fragment, runs.length > 1 || (x === 0 && y === 0 && at === 0) ? { ...values, nudge } : { nudge });
+        this.use(vertex, fragment, runs.length > 1 || (x === 0 && y === 0 && at === 0) ? { ...values, nudge } : { nudge });
         gl.bindVertexArray(shape);
         gl.drawElements(gl.TRIANGLES, count, wide ? gl.UNSIGNED_INT : gl.UNSIGNED_SHORT, start * (wide ? 4 : 2));
       });
@@ -721,6 +776,35 @@ export class SkinPainter {
       ...drawn.map((part) => ({ start: 0, count: flat.count, values: { ...valuesOf(part), outline: new Float32Array(part.outline!.flat()), outlineCount: part.outline!.length } })),
       ...cut.runs.map(({ part, start, count }) => ({ start, count, values: valuesOf(part) })),
     ]);
+    return canvas;
+  }
+
+  /** Paints one picture of tailored clothes; the canvas is the painter's own, as with `paint`. */
+  paintTailored(cloth: TailoredCloth, look: TailoredLook, picture: SkinPicture): OffscreenCanvas {
+    const bench = this.start();
+    const { gl } = bench;
+    const { sewn, side, trims } = cloth;
+    const fabric = fabricNamed(look.fabric);
+    const number = fabricNumber(look.fabric);
+    const worn = trims.slice(0, MOST_TRIMS);
+    const every: Values = { window: SKIN_WINDOWS.body, rows: -1, fabric: number, texel: side / CLOTH_SIZE, used: [look.worn, look.dirt, look.washed, look.creased] };
+    const { flat, sheets } = bench.lay(cloth, `${look.fabric}/${look.creased}`, {
+      ...every, grain: fabric.grain, relief: fabric.relief, finishes: sewn.finishes, folds: sewn.folds, closings: sewn.closings, heights: sewn.heights, closingColours: sewn.colours, trimCount: worn.length, pleats: cloth.pleats,
+      trims: Float32Array.from(worn.flatMap(({ at, half }) => [...at, ...half])),
+      trimForms: Float32Array.from(worn.flatMap(({ kind, on, round = 0, turn = 0 }) => [round, TRIMS.indexOf(kind), PIECES.indexOf(on), turn])),
+      trimColours: Float32Array.from(worn.flatMap(({ colour, strong }) => [...linear(colour ?? '#808080'), strong ? 1 : 0])),
+    });
+    const canvas = this.sized(bench, CLOTH_SIZE);
+    const spare = picture === 'normal' ? [0.5, 0.5, 1] : picture === 'surface' ? [1, fabric.roughness, 0] : linear(look.colour).map((value) => value ** (1 / 2.2));
+    gl.clearColor(spare[0], spare[1], spare[2], 1);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    const pattern = Math.max(0, CLOTH_PATTERNS.findIndex(({ id }) => id === look.pattern));
+    const own: Values = {
+      colour: { mottled: fabric.mottled, ground: linear(look.colour), second: linear(look.second), pattern, size: look.size, thread: linear(look.thread), dirt: linear(look.dirtColour) },
+      normal: {},
+      surface: { roughness: fabric.roughness },
+    }[picture] as Values;
+    bench.drawFlat(flat, TAILORED_PICTURES[picture], CLOTH_SIZE, [{ start: 0, count: flat.count, values: { ...every, ...sheets, ...own } }]);
     return canvas;
   }
 

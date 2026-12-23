@@ -9,6 +9,8 @@ import { DYE_LOOKS, PLAIN_DYE } from './hairDye';
 import { hairLengths } from './hairLength';
 import type { CharacterRecipe } from './recipe';
 import { MOST_LAYERS, NO_MARKS } from './skinMarks';
+import { dressedAtRandom } from './tailor/dressing';
+import { NO_WARDROBE } from './tailor/wardrobe';
 import { GEM_COLOURS, GUM_COLOURS, MOST_SEED, TEETH, TOOTH_COLOURS, withCare, type TeethLook, type ToothWork } from './teeth';
 
 /**
@@ -299,10 +301,16 @@ export const rollRecipe = (kit: CharacterKit, recipe: CharacterRecipe, { part, r
 
   if (whole || part === 'clothes') {
     const worn = (kindOf: KitItemKind, slot: KitItemSlot) => kit.items.filter((item) => item.kind === kindOf && item.slot === slot);
-    const outfits = worn('clothes', 'outfit');
-    const theirs = outfits.filter((item) => !item.fits || item.fits === kind);
-    next.outfit = oneOf(theirs.length ? theirs : outfits)?.id ?? null;
-    next.shoes = oneOf(worn('clothes', 'shoes'))?.id ?? null;
+    if (random() < 0.8) {
+      const { clothes, shoes } = dressedAtRandom({ random, pick }, kind);
+      Object.assign(next, { clothes, outfit: null, shoes: kit.item(shoes)?.id ?? oneOf(worn('clothes', 'shoes'))?.id ?? null });
+    } else {
+      const outfits = worn('clothes', 'outfit');
+      const theirs = outfits.filter((item) => !item.fits || item.fits === kind);
+      next.clothes = NO_WARDROBE;
+      next.outfit = oneOf(theirs.length ? theirs : outfits)?.id ?? null;
+      next.shoes = oneOf(worn('clothes', 'shoes'))?.id ?? null;
+    }
     // Hair would come through a hat.
     next.hat = random() < 0.3 && !next.hair ? oneOf(worn('clothes', 'hat'))?.id ?? null : null;
     next.cloth = {};

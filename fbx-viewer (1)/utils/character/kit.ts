@@ -7,6 +7,8 @@
  * Lengths in the kit are decimetres, Y up, with the body facing +Z and its left at +X.
  */
 
+import type { TailoredSlot } from './tailor/garments';
+import type { TailoredCloth } from './tailor/tailored';
 import { coilyItems } from './coilyHair';
 import { withEarsClear, withRoundEars, type FinerKit } from './ears';
 import type { StrandPlaces } from './hairStrands';
@@ -196,6 +198,10 @@ export interface KitItem {
   surface: KitSurface;
   /** First and last body vertex of each run the add-on covers, so the body under it is not drawn. */
   hiddenRuns: Uint16Array | null;
+  /** Of its triangles, how many from the first are its outside, and from which on they are what is sewn on along its neckline, which may be a hood. All of them are its outside if this is left out. */
+  covers?: { outside: number; collar: number; hooded: boolean };
+  /** It was made to measure: where it is worn, what it is, how it was cut, and what its pictures are drawn from. */
+  tailored?: { slot: TailoredSlot; garment: string; cut: string; cloth: TailoredCloth };
   /** Add-on vertices, each kept out from the skin triangle nearest it (kit vertices). */
   offSkin: KitClearance | null;
   /** Skin vertices (kit vertices), each kept in under the add-on triangle over it (add-on vertices). */

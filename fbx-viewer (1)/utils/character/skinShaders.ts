@@ -1137,41 +1137,8 @@ void main() {
   result = vec4(toSrgb(colour), 1.0);
 }`;
 
-/**
- * A garment's picture, one part of it dyed and printed. The kit's picture gives the cloth its folds, wear and weave: how
- * light it is beside the part's own colour. vPlace says where on the cloth a place is, in decimetres across and along.
- */
-export const CLOTH_FRAGMENT = /* glsl */ `${HEAD}
-in vec2 vUv;
-in vec3 vPlace;
-uniform sampler2D picture;
-/** 0 leaves the part as the kit has it. */
-uniform float dyed;
-/** The part's colour in the kit's picture, what it is dyed, and the pattern's other colour, all in linear light. */
-uniform vec3 before;
-uniform vec3 ground;
-uniform vec3 second;
-/** Which of CLOTH_PATTERNS. */
-uniform float pattern;
-/** How large it is printed. */
-uniform float size;
-uniform float printed;
-uniform float keepsPale;
-/** Where only a part inside an outline is drawn, its corners. */
-uniform vec2 outline[16];
-uniform float outlineCount;
-out vec4 result;
-${TOOLS}
-bool outlined() {
-  bool inside = false;
-  int count = int(outlineCount);
-  for (int at = 0, last = count - 1; at < count; last = at++) {
-    vec2 a = outline[at];
-    vec2 b = outline[last];
-    if ((a.y > vUv.y) != (b.y > vUv.y) && vUv.x < (b.x - a.x) * (vUv.y - a.y) / (b.y - a.y) + a.x) inside = !inside;
-  }
-  return inside;
-}
+/** The patterns cloth is printed with (CLOTH_PATTERNS), on a `ground` with a `second` colour, by where on the cloth a place is in decimetres. */
+export const PRINTS = /* glsl */ `
 /** Bands across a direction, one every so far and each as wide as its share of that. */
 float bands(float at, float every, float share) {
   float turn = at / every;
@@ -1212,6 +1179,44 @@ vec3 printedOn(vec2 at) {
   cloth = mix(cloth, second, above(clouds(there * 1.3 + 47.0), 0.57));
   return mix(cloth, min(ground, second) * 0.28, above(clouds(there * 1.5 + 83.0), 0.62));
 }
+`;
+
+/**
+ * A garment's picture, one part of it dyed and printed. The kit's picture gives the cloth its folds, wear and weave: how
+ * light it is beside the part's own colour. vPlace says where on the cloth a place is, in decimetres across and along.
+ */
+export const CLOTH_FRAGMENT = /* glsl */ `${HEAD}
+in vec2 vUv;
+in vec3 vPlace;
+uniform sampler2D picture;
+/** 0 leaves the part as the kit has it. */
+uniform float dyed;
+/** The part's colour in the kit's picture, what it is dyed, and the pattern's other colour, all in linear light. */
+uniform vec3 before;
+uniform vec3 ground;
+uniform vec3 second;
+/** Which of CLOTH_PATTERNS. */
+uniform float pattern;
+/** How large it is printed. */
+uniform float size;
+uniform float printed;
+uniform float keepsPale;
+/** Where only a part inside an outline is drawn, its corners. */
+uniform vec2 outline[16];
+uniform float outlineCount;
+out vec4 result;
+${TOOLS}
+bool outlined() {
+  bool inside = false;
+  int count = int(outlineCount);
+  for (int at = 0, last = count - 1; at < count; last = at++) {
+    vec2 a = outline[at];
+    vec2 b = outline[last];
+    if ((a.y > vUv.y) != (b.y > vUv.y) && vUv.x < (b.x - a.x) * (vUv.y - a.y) / (b.y - a.y) + a.x) inside = !inside;
+  }
+  return inside;
+}
+${PRINTS}
 void main() {
   if (outlineCount > 0.5 && !outlined()) discard;
   vec3 stored = toLinear(texture(picture, vUv).rgb);

@@ -42,7 +42,7 @@ const PAGES: readonly { value: SettingsPage; label: string; hint: string }[] = [
   { value: 'teeth', label: 'Dentistry', hint: 'Teeth: colour, crookedness, caps, fillings, stones, braces and missing ones' },
   { value: 'piercings', label: 'Piercings', hint: 'Rings, studs and stones in the ears, face and body, and the holes they leave' },
   { value: 'hair', label: 'Hair', hint: 'Hair style and colour' },
-  { value: 'clothes', label: 'Clothes', hint: 'Outfit, shoes and hat' },
+  { value: 'clothes', label: 'Clothes', hint: 'Tops, bottoms and jackets made to fit, shoes, hats and whole outfits' },
 ];
 
 const VIEWS: readonly { value: CharacterView; label: string; hint: string }[] = [
@@ -322,13 +322,16 @@ export const CharacterCreator: React.FC = () => {
 
   // The character as shown.
   const [figure, setFigure] = useState<CharacterFigure | null>(null);
+  const [sewing, setSewing] = useState(false);
   useEffect(() => {
     if (!kit) return undefined;
     const made = new CharacterFigure(kit, textureUrl);
     made.onProblem = (why) => setMessage(`The skin and hair could not be painted. ${why}`);
+    made.onTailoring = setSewing;
     setFigure(made);
     return () => {
       made.dispose();
+      setSewing(false);
       setFigure(null);
     };
   }, [kit]);
@@ -617,6 +620,12 @@ export const CharacterCreator: React.FC = () => {
               {byHand && !moving && handHint && !onTeeth && !onSkin && (
                 <p className="pointer-events-none absolute bottom-12 left-1/2 -translate-x-1/2 whitespace-nowrap rounded bg-ground/80 px-2.5 py-1 text-2xs text-ink-2">
                   {onPiercings ? 'Click a mark on the character to choose where to pierce. Drag to turn the view.' : 'Pull any part of the character to shape it, or click it for its settings. Drag beside it to turn the view.'}
+                </p>
+              )}
+              {sewing && (
+                <p role="status" className="pointer-events-none absolute left-2 top-11 flex items-center gap-2 whitespace-nowrap rounded bg-ground/80 px-2.5 py-1.5 text-2xs text-ink-2">
+                  <Spinner className="text-accent" />
+                  Making the clothes to fit
                 </p>
               )}
               <RoleBar

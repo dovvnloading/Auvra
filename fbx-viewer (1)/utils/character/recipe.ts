@@ -6,6 +6,8 @@ import { PLAIN_DYE, readDye, sameDye, type HairDye } from './hairDye';
 import type { CharacterKit, KitItemKind, KitItemSlot } from './kit';
 import { isEyeColour } from './skin';
 import { NO_MARKS, readMarks, sameMarks, type MarkLayer } from './skinMarks';
+import { NO_WARDROBE, changedWardrobe, freshPiece, readWardrobe, separatesOf, type Wardrobe } from './tailor/wardrobe';
+import type { TailoredSlot } from './tailor/garments';
 import { NO_PIERCINGS, changedPiercings, readPiercings, type Piercings } from './piercings';
 import { NO_TAKES, readTakes, sameTakes, type Take } from './takes';
 import { PLAIN_TEETH, changedTeeth, readTeeth, type TeethLook } from './teeth';
@@ -54,6 +56,8 @@ export interface CharacterRecipe {
   browColour: string | null;
   /** The parts of the clothes that are not as the kit has them. */
   cloth: Partial<Record<ClothPart, ClothLook>>;
+  /** What it wears that was made to measure, in place of a whole outfit or over one. */
+  clothes: Wardrobe;
   /** How the teeth are coloured and stand, and the work done on them. */
   teeth: TeethLook;
   /** Where the skin is pierced, and what is worn there. */
@@ -88,9 +92,27 @@ export const wearing = (recipe: CharacterRecipe, key: RecipeItemKey, id: string 
     next.cloth = { ...recipe.cloth };
     for (const part of SLOT_PARTS[key]) delete next.cloth[part];
   }
+  // An outfit is a top and a bottom in one.
+  if (key === 'outfit' && id) next.clothes = { ...recipe.clothes, top: null, bottom: null };
   // Another style comes as it is made.
   if (key === 'hair' && recipe.hair !== id) next.hairLength = 0;
   return next;
+};
+
+/** The recipe wearing a garment made to measure in a place, or nothing there. A whole outfit comes apart for it: the rest of it stays on. */
+export const dressedIn = (recipe: CharacterRecipe, slot: TailoredSlot, garment: string | null): CharacterRecipe => {
+  const apart = recipe.outfit !== null && slot !== 'over';
+  if (!apart && (recipe.clothes[slot]?.garment ?? null) === garment) return recipe;
+  const piece = garment ? freshPiece(garment) : null;
+  if (!recipe.outfit || !apart) {
+    const { top, bottom } = recipe.clothes;
+    // A dress is worn on its own, and a top in place of one with something below it.
+    const below = garment === 'dress' ? null : slot === 'top' && piece && top?.garment === 'dress' && !bottom ? freshPiece('jeans') : bottom;
+    return { ...recipe, clothes: { ...recipe.clothes, bottom: below, [slot]: piece } };
+  }
+  const { over, ...rest } = separatesOf(recipe.outfit, recipe.cloth);
+  const next = wearing(recipe, 'outfit', null);
+  return { ...next, clothes: { ...rest, over: recipe.clothes.over ?? over, [slot]: piece, ...(garment === 'dress' ? { bottom: null, over: recipe.clothes.over } : {}) } };
 };
 
 /** A starting character of each kind. */
@@ -122,6 +144,7 @@ export const startingRecipe = (body: 'female' | 'male'): CharacterRecipe => ({
   beardGrey: null,
   browColour: null,
   cloth: {},
+  clothes: NO_WARDROBE,
   teeth: PLAIN_TEETH,
   piercings: NO_PIERCINGS,
   marks: NO_MARKS,
@@ -200,6 +223,7 @@ export const readRecipe = (kit: CharacterKit, stored: unknown): CharacterRecipe 
     beardGrey: typeof source.beardGrey === 'number' ? clamp(source.beardGrey, 0, 1, 0) : null,
     browColour: colourOr(source.browColour, null),
     cloth: readCloth(source.cloth),
+    clothes: readWardrobe(source.clothes),
     teeth: readTeeth(source.teeth),
     piercings: readPiercings(source.piercings),
     marks: readMarks(source.marks),
@@ -227,6 +251,7 @@ export const changedSettings = (a: CharacterRecipe, b: CharacterRecipe): string[
   ...(Object.keys(MAKEUP_COLOURS) as (keyof MakeupColours)[]).filter((key) => a.makeup[key] !== b.makeup[key]).map((key) => `makeup ${key}`),
   ...(a.scars.join() === b.scars.join() ? [] : ['scars']),
   ...CLOTH_PARTS.filter((part) => !sameCloth(a.cloth[part], b.cloth[part])).map((part) => `cloth ${part}`),
+  ...changedWardrobe(a.clothes, b.clothes),
   ...changedTeeth(a.teeth, b.teeth),
   ...changedPiercings(a.piercings, b.piercings),
   ...(sameMarks(a.marks, b.marks) ? [] : ['marks']),
