@@ -12,7 +12,8 @@ import type { TailoredCloth } from './tailor/tailored';
 import { coilyItems } from './coilyHair';
 import { withEarsClear, withRoundEars, type FinerKit } from './ears';
 import type { StrandPlaces } from './hairStrands';
-import type { SoftPlan } from './softParts';
+import type { LooseCloth } from './looseCloth';
+import type { SoftPlan } from './rehang';
 import type { Vector } from './vectors';
 
 const KIT_MAGIC = 'AVCK';
@@ -217,6 +218,8 @@ export interface KitItem {
   grown?: GrownHair;
   /** What of it is loose, where it was made with its bones: tails, and an animal's ears. */
   loose?: SoftPlan;
+  /** For clothes some of which hangs free of the body: that. */
+  loosely?: LooseCloth;
   /** For hair that has been cut (hairCut.ts): 1 for each vertex on the cut, past which its locks go on. */
   cut?: Uint8Array;
   /** For hair that lies over clothes (hairOver.ts): the same hair before it did, on which its locks are grown. */

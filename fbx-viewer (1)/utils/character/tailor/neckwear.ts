@@ -123,6 +123,8 @@ interface End {
   seed: number;
 }
 
+/** So far down its ring lets go of an end. */
+const OUT_OF_RING = 0.7;
 const TASSELS = 19;
 const TASSEL_COLUMNS = 3;
 const FRINGE_ROWS = 5;
@@ -166,6 +168,7 @@ const hanging = ({ from, to, high, low, tight, wide, fringe, off, seed }: End): 
   }
   return {
     way: 'hung', inRing: true, columns, rows, places, piece: () => (from > 0 ? 'left front' : 'right front'),
+    free: (column, row) => high - places[(row * columns + column) * 3 + 1] - OUT_OF_RING,
     flat: (column, row) => [shares[column] * wide, row >= fringed ? (1 - (row - fringed) / (END_ROWS - 1)) * long : long + ((fringed - row) / fringed) * fringe],
     gone: (column, row) => fringed > 0 && row < fringed && column % TASSEL_COLUMNS === TASSEL_COLUMNS - 1,
     rim: (_, row, up) => (fringed && row < fringed ? 'cuff' : fringed && row === fringed && !up ? 'cuff' : up ? 'front' : row ? 'neck' : 'hem'),
@@ -449,7 +452,7 @@ const band = (knot: number): Laid => {
 };
 
 /** A sheet given by where each of its places is, from 0 to 1 across to the left and from its lower edge up. */
-const sheetOf = (columns: number, rows: number, at: (across: number, up: number) => Vector, more: Pick<Laid, 'way' | 'piece'> & { flat: (across: number, up: number) => readonly [number, number] }): Laid => {
+const sheetOf = (columns: number, rows: number, at: (across: number, up: number) => Vector, more: Pick<Laid, 'way' | 'piece' | 'free'> & { flat: (across: number, up: number) => readonly [number, number] }): Laid => {
   const places = new Float32Array(columns * rows * 3);
   for (let row = 0; row < rows; row += 1) for (let column = 0; column < columns; column += 1) places.set(at(column / (columns - 1), row / (rows - 1)), (row * columns + column) * 3);
   return { ...more, columns, rows, places, rim: () => (more.way === 'stiff' ? 'cuff' : 'hem'), flat: (column, row) => more.flat(column / (columns - 1), row / (rows - 1)) };
@@ -474,7 +477,7 @@ export const tie = (wide: number, knot: number, point: number, off: number): Own
       const side = across * 2 - 1;
       const dent = 0.05 * Math.exp(-((side / 0.35) ** 2)) * smooth(up, 0.86, 1);
       return [side * half(up), heightAt(across, up), (0.045 + 0.035 * (1 - side * side)) * (1 - 0.7 * smooth(up, 0.88, 0.97)) - dent];
-    }, { way: 'hung', piece: () => 'front', flat: (across, up) => slanted((across * 2 - 1) * half(up), top - heightAt(across, up)) }),
+    }, { way: 'hung', piece: () => 'front', free: (column, row) => top - heightAt(column / 12, row / 53) - 0.3, flat: (across, up) => slanted((across * 2 - 1) * half(up), top - heightAt(across, up)) }),
     // The knot: wider above than below, round in front, with a crease across it.
     sheetOf(17, 13, (across, up) => {
       const side = across * 2 - 1;

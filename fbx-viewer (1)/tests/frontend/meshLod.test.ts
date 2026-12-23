@@ -1,6 +1,6 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import * as THREE from 'three';
-import { chooseLodLevel, keepFullDetail, lodPixelsPerUnit, meshLodChain, meshLodReady, MIN_LOD_TRIANGLES, seedMeshLodChain, type MeshLodLevel } from '../../utils/meshLod';
+import { chooseLodLevel, keepFullDetail, lodPixelsPerUnit, meshLodChain, meshLodReady, MIN_LOD_TRIANGLES, seedMeshLodChain, shareMeshLodChain, type MeshLodLevel } from '../../utils/meshLod';
 
 beforeAll(async () => { await meshLodReady; });
 
@@ -101,6 +101,17 @@ describe('mesh level of detail chain', () => {
     const sphere = new THREE.SphereGeometry(1, 32, 24);
     seedMeshLodChain(sphere, []);
     expect(meshLodChain(sphere)).toHaveLength(1);
+  });
+
+  it('has a copy with vertices of its own use the levels of what it was copied from', () => {
+    const sphere = new THREE.SphereGeometry(1, 32, 24);
+    const copy = sphere.clone();
+    shareMeshLodChain(copy, sphere);
+    const [levels, its] = [meshLodChain(sphere), meshLodChain(copy)];
+    expect(its.length).toBeGreaterThan(1);
+    expect(its.map(({ triangles, error }) => [triangles, error])).toEqual(levels.map(({ triangles, error }) => [triangles, error]));
+    for (const { geometry } of its) expect(geometry.attributes.position).toBe(copy.attributes.position);
+    expect(its[1].geometry.index!.array).toBe(levels[1].geometry.index!.array);
   });
 });
 

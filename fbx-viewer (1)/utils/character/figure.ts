@@ -29,6 +29,7 @@ import { eyeLook, skinLook, type SkinLook } from './skin';
 import { changedAreas, designEdge, designUnder, layersIn, sameLayers, type EdgePlace } from './markReach';
 import type { MarkLayer, Placed } from './skinMarks';
 import { MOST_SOFT_BONES, SoftSwing, heldOf, softParts, softPlan } from './softParts';
+import { StageFabric, hangsFree, type LaidCloth } from './stageFabric';
 import { HAIR_PICTURES, SkinPainter, skinPictureKey, skinPictureSize, type HairPicture } from './skinPainter';
 import { SkinUnder } from './skinUnder';
 import { SKIN_PARTS, SKIN_PICTURES, SKIN_WINDOWS, isFaceTriangle, type SkinPart, type SkinPicture } from './skinParts';
@@ -165,9 +166,32 @@ class SurfaceGeometry {
     this.normal.needsUpdate = true;
   }
 
-  /** Has it hang on bones, four a vertex of the surface. */
-  hang(held: Held): void {
+  /** Has it hang on bones, four a vertex of the surface; but for some `corners`, which are drawn where they are laid: on a bone that is never moved. */
+  hang(held: Held, laid?: { corners: Uint32Array; still: number }): void {
     hang(this.geometry, held, this.surface.corners);
+    if (!laid) return;
+    const [bones, shares] = ['skinIndex', 'skinWeight'].map((name) => this.geometry.getAttribute(name).array);
+    for (const corner of laid.corners) {
+      for (let slot = corner * 4; slot < corner * 4 + 4; slot += 1) {
+        bones[slot] = laid.still;
+        shares[slot] = slot % 4 ? 0 : 1;
+      }
+    }
+  }
+
+  /** Draws some corners at places of their own, and facing as those do; there is one of each for every vertex. */
+  lay(laid: Uint32Array, places: Float32Array, facings: Float32Array): void {
+    const placed = this.position.array as Float32Array;
+    const facing = this.normal.array as Float32Array;
+    const { corners } = this.surface;
+    for (const corner of laid) {
+      for (let axis = 0; axis < 3; axis += 1) {
+        placed[corner * 3 + axis] = places[corners[corner] * 3 + axis];
+        facing[corner * 3 + axis] = facings[corners[corner] * 3 + axis];
+      }
+    }
+    this.position.needsUpdate = true;
+    this.normal.needsUpdate = true;
   }
 
   /** What a ray meets of it where it is seen: `positions` are its vertices as bent, and `stamp` a number of its own for each time they were. `shown` is the mesh that draws it. */
@@ -503,6 +527,8 @@ interface FigurePart {
   hair: HairPaint | null;
   /** The bones it hangs on, four a vertex. */
   held: Held;
+  /** What of it hangs free, as that hangs now. */
+  laid: LaidCloth | null;
   /** It hangs on skin that moves with the face. */
   onFace: boolean;
   /** The locks grown on hair, once they are. */
@@ -698,13 +724,18 @@ export class CharacterFigure {
   private standing: Float32Array;
   private acting: Acting = STANDING;
   private readonly bones: StageBones;
+  /** The last of them, which is never moved. */
+  private readonly stillBone: number;
   /** The skeleton of the body as it is shaped. */
   private skeleton: CharacterSkeleton;
   private bent: BentBones | null = null;
-  /** The move of every bone there is, those of the kit and then those of what is loose. */
+  /** The move of every bone there is, those of the kit, those of what is loose, and one that is never moved. */
   private readonly moves: Float32Array;
   /** What is loose on it, as it swings. */
   private soft: SoftSwing | null = null;
+  /** What hangs free of its clothes, and what hung there before it was last found. */
+  private fabric: StageFabric | null = null;
+  private hungBefore: StageFabric | null = null;
   /** What its movements are fitted to, worked out when it is asked for. */
   private built: Build | null = null;
   /** The height of the lowest place of it and what it wears, standing as made. */
@@ -736,8 +767,10 @@ export class CharacterFigure {
     this.urlOf = urlOf;
     this.shaper = new BodyShaper(kit);
     this.standing = this.shaper.positions;
-    this.bones = new StageBones(kit.bones.length + MOST_SOFT_BONES);
-    this.moves = new Float32Array((kit.bones.length + MOST_SOFT_BONES) * 12);
+    this.stillBone = kit.bones.length + MOST_SOFT_BONES;
+    this.bones = new StageBones(this.stillBone + 1);
+    this.moves = new Float32Array((this.stillBone + 1) * 12);
+    this.moves.set(UNMOVED, this.stillBone * 12);
     this.skeleton = characterSkeleton(kit, this.shaper.positions);
     this.bentBody = { positions: new Float32Array(this.standing.length), stance: -1 };
     this.bodyHeld = { bones: kit.weightBones, weights: Float32Array.from(kit.weightValues, (value) => value / 255) };
@@ -846,12 +879,12 @@ export class CharacterFigure {
     }
     if (!samePose(before.still ?? before.pose, acting.still ?? acting.pose)) this.revision += 1;
     if (!samePose(before.pose, acting.pose)) this.bend();
-    else if (this.soft && acting.passed) this.swingOn();
+    else if ((this.soft || this.fabric) && acting.passed) this.swingOn();
   }
 
   /** Whether something loose on it is still swinging. */
   get swings(): boolean {
-    return this.soft?.swing.swings ?? false;
+    return Boolean(this.soft?.swing.swings || this.fabric?.swings);
   }
 
   /** Bends everything as it is held now, and stands its lowest point on the floor, or as far off it as it is to be. */
@@ -882,12 +915,27 @@ export class CharacterFigure {
   private loosen(): void {
     const parts = softParts(this.kit, [...this.parts.values()].map(({ item, standing }) => ({ item, positions: standing })), this.shaper.positions, this.skeleton, this.recipe?.sway);
     this.soft = parts && new SoftSwing(this.kit, this.skeleton, parts);
+    this.hungBefore = this.fabric;
+    this.fabric = StageFabric.of(this.kit, [...this.parts.values()].map(({ item, standing, held }) => ({ item, positions: standing, held })), this.shaper.positions);
+    for (const part of this.parts.values()) {
+      const laid = this.fabric?.laid.get(part.item.id);
+      if (laid && !part.laid) {
+        part.surface.hang(part.held, { corners: laid.corners, still: this.stillBone });
+        this.dropGlow(part);
+      }
+      part.laid = laid ?? null;
+    }
   }
 
   /** Swings what is loose on by the time that has passed, or lets it hang if none has, and hands every bone's move over. */
   private swingOn(): void {
     this.stance += 1;
     this.soft?.go(this.moves, this.bent?.jointTurns ?? null, this.lifted.position.y, this.acting.passed);
+    if (this.fabric) {
+      this.fabric.go(this.moves, this.lifted.position.y, this.acting.passed, this.hungBefore);
+      this.hungBefore = null;
+      for (const { laid, surface } of this.parts.values()) if (laid) surface.lay(laid.corners, laid.places, laid.facings);
+    }
     this.bones.hold(this.bent || this.soft ? this.moves : null);
   }
 
@@ -902,10 +950,11 @@ export class CharacterFigure {
   }
 
   /** An add-on's vertices as they are seen. */
-  private seen({ standing, bent, held }: FigurePart): Float32Array {
-    if (!this.bent && !this.soft) return standing;
+  private seen({ standing, bent, held, laid }: FigurePart): Float32Array {
+    if (!this.bent && !this.soft && !laid) return standing;
     if (bent.stance !== this.stance) {
       bendPoints(this.moves, standing, held.bones, held.weights, bent.positions);
+      for (const vertex of laid?.vertices ?? []) for (let at = vertex * 3; at < vertex * 3 + 3; at += 1) bent.positions[at] = laid!.places[at];
       bent.stance = this.stance;
     }
     return bent.positions;
@@ -1025,7 +1074,7 @@ export class CharacterFigure {
     const refit = reshaped || added || bearded || !previous;
     if (!refit) for (const part of remade) this.placePart(part);
     if (changed || added || bearded) this.place(refit);
-    else if (recipe.sway !== previous?.sway || remade.some(({ item }) => softPlan(this.kit, item))) {
+    else if (recipe.sway !== previous?.sway || remade.some(({ item }) => hangsFree(item) || softPlan(this.kit, item))) {
       this.loosen();
       this.bend();
     }
@@ -1175,14 +1224,17 @@ export class CharacterFigure {
 
   /** Whatever is on the floor is of the feet or what is on them, but for poses that sit or lie: a place here and there of the rest will do for those. */
   private findSoles(): void {
-    const things = [{ points: this.standing, held: this.bodyHeld, count: this.kit.bodyVertexCount }, ...[...this.parts.values()].map(({ standing, held }) => ({ points: standing, held, count: standing.length / 3 }))];
+    const things = [
+      { points: this.standing, held: this.bodyHeld, count: this.kit.bodyVertexCount, net: null },
+      ...[...this.parts.values()].map(({ item, standing, held }) => ({ points: standing, held, count: standing.length / 3, net: item.loosely?.net ?? null })),
+    ];
     this.built = null;
     let lowest = Infinity;
-    for (const { points, count } of things) for (let vertex = 0; vertex < count; vertex += 1) lowest = Math.min(lowest, points[vertex * 3 + 1]);
+    for (const { points, count, net } of things) for (let vertex = 0; vertex < count; vertex += 1) if (!net || net.at[vertex * 2] < 0) lowest = Math.min(lowest, points[vertex * 3 + 1]);
     this.lowest = lowest;
     // What is loose is not stood on.
-    const chosen = things.map(({ points, held: { bones }, count }) => Array.from({ length: count }, (_, vertex) => vertex)
-      .filter((vertex) => (vertex % SOLE_SAMPLES === 0 || points[vertex * 3 + 1] < lowest + SOLE_REACH) && Math.max(...bones.subarray(vertex * 4, vertex * 4 + 4)) < this.kit.bones.length));
+    const chosen = things.map(({ points, held: { bones }, count, net }) => Array.from({ length: count }, (_, vertex) => vertex)
+      .filter((vertex) => (!net || net.at[vertex * 2] < 0) && (vertex % SOLE_SAMPLES === 0 || points[vertex * 3 + 1] < lowest + SOLE_REACH) && Math.max(...bones.subarray(vertex * 4, vertex * 4 + 4)) < this.kit.bones.length));
     const total = chosen.reduce((sum, { length }) => sum + length, 0);
     this.soles = { points: new Float32Array(total * 3), held: { bones: new Uint8Array(total * 4), weights: new Float32Array(total * 4) } };
     let next = 0;
@@ -1548,20 +1600,24 @@ export class CharacterFigure {
       fringe = softEdge(mesh, material, 3 + item.depth / 1000, this.bones);
     }
     this.lifted.add(mesh);
-    const part: FigurePart = { item, surface, ...roomFor(item), onFace: isOnFace(this.kit, item), material, mesh, fringe, hair, held, locks: null, grown: null, tinted: '', dyed: { texture: null, key: null } };
+    const part: FigurePart = { item, surface, ...roomFor(item), onFace: isOnFace(this.kit, item), material, mesh, fringe, hair, held, laid: null, locks: null, grown: null, tinted: '', dyed: { texture: null, key: null } };
     if (item.tailored) this.dressPart(part);
     if (hair) this.attempt(this.growLocks(part));
     return part;
   }
 
+  /** Has the glow over an add-on made anew when it next glows. */
+  private dropGlow(part: FigurePart): void {
+    const glow = this.glows.get(part.item.id);
+    if (!glow) return;
+    part.mesh.remove(glow.mesh);
+    glow.dispose();
+    this.glows.delete(part.item.id);
+  }
+
   /** Gives an add-on another surface, still made of the same. */
   private remakePart(part: FigurePart, item: KitItem): void {
-    const glow = this.glows.get(part.item.id);
-    if (glow) {
-      part.mesh.remove(glow.mesh);
-      glow.dispose();
-      this.glows.delete(part.item.id);
-    }
+    this.dropGlow(part);
     part.surface.dispose();
     part.item = item;
     part.surface = this.surfaceOf(item);
@@ -1569,6 +1625,7 @@ export class CharacterFigure {
     part.onFace = isOnFace(this.kit, item);
     part.held = heldOf(this.kit, item);
     part.surface.hang(part.held);
+    part.laid = null;
     part.mesh.geometry = part.surface.geometry;
     if (part.fringe) part.fringe.geometry = part.surface.geometry;
     part.tinted = '';

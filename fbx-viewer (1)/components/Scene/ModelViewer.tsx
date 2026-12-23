@@ -8,7 +8,7 @@ import { GraphRuntime, GraphRuntimeAPI } from '../AnimationGraph/GraphRuntime';
 import { AttachmentController } from './AttachmentController';
 import { SocketController, resolveSocketFlashTextureUrl } from './SocketController';
 import { SkeletonOverlay } from './SkeletonOverlay';
-import { clipPlace } from '../../utils/skeletonView';
+import { clipPlace, useSkeletonView } from '../../utils/skeletonView';
 import { RigMarkers } from './RigMarkers';
 import { RigPreview } from './RigPreview';
 import { previewHeldWeapon, weaponMoveClips, weaponPlacements } from '../../runtime/weapons';
@@ -185,8 +185,9 @@ export const ModelViewer: React.FC<ModelViewerProps> = ({
     }
     if (action) clipPlace.time = action.time;
   });
-  // Right after the clip above has posed it.
-  useModelSwing(data.object, 0);
+  // Right after the clip above has posed it. Which bones hold what is seen on clothes that go with those.
+  const { showWeights } = useSkeletonView();
+  useModelSwing(data.object, 0, !(isSelected && showWeights));
 
   const finalScale = useMemo(() => {
       const base = data.initialScale || [1, 1, 1];

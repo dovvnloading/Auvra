@@ -1,6 +1,7 @@
+import type { FabricFeel } from '../../../runtime/fabric';
 import type { KitItem } from '../kit';
 import { tailoredNamed, type GarmentShape, type TailoredSlot } from './garments';
-import type { FabricId } from './fabrics';
+import { fabricNamed, type Fabric, type FabricId } from './fabrics';
 import { padded, solidOf, tucked, type TailorsKit } from './layers';
 import { cutGarment, wear, type Cut } from './tailor';
 import type { TailoredCloth } from './tailored';
@@ -24,6 +25,12 @@ export interface TailorsWork {
 /** So many of the garments cut last are kept, to be put on again at once. */
 const CUTS_KEPT = 12;
 const WORN_KEPT = 8;
+
+/** How a fabric falls (runtime/fabric.ts), which is in metres: what is thick and stiff bends less and keeps the shape it was cut to, and knits give more across their threads. */
+const feelOf = ({ weight, thick, feel: { bends, gives, grips } }: Fabric, pleated: boolean): FabricFeel => ({
+  // Seams, hems and linings weigh and stiffen it more than the cloth alone.
+  weight: weight + 0.1, stiff: 0.045 + 0.065 * (1 - bends) ** 1.3, shaped: 60 * (1 - bends) ** 2, shears: 20000 * Math.max(0.2, 1 - gives * 4), grips, thick: thick / 10, keeps: pleated ? 1 : 0,
+});
 
 /** Remembers the last few of what it is asked to make. */
 const keeper = <T,>(most: number) => {
@@ -69,12 +76,19 @@ export const openShop = (kit: TailorsKit): ((order: TailorOrder) => TailorsWork)
       const making = cuts(cut, () => cutGarment(kit, known.making(shape, fabric)));
       const { cloth } = making;
       const own = slot === 'bottom' && looped;
-      below = `${below}|${cut}${own ? ' looped' : ''}`;
+      // Under a jacket a tie keeps to the chest.
+      const kept = making.making.round === 'under' && pieces.some((piece) => piece.slot === 'over');
+      below = `${below}|${cut}${own ? ' looped' : ''}${kept ? ' kept' : ''}`;
       const inside = layers.slice();
-      layers.push(worn(below, () => ({
-        ...wear(making, positions, { id: `tailored-${slot}`, label: known.label }, padded(kit, positions, inside, making.making.round !== 'under'), shoes.map((item) => solidOf(kit, positions, item))),
-        tailored: { slot, garment, cut, cloth: own ? withoutLoops(cloth) : cloth },
-      })));
+      layers.push(worn(below, () => {
+        const over = padded(kit, positions, inside, making.making.round !== 'under');
+        const made = fabricNamed(fabric);
+        const falls = kept ? null : { bends: made.feel.bends, feel: feelOf(made, making.making.pleats !== undefined) };
+        return {
+          ...wear(making, positions, { id: `tailored-${slot}`, label: known.label }, over, shoes.map((item) => solidOf(kit, positions, item)), falls),
+          tailored: { slot, garment, cut, cloth: own ? withoutLoops(cloth) : cloth },
+        };
+      }));
     }
     const first = under.length;
     const lying = layers.map((item, at) => tucked(kit, positions, item, layers.slice(Math.max(first, at + 1))));

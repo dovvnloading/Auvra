@@ -1,6 +1,6 @@
 import { bodyMapOf } from './bodyMap';
 import { ClothMesh } from './clothMesh';
-import type { CutCloth, EdgeName, OnBody, PieceName } from './cutting';
+import type { CutCloth, EdgeName, Net, OnBody, PieceName } from './cutting';
 import type { TailorsKit } from './layers';
 
 /** Cloth that hangs free below the hips: a skirt, and the lower part of a dress or a coat. */
@@ -43,8 +43,8 @@ export const chainOf = (mesh: ClothMesh, rims: ReadonlyMap<number, EdgeName>, na
   return out;
 };
 
-/** Lets cloth cut to FREE_FROM go on down to a height. */
-export const hangFree = (kit: TailorsKit, { mesh, spots, pieces, sewn, rims }: Pick<CutCloth, 'mesh' | 'spots' | 'pieces' | 'sewn' | 'rims'>, to: number, fine: number): Map<number, Hanging> => {
+/** Lets cloth cut to FREE_FROM go on down to a height: its vertices, and the net those make with the edge they hang from. */
+export const hangFree = (kit: TailorsKit, { mesh, spots, pieces, sewn, rims }: Pick<CutCloth, 'mesh' | 'spots' | 'pieces' | 'sewn' | 'rims'>, to: number, fine: number): { hanging: Map<number, Hanging>; net: Net } => {
   const { vertices, triangles: over, closed } = chainOf(mesh, rims, 'hem');
   const hanging = new Map<number, Hanging>();
   const rows = Math.max(1, Math.round((FREE_FROM - to) / (fine * 1.1)));
@@ -60,6 +60,7 @@ export const hangFree = (kit: TailorsKit, { mesh, spots, pieces, sewn, rims }: P
     return best;
   };
   let row = vertices;
+  const points = [...vertices];
   const pieceOver = (column: number): PieceName => pieces[over[(column + over.length) % over.length]];
   for (let down = 1; down <= rows; down += 1) {
     const y = FREE_FROM + ((to - FREE_FROM) * down) / rows;
@@ -86,6 +87,7 @@ export const hangFree = (kit: TailorsKit, { mesh, spots, pieces, sewn, rims }: P
       if (down === rows) rims.set(ClothMesh.edge(c, d), 'hem');
       if (down === 1) rims.delete(ClothMesh.edge(a, b));
     }
+    points.push(...below);
     vertices.forEach((_, column) => {
       const edge = ClothMesh.edge(row[column], below[column]);
       if (!closed && (column === 0 || column === vertices.length - 1)) rims.set(edge, 'front');
@@ -93,5 +95,5 @@ export const hangFree = (kit: TailorsKit, { mesh, spots, pieces, sewn, rims }: P
     });
     row = below;
   }
-  return hanging;
+  return { hanging, net: { columns: vertices.length, rows: rows + 1, round: closed, points } };
 };

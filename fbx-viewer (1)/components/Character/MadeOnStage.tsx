@@ -1,11 +1,12 @@
-import React, { useEffect, useMemo } from 'react';
+import React, { useEffect, useMemo, useRef } from 'react';
 import * as THREE from 'three';
 import { useFrame, useThree } from '@react-three/fiber';
+import { ModelFabric } from '../../runtime/modelFabric';
 import { ModelSwing } from '../../runtime/swing';
 import type { MadeModel } from './useMadeModel';
 
 /** Lines drawn over a model along its triangles, moving as it does. */
-const linesOver = (root: THREE.Object3D): { show: () => void; free: () => void } => {
+const linesOver = (root: THREE.Object3D): { show: () => void; follow: () => void; free: () => void } => {
   const material = new THREE.MeshBasicMaterial({ wireframe: true, color: '#ffffff', transparent: true, opacity: 0.22, depthWrite: false });
   const lines: { on: THREE.SkinnedMesh; line: THREE.SkinnedMesh }[] = [];
   root.traverse((node) => {
@@ -22,6 +23,8 @@ const linesOver = (root: THREE.Object3D): { show: () => void; free: () => void }
   });
   return {
     show: () => { for (const { on, line } of lines) on.add(line); },
+    // Clothes that hang have another geometry.
+    follow: () => { for (const { on, line } of lines) line.geometry = on.geometry; },
     free: () => {
       for (const { line } of lines) line.removeFromParent();
       material.dispose();
@@ -35,18 +38,23 @@ export const MadeOnStage: React.FC<{ made: MadeModel; lines: boolean }> = ({ mad
   const invalidate = useThree((state) => state.invalidate);
   const mixer = useMemo(() => new THREE.AnimationMixer(object), [object]);
   const swing = useMemo(() => ModelSwing.of(object), [object]);
+  const fabric = useMemo(() => ModelFabric.of(object), [object]);
+  const over = useRef<ReturnType<typeof linesOver> | null>(null);
   useEffect(() => {
     object.traverse((node) => { node.frustumCulled = false; });
     if (waits) mixer.clipAction(waits).play();
     invalidate();
     return () => { mixer.stopAllAction(); };
   }, [invalidate, mixer, object, waits]);
+  useEffect(() => () => fabric?.restore(), [fabric]);
   useEffect(() => {
     if (!lines) return undefined;
     const drawn = linesOver(object);
     drawn.show();
+    over.current = drawn;
     invalidate();
     return () => {
+      over.current = null;
       drawn.free();
       invalidate();
     };
@@ -55,7 +63,9 @@ export const MadeOnStage: React.FC<{ made: MadeModel; lines: boolean }> = ({ mad
     const step = Math.min(delta, 1 / 20);
     if (waits) mixer.update(step);
     swing?.update(step, null);
-    if (waits || swing) invalidate();
+    fabric?.update(step, null);
+    over.current?.follow();
+    if (waits || swing || fabric) invalidate();
   });
   return <primitive object={object} />;
 };

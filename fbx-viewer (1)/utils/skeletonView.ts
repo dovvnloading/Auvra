@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from 'react';
 import * as THREE from 'three';
+import { geometryAsMade, wearAsMade } from './hungGeometry';
 
 /**
  * What the Skeleton panel shows in the viewport: shared between the panel in the sidebar and the
@@ -87,6 +88,7 @@ export const skeletonBones = (root: THREE.Object3D): SkeletonBone[] => {
 export const skinnedStandIns = (root: THREE.Object3D, materialFor: (mesh: THREE.SkinnedMesh) => THREE.Material): { mesh: THREE.SkinnedMesh; standIn: THREE.SkinnedMesh }[] => {
   const list: { mesh: THREE.SkinnedMesh; standIn: THREE.SkinnedMesh }[] = [];
   const drawn = new Map<THREE.BufferGeometry, THREE.Skeleton>();
+  wearAsMade(root);
   root.traverse((node) => {
     const mesh = node as THREE.SkinnedMesh;
     if (!mesh.isSkinnedMesh || drawn.get(mesh.geometry) === mesh.skeleton) return;
@@ -141,8 +143,9 @@ export const boneInfluences = (root: THREE.Object3D): Map<string, number> => {
   root.traverse((node) => {
     const mesh = node as THREE.SkinnedMesh;
     if (!mesh.isSkinnedMesh) return;
-    const joints = mesh.geometry.getAttribute('skinIndex');
-    const weights = mesh.geometry.getAttribute('skinWeight');
+    const geometry = geometryAsMade(mesh);
+    const joints = geometry.getAttribute('skinIndex');
+    const weights = geometry.getAttribute('skinWeight');
     if (!joints || !weights) return;
     for (let vertex = 0; vertex < joints.count; vertex += 1) {
       for (let k = 0; k < 4; k += 1) {

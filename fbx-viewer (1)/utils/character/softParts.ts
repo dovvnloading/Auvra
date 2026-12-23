@@ -1,16 +1,20 @@
 import { Matrix4, Quaternion, Vector3 } from 'three';
 import { Swing, newHolder, type Holder } from '../../runtime/swing';
-import type { Four, LooseBone, LooseChain, LooseSolid, SwingChain, SwingLife, SwingRig, Triple } from '../../runtime/swing';
+import type { Four, LooseBone, LooseChain, LooseSolid, SwingChain, SwingRig, Triple } from '../../runtime/swing';
 import { fitItem, itemSkinWeights } from './fit';
 import { threadedOn } from './beadwork';
 import { looseJewels } from './jewellery';
+import { MOST_END_BONES, planEnds } from './looseCloth';
+import { Rehang, middleOf, smooth, some, spotAt, type Manner, type PlannedChain, type SoftPlan, type Spot } from './rehang';
 import type { CharacterKit, KitItem, KitSurface } from './kit';
 import { KIT_METRES, type CharacterSkeleton } from './skeleton';
 import type { Held } from './stageBones';
 import { dot, minus, plus, readAt, unit, type Vector } from './vectors';
 
+export type { SoftPlan } from './rehang';
+
 /**
- * Finds what hangs loose on a character, long hair, coils that stand out and earrings, and hangs it on bones of its own,
+ * Finds what hangs loose on a character, long hair, coils that stand out, earrings and the ends of scarves, and hangs it on bones of its own,
  * which swing as runtime/swing.ts has them: here on the stage, and in the saved model wherever it is shown. Which bones
  * hold what is worked out once for each add-on, on the kit's plain body; where they are follows from the vertices they
  * hold, on any body.
@@ -35,7 +39,6 @@ interface Curtain {
 /** Hair that stands out from the head: a bone for each way it does. */
 interface Puff { kind: 'puff'; ways: readonly Vector[]; /** How far from the scalp hair is wholly held by them. */ deep: number }
 
-interface Manner { firm: number; damp: number; air: number }
 type Loose = (Curtain | Puff) & Manner;
 
 const ROUND: readonly Vector[] = [[0, 1, 0], [0.92, 0.35, 0], [-0.92, 0.35, 0], [0, 0.4, -0.92], [0.45, 0.7, 0.62], [-0.45, 0.7, 0.62], [0.6, -0.25, -0.75], [-0.6, -0.25, -0.75]];
@@ -72,7 +75,8 @@ export const swingingHair = (id: string | null): boolean => id !== null && id in
 const FIRST: Readonly<Partial<Record<KitItem['kind'], number>>> = { hair: 0, jewellery: 84 };
 export const FIRST_EAR_BONE = 132;
 export const FIRST_TAIL_BONE = 138;
-export const MOST_SOFT_BONES = 145;
+const FIRST_END_BONE = 145;
+export const MOST_SOFT_BONES = FIRST_END_BONE + MOST_END_BONES;
 
 /** The middle of the head: hair hangs round an upright line through it, and stands out from it. */
 const HEAD_MIDDLE: Vector = [0, 7.6, 0.35];
@@ -84,42 +88,6 @@ const ONE_PIECE = 0.4;
 const CHEEK_BALL = 6;
 /** Hair keeps this far off the body. */
 const OFF_BODY = 0.07;
-
-const smooth = (from: number, to: number, value: number): number => {
-  const share = Math.min(1, Math.max(0, (value - from) / (to - from)));
-  return share * share * (3 - 2 * share);
-};
-
-/** A place that goes with some vertices: their middle, and how far from it. */
-interface Spot { vertices: readonly number[]; off: Vector }
-
-interface PlannedChain extends Manner {
-  name: string;
-  /** The kit bone it hangs from. */
-  on: string;
-  /** Where each of its bones begins, and where the last one ends. */
-  spots: Spot[];
-  /** Which solids it may meet, and how far off them it stays: null for as far as it is made, however far. */
-  meets: readonly string[];
-  off: number | null;
-  /** What it does by itself. */
-  life?: SwingLife;
-}
-
-/** What of an add-on is loose: its chains, the number of the first one's first bone, and what each vertex hangs on. */
-export interface SoftPlan { chains: readonly PlannedChain[]; first: number; held: Held }
-
-const middleOf = (vertices: readonly number[], positions: Float32Array): Vector => {
-  const sum: Vector = [0, 0, 0];
-  for (const vertex of vertices) for (let axis = 0; axis < 3; axis += 1) sum[axis] += positions[vertex * 3 + axis];
-  return sum.map((value) => value / Math.max(1, vertices.length)) as Vector;
-};
-const spotAt = (vertices: readonly number[], positions: Float32Array, wanted: Vector): Spot => ({ vertices, off: minus(wanted, middleOf(vertices, positions)) });
-
-/** A few of many, evenly picked: enough to say where they are. */
-const some = (vertices: readonly number[], count = 48): number[] => (
-  vertices.length <= count ? [...vertices] : Array.from({ length: count }, (_, at) => vertices[Math.floor((at / count) * vertices.length)])
-);
 
 /** For each vertex, the number of the piece it is joined to others in. */
 const piecesOf = ({ corners, triangles }: KitSurface, count: number): Int32Array => {
@@ -139,34 +107,6 @@ const piecesOf = ({ corners, triangles }: KitSurface, count: number): Int32Array
   }
   return joined.map((_, vertex) => first(vertex));
 };
-
-/** Hangs vertices on bones in place of what held them, by shares; what is left of each stays as it was. */
-class Rehang {
-  private readonly sums = new Map<number, number>();
-  readonly held: Held;
-
-  constructor(held: Held) {
-    this.held = { bones: Uint8Array.from(held.bones), weights: Float32Array.from(held.weights) };
-  }
-
-  put(vertex: number, shares: readonly (readonly [bone: number, share: number])[], left: number): void {
-    const { bones, weights } = this.held;
-    const { sums } = this;
-    sums.clear();
-    if (left > 0) {
-      for (let slot = vertex * 4; slot < vertex * 4 + 4; slot += 1) {
-        if (weights[slot]) sums.set(bones[slot], (sums.get(bones[slot]) ?? 0) + weights[slot] * left);
-      }
-    }
-    for (const [bone, share] of shares) if (share > 0) sums.set(bone, (sums.get(bone) ?? 0) + share);
-    const strongest = [...sums].sort((a, b) => b[1] - a[1] || a[0] - b[0]).slice(0, 4);
-    const total = strongest.reduce((sum, [, share]) => sum + share, 0) || 1;
-    for (let slot = 0; slot < 4; slot += 1) {
-      bones[vertex * 4 + slot] = strongest[slot]?.[0] ?? 0;
-      weights[vertex * 4 + slot] = (strongest[slot]?.[1] ?? 0) / total;
-    }
-  }
-}
 
 const TURN = Math.PI * 2;
 
@@ -373,6 +313,11 @@ const makePlan = (kit: CharacterKit, item: KitItem): SoftPlan | null => {
       return [{ name: `Earring ${id}`, on: 'Head', ...JEWELS, meets: ['Neck', 'LeftShoulder', 'RightShoulder', positions[from * 3] > 0 ? 'LeftCheek' : 'RightCheek'], off: 0.02, spots: places.map((off) => ({ vertices: [from], off: [...off] })) }];
     });
     return chains.length ? { chains, first, held: hang.held } : null;
+  }
+  if (item.loosely) {
+    const from = kit.bones.length + FIRST_END_BONE;
+    const { chains, held } = planEnds(item.loosely, fitItem(item, kit.basePositions), before(), from);
+    return chains.length ? { chains, first: from, held } : null;
   }
   const loose = item.kind === 'hair' ? HAIR[item.id] : undefined;
   if (!loose) return null;

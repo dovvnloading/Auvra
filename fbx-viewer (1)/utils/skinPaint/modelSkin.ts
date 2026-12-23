@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { wearAsMade } from '../hungGeometry';
 import { forgetMeshLodChain } from '../meshLod';
 import { decodeSkinPaint, NO_PAINTED_BONE, type SkinPaint, type SkinPaintReference } from './skinPaintFile';
 import { VertexPlaces } from './vertexPlaces';
@@ -71,6 +72,7 @@ const invertible = (matrix: THREE.Matrix4): boolean => Math.abs(matrix.determina
 /** Reads a model's skinned meshes. Meshes wearing one geometry count once. */
 export const readModelSkin = (root: THREE.Object3D): ModelSkin => {
   root.updateWorldMatrix(true, true);
+  wearAsMade(root);
   const meshes: THREE.SkinnedMesh[] = [];
   const wornBy = new Map<THREE.BufferGeometry, THREE.SkinnedMesh>();
   root.traverse((node) => {
