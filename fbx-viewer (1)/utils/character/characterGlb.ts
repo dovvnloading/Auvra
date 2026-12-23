@@ -3,6 +3,7 @@ import { writeGlb } from '../gltfContainer';
 import { BodyShaper, addExpression, isOnFace } from './body';
 import { SHADING_KEY, type ShadingModel } from '../../runtime/materials/shadingModel';
 import { CLEAR_KEY, OWN_SHADE_KEY } from '../processing/ModelMaterials';
+import { CLOTH_PARTS, FABRIC_KEY, writeFabrics } from '../../runtime/fabricData';
 import { SWING_KEY } from '../../runtime/swing';
 import { coveredBodyVertices, fitItem } from './fit';
 import { Chunk, FLOAT, LINEAR, LINEAR_MIPMAP_LINEAR, REPEAT, buildMesh, writeForDistance, writeMesh, type AccessorType, type BuiltMesh, type FaceMoved, type MeshSource, type WrittenMesh } from './glbMeshes';
@@ -38,6 +39,7 @@ import { vertexNormals } from './surface';
 import { markOpened } from './stretchedLobes';
 import type { Vector } from './vectors';
 import { wornItems } from './worn';
+import { stoodOn, wornFabrics } from './wornFabric';
 import { tailoredFor } from './tailor/tailorRoom';
 import { drawnIn, insideLegs, movedBy } from './underClothes';
 
@@ -229,6 +231,12 @@ export const buildCharacterModel = async (kit: CharacterKit, recipe: CharacterRe
 
   const skeleton = characterSkeleton(kit, positions);
   const soft = softParts(kit, items.map((item, index) => ({ item, positions: places[index] })), positions, skeleton, recipe.sway);
+  const fabric = wornFabrics(kit, items.map((item, index) => ({ item, positions: places[index], held: heldOf(kit, item) })), positions);
+  const clothOf = new Map(fabric?.laid.map(({ item, on: { net, vertices, at, layered } }) => {
+    const cloth = new Uint16Array(item.vertexCount * 4);
+    vertices.forEach((vertex, one) => cloth.set([net + 1, Math.round(at[one * 2] * CLOTH_PARTS), Math.round(at[one * 2 + 1] * CLOTH_PARTS), layered[one]], vertex * 4));
+    return [item, cloth] as const;
+  }));
   const clips = build.movements ? movementClips(kit, positions, skeleton, buildOf(recipe.macros, skeleton, lowest), soft, recipe.takes) : [];
   const { joints } = skeleton;
   // The bones of what is loose come after the joints.
@@ -506,6 +514,7 @@ export const buildCharacterModel = async (kit: CharacterKit, recipe: CharacterRe
       eyes: item.kind === 'eyes',
       ...(item.grown ? { normals: item.grown.normals } : {}),
       ...(tints ? { tints } : {}),
+      ...(clothOf.has(item) ? { cloth: clothOf.get(item) } : {}),
       tangents: Boolean(look.strands),
       ...(isOnFace(kit, item) ? { moved: (body: Float32Array) => fitItem(item, body, undefined, positions), coarse: item.kind === 'teeth' } : {}),
       shaded: item.kind === 'teeth',
@@ -590,7 +599,7 @@ export const buildCharacterModel = async (kit: CharacterKit, recipe: CharacterRe
   const json = {
     asset: { version: '2.0', generator: 'Auvra character creator' },
     scene: 0,
-    scenes: [{ name: 'Character', nodes: sceneNodes, extras: { [RECIPE_KEY]: recipe, [BUILD_KEY]: build, ...(soft && { [SWING_KEY]: swingRig(soft, (chain, bone) => softBoneName(soft.chains[chain].name, bone)) }) } }],
+    scenes: [{ name: 'Character', nodes: sceneNodes, extras: { [RECIPE_KEY]: recipe, [BUILD_KEY]: build, ...(soft && { [SWING_KEY]: swingRig(soft, (chain, bone) => softBoneName(soft.chains[chain].name, bone)) }), ...(fabric && { [FABRIC_KEY]: writeFabrics(stoodOn(fabric, lift, (bone) => joints[skeleton.jointOfBone[bone]].name)) }) } }],
     nodes,
     meshes,
     skins: [{ name: 'Armature', joints: [...joints, ...softBones].map((_, index) => jointStart + index), inverseBindMatrices: chunk.accessor(inverseBinds, FLOAT, 'MAT4'), skeleton: jointStart + Math.max(0, hips) }],

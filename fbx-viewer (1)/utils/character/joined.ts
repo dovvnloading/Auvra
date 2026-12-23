@@ -244,6 +244,7 @@ export const mergedMesh = (name: string, patches: readonly { mesh: BuiltMesh; ce
     normals: together(new Float32Array(count * 3), 3, (mesh) => mesh.normals),
     joints: together(new Uint16Array(count * 4), 4, (mesh) => mesh.joints),
     weights: together(new Float32Array(count * 4), 4, (mesh) => mesh.weights),
+    cloth: meshes.some((mesh) => mesh.cloth) ? together(new Uint16Array(count * 4), 4, (mesh) => mesh.cloth ?? new Uint16Array(mesh.count * 4)) : null,
     tangents: null,
     moves: [...moves.values()],
     shaded: false,

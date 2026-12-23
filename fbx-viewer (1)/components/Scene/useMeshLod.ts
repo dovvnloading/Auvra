@@ -13,6 +13,9 @@ export const LOD_UPDATE_INTERVAL = 4;
 const _camera = new THREE.Vector3();
 const _centre = new THREE.Vector3();
 
+const isLevelOf = (full: THREE.BufferGeometry, geometry: THREE.BufferGeometry): boolean =>
+    geometry === full || meshLodChain(full).some((level) => level.geometry === geometry);
+
 /** True once the simplifier has loaded, so components can build their detail levels. */
 export const useMeshLodReady = (): boolean => {
     const [ready, setReady] = useState(false);
@@ -38,7 +41,8 @@ export const useMeshLod = (root: THREE.Object3D | null | undefined, requested = 
     const frame = useRef(0);
 
     useEffect(() => () => {
-        fullGeometry.forEach((geometry, mesh) => { mesh.geometry = geometry; });
+        // What was given another geometry since is left with it.
+        fullGeometry.forEach((geometry, mesh) => { if (isLevelOf(geometry, mesh.geometry)) mesh.geometry = geometry; });
         fullGeometry.clear();
     }, [root, enabled, fullGeometry]);
 
@@ -51,7 +55,8 @@ export const useMeshLod = (root: THREE.Object3D | null | undefined, requested = 
             const mesh = node as THREE.Mesh;
             if (!mesh.isMesh || (mesh as THREE.InstancedMesh).isInstancedMesh) return;
             let full = fullGeometry.get(mesh);
-            if (!full) {
+            // Cloth that begins to hang gives its mesh a geometry of its own, and takes it away again.
+            if (!full || !isLevelOf(full, mesh.geometry)) {
                 full = mesh.geometry;
                 fullGeometry.set(mesh, full);
             }

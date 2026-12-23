@@ -37,6 +37,8 @@ let simplifierReady = false;
 export const meshLodReady: Promise<void> = MeshoptSimplifier.ready.then(() => { simplifierReady = true; });
 
 const chains = new WeakMap<THREE.BufferGeometry, MeshLodLevel[]>();
+/** Geometries with vertices of their own but another's triangles. */
+const sharing = new WeakMap<THREE.BufferGeometry, THREE.BufferGeometry>();
 
 const triangleCount = (geometry: THREE.BufferGeometry): number =>
     Math.floor((geometry.index ? geometry.index.count : geometry.attributes.position.count) / 3);
@@ -122,6 +124,16 @@ export const meshLodChain = (geometry: THREE.BufferGeometry): MeshLodLevel[] => 
         return [full];
     }
 
+    const other = sharing.get(geometry);
+    if (other) {
+        const levels = [full, ...meshLodChain(other).slice(1).map(({ geometry: { index, groups }, error, triangles }): MeshLodLevel => ({
+            geometry: levelGeometry(geometry, index!.array as Uint16Array | Uint32Array, groups), error, triangles,
+        }))];
+        chains.set(geometry, levels);
+        disposeLevelsWith(geometry, levels);
+        return levels;
+    }
+
     // Shared corners are what the simplifier collapses, so a mesh of separate triangles is welded first.
     const base = geometry.index ? geometry : mergeVertices(geometry);
     const positions = new Float32Array(base.attributes.position.count * 3);
@@ -182,6 +194,14 @@ export const seedMeshLodChain = (geometry: THREE.BufferGeometry, seeds: readonly
     }
     chains.set(geometry, levels);
     disposeLevelsWith(geometry, levels);
+};
+
+/**
+ * Has `geometry`, a copy of `other` with vertices of its own that move (cloth), use the detail levels of `other`: they
+ * are not made again for every copy. Only for indexed ones, whose levels are over their own vertices.
+ */
+export const shareMeshLodChain = (geometry: THREE.BufferGeometry, other: THREE.BufferGeometry): void => {
+    sharing.set(geometry, other);
 };
 
 /** Drops `geometry`'s detail levels, as what they were made from has changed. They are made again when next asked for. */

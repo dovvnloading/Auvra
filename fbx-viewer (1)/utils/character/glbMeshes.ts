@@ -1,3 +1,4 @@
+import { CLOTH_ATTRIBUTE } from '../../runtime/fabricData';
 import type { KitSurface } from './kit';
 import { simplified } from './lighter';
 import { SHEETS_LIFTED, trianglesLeft, type MeshDetail, type MeshUse } from './modelBuild';
@@ -112,6 +113,8 @@ export interface MeshSource {
   /** Four joints and four weights per vertex. */
   joints: Uint16Array;
   weights: Float32Array;
+  /** Where each vertex lies on what is simulated of its clothes, four numbers (runtime/fabricData.ts). */
+  cloth?: Uint16Array;
   /** Triangles all of whose vertices are among these are left out. */
   hidden: Uint8Array | null;
   /** Vertices that stay where they are however light the mesh is made, as another goes on from them. */
@@ -156,6 +159,7 @@ export interface BuiltMesh {
   uvs: Float32Array;
   joints: Uint16Array;
   weights: Float32Array;
+  cloth: Uint16Array | null;
   tangents: Float32Array | null;
   tints: Uint8Array | Uint16Array | null;
   triangles: Uint32Array;
@@ -276,6 +280,12 @@ export const buildMesh = (source: MeshSource, lift: number, shapes: readonly Fac
     for (const [at, corner] of used.entries()) tints.set(source.tints.subarray(surface.corners[corner] * 4, surface.corners[corner] * 4 + 4), at * 4);
   }
 
+  let cloth: Uint16Array | null = null;
+  if (source.cloth) {
+    cloth = new Uint16Array(count * 4);
+    for (const [at, corner] of used.entries()) cloth.set(source.cloth.subarray(surface.corners[corner] * 4, surface.corners[corner] * 4 + 4), at * 4);
+  }
+
   // The face's shapes: only the points each moves are kept.
   const moves: MeshMove[] = [];
   const [still, unturned] = source.coarse || detail === 'low' ? COARSE : [STILL, UNTURNED];
@@ -308,7 +318,7 @@ export const buildMesh = (source: MeshSource, lift: number, shapes: readonly Fac
     if (move.placeAt.length) moves.push(move);
   }
   return {
-    name: source.name, use, count, positions, normals: cornerNormals, uvs, joints, weights, tangents, tints, triangles, moves,
+    name: source.name, use, count, positions, normals: cornerNormals, uvs, joints, weights, cloth, tangents, tints, triangles, moves,
     material: source.material, shaded: Boolean(source.shaded), clear: Boolean(source.clear),
   };
 };
@@ -335,6 +345,7 @@ export const writeMesh = (chunk: Chunk, mesh: BuiltMesh): WrittenMesh => {
     JOINTS_0: chunk.accessor(mesh.joints, UNSIGNED_SHORT, 'VEC4', ARRAY_BUFFER),
     WEIGHTS_0: chunk.accessor(mesh.weights, FLOAT, 'VEC4', ARRAY_BUFFER),
   };
+  if (mesh.cloth) attributes[CLOTH_ATTRIBUTE] = chunk.accessor(mesh.cloth, UNSIGNED_SHORT, 'VEC4', ARRAY_BUFFER);
   if (mesh.tangents) attributes.TANGENT = chunk.accessor(mesh.tangents, FLOAT, 'VEC4', ARRAY_BUFFER);
   if (tints) attributes.COLOR_0 = chunk.accessor(tints, tints instanceof Uint16Array ? UNSIGNED_SHORT : UNSIGNED_BYTE, 'VEC4', ARRAY_BUFFER, { normalized: true });
   const primitive: Record<string, unknown> = { attributes, indices: writeTriangles(chunk, mesh.triangles, count), material: mesh.material };

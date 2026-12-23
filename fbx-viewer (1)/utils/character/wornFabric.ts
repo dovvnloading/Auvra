@@ -84,6 +84,42 @@ interface LiesOn {
   over: readonly Float32Array[];
 }
 
+const lainOver = new WeakMap<KitItem, Int32Array>();
+/** The outermost vertex of a garment over each place of the skin, or -1. It is found once, however the body is then shaped: a garment of the kit's own on the kit's own body, one made to fit on whom it is made for. */
+const vertexOver = (kit: CharacterKit, met: readonly number[], { item, positions, held }: WornCloth, body: Float32Array, normals: Float32Array): Int32Array => {
+  const known = lainOver.get(item);
+  if (known) return known;
+  const [skin, places, ways] = item.tailored ? [body, positions, normals] : [kit.basePositions, fitItem(item, kit.basePositions), vertexNormals(kit.body, kit.basePositions, kit.bodyVertexCount)];
+  const out = vertexNormals(item.surface, places, item.vertexCount);
+  const over = new Int32Array(met.length).fill(-1);
+  for (let one = 0; one < met.length; one += 1) {
+    const at = met[one] * 3;
+    const x = skin[at];
+    const y = skin[at + 1];
+    const z = skin[at + 2];
+    const nx = ways[at];
+    const ny = ways[at + 1];
+    const nz = ways[at + 2];
+    let far = 0;
+    for (let to = 0; to < item.vertexCount * 3; to += 3) {
+      const dy = places[to + 1] - y;
+      if (dy > STANDS_OFF || dy < -STANDS_OFF) continue;
+      const dx = places[to] - x;
+      const dz = places[to + 2] - z;
+      const up = dx * nx + dy * ny + dz * nz;
+      if (up <= far || up > STANDS_OFF || dx * dx + dy * dy + dz * dz - up * up > ROUND * ROUND) continue;
+      // What swings on bones of its own is nothing to lie on.
+      if (held.bones[(to / 3) * 4] >= kit.bones.length) continue;
+      // The other leg's faces this one.
+      if (out[to] * nx + out[to + 1] * ny + out[to + 2] * nz < 0.3) continue;
+      over[one] = to / 3;
+      far = up;
+    }
+  }
+  lainOver.set(item, over);
+  return over;
+};
+
 /** Clothes that go with the body carry what lies on them along with their own bones: trousers bag at a bent knee as the skin does not. */
 const liesOn = (kit: CharacterKit, met: readonly number[], solids: readonly WornCloth[], body: Float32Array, normals: Float32Array): LiesOn => {
   const places = Float32Array.from(met.flatMap((vertex) => [body[vertex * 3], body[vertex * 3 + 1], body[vertex * 3 + 2]]));
@@ -93,27 +129,16 @@ const liesOn = (kit: CharacterKit, met: readonly number[], solids: readonly Worn
   // How far off the skin the clothes up to each layer are.
   const off = ORDER.map(() => new Float32Array(met.length));
   const most = new Float32Array(met.length);
-  for (const { item, positions, held } of solids) {
+  for (const cloth of solids) {
+    const { item, positions, held } = cloth;
     const layer = Math.max(0, ORDER.indexOf(item.tailored?.slot ?? ''));
+    const vertices = vertexOver(kit, met, cloth, body, normals);
     const out = vertexNormals(item.surface, positions, item.vertexCount);
     for (let one = 0; one < met.length; one += 1) {
-      const at = met[one] * 3;
-      const [x, y, z, nx, ny, nz] = [body[at], body[at + 1], body[at + 2], normals[at], normals[at + 1], normals[at + 2]];
-      let [best, far] = [-1, 0];
-      for (let to = 0; to < item.vertexCount * 3; to += 3) {
-        const dy = positions[to + 1] - y;
-        if (dy > STANDS_OFF || dy < -STANDS_OFF) continue;
-        const dx = positions[to] - x;
-        const dz = positions[to + 2] - z;
-        const up = dx * nx + dy * ny + dz * nz;
-        if (up <= far || up > STANDS_OFF || dx * dx + dy * dy + dz * dz - up * up > ROUND * ROUND) continue;
-        // What swings on bones of its own is nothing to lie on.
-        if (held.bones[(to / 3) * 4] >= kit.bones.length) continue;
-        // The other leg's faces this one.
-        if (out[to] * nx + out[to + 1] * ny + out[to + 2] * nz < 0.3) continue;
-        [best, far] = [to / 3, up];
-      }
+      const best = vertices[one];
       if (best < 0) continue;
+      const at = met[one] * 3;
+      const far = Math.max(0, [0, 1, 2].reduce((sum, axis) => sum + (positions[best * 3 + axis] - body[at + axis]) * normals[at + axis], 0));
       for (let line = layer; line < off.length; line += 1) off[line][one] = Math.max(off[line][one], far);
       if (far <= most[one]) continue;
       most[one] = far;
@@ -132,8 +157,12 @@ const liesOn = (kit: CharacterKit, met: readonly number[], solids: readonly Worn
 
 const within = (value: number, [least, most]: readonly [number, number]): number => Math.min(most, Math.max(least, Math.round(value)));
 
-/** Takes a net on up over the hips from the row it hangs from: rows of points on the garment, the highest first, and where on the net the garment's vertices there are. */
-const goUp = (kit: CharacterKit, item: KitItem, { places, columns, positions, spaced }: { places: readonly number[]; columns: number; positions: Float32Array; spaced: number }): { rows: number; places: number[]; nearest: number[]; at: Map<number, [number, number]> } => {
+const meanOf = ({ near, shares }: { near: readonly number[]; shares: readonly number[] }, positions: Float32Array, axis: number): number => near.reduce((sum, vertex, one) => sum + positions[vertex * 3 + axis] * shares[one], 0);
+
+/** How a net goes on up over the hips from the row it hangs from: so many rows of points on the garment, the highest first, each as the garment's vertices nearest it are, and where on the net the garment's vertices there are. */
+interface GoesUp { rows: number; points: readonly { near: readonly number[]; shares: readonly number[] }[]; at: ReadonlyMap<number, readonly [number, number]> }
+
+const goUp = (kit: CharacterKit, item: KitItem, { places, columns, positions, spaced }: { places: readonly number[]; columns: number; positions: Float32Array; spaced: number }): GoesUp => {
   const { at: own } = item.loosely!.net!;
   const base = fitItem(item, kit.basePositions);
   const there: number[] = [];
@@ -149,23 +178,23 @@ const goUp = (kit: CharacterKit, item: KitItem, { places, columns, positions, sp
     high = Math.max(high, positions[vertex * 3 + 1]);
   }
   const rows = Math.max(0, Math.floor((high - low) / spaced));
-  const none = { rows: 0, places: [], nearest: [], at: new Map<number, [number, number]>() };
-  if (!rows) return none;
+  if (!rows) return { rows: 0, points: [], at: new Map() };
   const lines: number[][] = [places.slice(0, columns * 3)];
-  const nearest: number[][] = [];
+  const points: { near: number[]; shares: number[] }[][] = [];
   for (let row = 1; row <= rows; row += 1) {
-    const [line, over]: [number[], number[]] = [[], []];
+    const line: number[] = [];
+    const over: { near: number[]; shares: number[] }[] = [];
     for (let column = 0; column < columns; column += 1) {
       const [x, y, z] = [lines[row - 1][column * 3], lines[row - 1][column * 3 + 1] + spaced, lines[row - 1][column * 3 + 2]];
-      const near = there.map((vertex) => [vertex, (positions[vertex * 3] - x) ** 2 + (positions[vertex * 3 + 1] - y) ** 2 + (positions[vertex * 3 + 2] - z) ** 2] as const).sort((a, b) => a[1] - b[1]).slice(0, NEAREST);
-      const weigh = near.map(([, apart]) => 1 / (apart + 0.004));
+      const found = there.map((vertex) => [vertex, (positions[vertex * 3] - x) ** 2 + (positions[vertex * 3 + 1] - y) ** 2 + (positions[vertex * 3 + 2] - z) ** 2] as const).sort((a, b) => a[1] - b[1]).slice(0, NEAREST);
+      const weigh = found.map(([, apart]) => 1 / (apart + 0.004));
       const sum = weigh.reduce((all, one) => all + one, 0);
-      const mean = (axis: number): number => near.reduce((all, [vertex], one) => all + (positions[vertex * 3 + axis] * weigh[one]) / sum, 0);
-      line.push(mean(0), y, mean(2));
-      over.push(near[0][0]);
+      const point = { near: found.map(([vertex]) => vertex), shares: weigh.map((one) => one / sum) };
+      line.push(meanOf(point, positions, 0), y, meanOf(point, positions, 2));
+      over.push(point);
     }
     lines.push(line);
-    nearest.push(over);
+    points.push(over);
   }
   lines.reverse();
   const all = lines.flat();
@@ -179,14 +208,13 @@ const goUp = (kit: CharacterKit, item: KitItem, { places, columns, positions, sp
     }
     if (y < all[(best % columns) * 3 + 1]) at.set(vertex, [best % columns, Math.floor(best / columns)]);
   }
-  return { rows, places: all.slice(0, rows * columns * 3), nearest: nearest.reverse().flat(), at };
+  return { rows, points: points.reverse().flat(), at };
 };
 
-/** How far each point of a net's first rows may get from where it was cut to be: those that lie on the body, or under `outer` garments, and some below them. */
-const fitsOf = (places: readonly number[], columns: number, fitted: number, outer: readonly WornCloth[]): Float32Array => {
+/** How many rows of each column of a net lie under `outer` garments. */
+const coveredOf = (places: readonly number[], columns: number, outer: readonly WornCloth[]): number[] => {
   const rows = places.length / 3 / columns;
-  // How many rows of each column are covered.
-  const covered = Array.from({ length: columns }, (_, column) => {
+  return Array.from({ length: columns }, (_, column) => {
     for (let row = rows - 1; row > 0; row -= 1) {
       const at = (row * columns + column) * 3;
       const [x, y, z] = [places[at], places[at + 1], places[at + 2]];
@@ -201,6 +229,10 @@ const fitsOf = (places: readonly number[], columns: number, fitted: number, oute
     }
     return 0;
   });
+};
+
+/** How far each point of a net's first rows may get from where it was cut to be: those that lie on the body, or are covered, and some below them. */
+const fitsOf = (rows: number, columns: number, fitted: number, covered: readonly number[]): Float32Array => {
   const most = Math.max(...covered);
   const out = new Float32Array(columns * Math.min(rows, Math.max(fitted, most ? most + FREE_AFTER : 0) + 1));
   for (let point = 0; point < out.length; point += 1) {
@@ -236,6 +268,16 @@ const layeredOf = (item: KitItem, positions: Float32Array, vertices: readonly nu
   return out;
 };
 
+/** What a character wears as its model has it: stood on the floor, so far up in metres, and its bones named as those of the model are. */
+export const stoodOn = ({ fabrics: { body, sheets }, bones }: WornFabrics, lift: number, nameOf: (bone: number) => string): Fabrics => {
+  const up = (places: Float32Array): Float32Array => places.map((value, at) => (at % 3 === 1 ? value + lift : value));
+  return { bones: bones.map(nameOf), body: { ...body, places: up(body.places) }, sheets: sheets.map((sheet) => ({ ...sheet, places: up(sheet.places) })) };
+};
+
+/** What is found once of a garment that hangs free, on whom it is made for: how many points its net has, how that goes on up, which of its vertices lie there in two layers, and what is covered by what is worn over it. */
+interface Cut { columns: number; rows: number; up: GoesUp; layered: Uint8Array | null; covered: { by: readonly KitItem[]; rows: readonly number[] } | null }
+const cuts = new WeakMap<KitItem, Cut>();
+
 /** The cloth that hangs free of what a character standing as made wears, or null for none. `body` is its skin, in the kit's places. */
 export const wornFabrics = (kit: CharacterKit, worn: readonly WornCloth[], body: Float32Array): WornFabrics | null => {
   const hung = worn.flatMap((cloth) => (cloth.item.loosely?.net ? [{ ...cloth, net: cloth.item.loosely.net }] : []))
@@ -266,8 +308,9 @@ export const wornFabrics = (kit: CharacterKit, worn: readonly WornCloth[], body:
     let [hem, long] = [0, 0];
     for (let column = 0; column < net.columns - (round ? 0 : 1); column += 1) hem += apart(placeOf(column, net.rows - 1), placeOf(column + 1, net.rows - 1));
     for (let row = 1; row < net.rows; row += 1) long += apart(placeOf(0, row - 1), placeOf(0, row));
-    const columns = Math.min(net.columns, within(hem / SPACED, COLUMNS));
-    const rows = Math.max(2, Math.min(net.rows, within(long / SPACED, ROWS) + 1));
+    const known = cuts.get(item);
+    const columns = known?.columns ?? Math.min(net.columns, within(hem / SPACED, COLUMNS));
+    const rows = known?.rows ?? Math.max(2, Math.min(net.rows, within(long / SPACED, ROWS) + 1));
     // How many of the garment's columns and rows go into one of these.
     const [across, down] = [round ? net.columns / columns : (net.columns - 1) / (columns - 1), (net.rows - 1) / (rows - 1)];
     const places: number[] = [];
@@ -296,10 +339,14 @@ export const wornFabrics = (kit: CharacterKit, worn: readonly WornCloth[], body:
         holdAs(placeOf(Math.round(column * across), Math.round(row * down)));
       }
     }
-    const fitted = goUp(kit, item, { places, columns, positions, spaced: long / (rows - 1) });
-    places.unshift(...fitted.places);
+    const spaced = long / (rows - 1);
+    const cut: Cut = known ?? { columns, rows, up: goUp(kit, item, { places, columns, positions, spaced }), layered: null, covered: null };
+    cuts.set(item, cut);
+    const fitted = cut.up;
+    const tops = fitted.points.flatMap((point, at) => [meanOf(point, positions, 0), places[(at % columns) * 3 + 1] + spaced * (fitted.rows - Math.floor(at / columns)), meanOf(point, positions, 2)]);
+    places.unshift(...tops);
     const own = { bones: hangs.bones.splice(0), shares: hangs.shares.splice(0) };
-    fitted.nearest.forEach(holdAs);
+    fitted.points.forEach(({ near }) => holdAs(near[0]));
     hangs.bones.push(...own.bones);
     hangs.shares.push(...own.shares);
     const vertices: number[] = [];
@@ -310,11 +357,15 @@ export const wornFabrics = (kit: CharacterKit, worn: readonly WornCloth[], body:
       vertices.push(vertex);
       at.push(...(above ?? [net.at[vertex * 2] / across, net.at[vertex * 2 + 1] / down + fitted.rows]));
     }
-    laid.push({ item, on: { net: index, vertices: Uint32Array.from(vertices), at: Float32Array.from(at), layered: layeredOf(item, positions, vertices, at, fitted.rows) } });
+    cut.layered ??= layeredOf(item, positions, vertices, at, fitted.rows);
+    laid.push({ item, on: { net: index, vertices: Uint32Array.from(vertices), at: Float32Array.from(at), layered: cut.layered } });
     const layer = ORDER.indexOf(item.tailored?.slot ?? '');
     const outer = solids.filter((cloth) => ORDER.indexOf(cloth.item.tailored?.slot ?? '') > layer);
+    if (!cut.covered || cut.covered.by.length !== outer.length || outer.some((cloth, one) => cloth.item !== cut.covered!.by[one])) {
+      cut.covered = { by: outer.map((cloth) => cloth.item), rows: coveredOf(places, columns, outer) };
+    }
     return {
-      columns, rows: rows + fitted.rows, round, fitted: fitted.rows, fits: fitsOf(places, columns, fitted.rows, outer), places: Float32Array.from(places, (value) => value * KIT_METRES), bones: Uint8Array.from(hangs.bones), shares: Float32Array.from(hangs.shares),
+      columns, rows: rows + fitted.rows, round, fitted: fitted.rows, fits: fitsOf(rows + fitted.rows, columns, fitted.rows, cut.covered.rows), places: Float32Array.from(places, (value) => value * KIT_METRES), bones: Uint8Array.from(hangs.bones), shares: Float32Array.from(hangs.shares),
       under: on.over[Math.max(0, layer - 1)].map((far) => -far * KIT_METRES), feel: net.feel,
     };
   });

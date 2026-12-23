@@ -2,6 +2,7 @@ import { useEffect, useMemo } from 'react';
 import * as THREE from 'three';
 import { useFrame } from '@react-three/fiber';
 import { CHARACTER_IK_FRAME_PRIORITY } from '../components/AnimationGraph/hooks/useGraphAnimator';
+import { ModelFabric } from './modelFabric';
 import { ModelSwing } from './swing';
 import { windAt, windTime, type WindVec } from './wind';
 
@@ -19,14 +20,18 @@ const isShown = (object: THREE.Object3D): boolean => {
   return true;
 };
 
-/** Swings the loose parts of a shown model that carries how they do (swing.ts), in the level's wind; does nothing for others. */
+/** Swings the loose parts of a shown model that carries how they do (swing.ts), and hangs its clothes (modelFabric.ts), in the level's wind; does nothing for others. */
 export const useModelSwing = (model: THREE.Object3D | null | undefined, priority = SWING_FRAME_PRIORITY): void => {
   const swing = useMemo(() => (model ? ModelSwing.of(model) : null), [model]);
+  const fabric = useMemo(() => (model ? ModelFabric.of(model) : null), [model]);
   useEffect(() => () => swing?.restore(), [swing]);
+  useEffect(() => () => fabric?.restore(), [fabric]);
   useFrame(({ camera }, delta) => {
-    if (!swing || !model) return;
-    if (camera.position.distanceTo(model.getWorldPosition(_at)) > SEEN_FROM || !isShown(model)) swing.restore();
-    else swing.update(delta, levelWind);
+    if (!model || (!swing && !fabric)) return;
+    const far = isShown(model) ? camera.position.distanceTo(model.getWorldPosition(_at)) : Infinity;
+    if (far > SEEN_FROM) swing?.restore();
+    else swing?.update(delta, levelWind);
+    fabric?.seen(far, delta, levelWind);
   }, priority);
 };
 

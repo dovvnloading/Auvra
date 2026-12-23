@@ -93,6 +93,8 @@ const BETWEEN = 0.007;
 /** Each place of the body speaks for the skin this far round it, and farther off than the second it is not met. */
 const SPEAKS_FOR = 0.066;
 const MET_FROM = 0.14;
+/** Nothing comes nearer than by this much a step, in metres: what is farther off than the last is left be for so long. */
+const NEARS = 0.04;
 /** So many places beside each are known. */
 const BESIDE = 8;
 /** No thread is let grow longer than this many times as made, from where it is held. */
@@ -113,24 +115,37 @@ const CURLS = 0.7;
 /** The hem is turned up: it is heavier. */
 const HEM = 0.65;
 
-/** The nearest places round each on its own side that face about the same way, by their numbers; -1 for none. */
-const besideOf = ({ places, normals, side }: FabricBody): Int32Array => {
+const besideIn = new WeakMap<FabricBody, Int32Array>();
+/** The nearest places round each on its own side that face about the same way, by their numbers, the nearest first; -1 for none. */
+const besideOf = (body: FabricBody): Int32Array => {
+  const known = besideIn.get(body);
+  if (known) return known;
+  const { places, normals, side } = body;
   const count = side.length;
   const out = new Int32Array(count * BESIDE).fill(-1);
-  const near: [number, number][] = [];
+  const far = new Float64Array(BESIDE);
   for (let one = 0; one < count; one += 1) {
-    near.length = 0;
+    let found = 0;
     for (let other = 0; other < count; other += 1) {
       if (other === one || side[other] !== side[one]) continue;
-      const [x, y, z] = [places[other * 3] - places[one * 3], places[other * 3 + 1] - places[one * 3 + 1], places[other * 3 + 2] - places[one * 3 + 2]];
-      const apart = x * x + y * y + z * z;
+      const x = places[other * 3] - places[one * 3];
+      const y = places[other * 3 + 1] - places[one * 3 + 1];
+      const z = places[other * 3 + 2] - places[one * 3 + 2];
+      let apart = x * x + y * y + z * z;
       if (apart > 0.02) continue;
-      const faces = normals[one * 3] * normals[other * 3] + normals[one * 3 + 1] * normals[other * 3 + 1] + normals[one * 3 + 2] * normals[other * 3 + 2];
-      near.push([other, apart * (faces < 0 ? 4 : 1)]);
+      if (normals[one * 3] * normals[other * 3] + normals[one * 3 + 1] * normals[other * 3 + 1] + normals[one * 3 + 2] * normals[other * 3 + 2] < 0) apart *= 4;
+      if (found === BESIDE && apart >= far[BESIDE - 1]) continue;
+      let at = found < BESIDE ? found : BESIDE - 1;
+      for (; at > 0 && far[at - 1] > apart; at -= 1) {
+        far[at] = far[at - 1];
+        out[one * BESIDE + at] = out[one * BESIDE + at - 1];
+      }
+      far[at] = apart;
+      out[one * BESIDE + at] = other;
+      if (found < BESIDE) found += 1;
     }
-    near.sort((a, b) => a[1] - b[1]);
-    for (let at = 0; at < Math.min(BESIDE, near.length); at += 1) out[one * BESIDE + at] = near[at][0];
   }
+  besideIn.set(body, out);
   return out;
 };
 
@@ -234,14 +249,18 @@ class Net {
   /** Which way each point was cut to be from the middle of the body, level; and which way that is now. */
   private readonly home: Float32Array;
   private readonly homeNow: Float64Array;
-  /** Which way what a point was just kept out of faces, and how far it was moved for that. */
-  private readonly met = new Float64Array(4);
+  /** Which way what a point was just kept out of faces, how far it was moved for that, and how far off the nearest of it was, squared. */
+  private readonly met = new Float64Array(5);
   /** How far each point can be from the one that holds it. */
   private readonly reach: Float64Array;
   /** The place of each side of the body each point is nearest to, and of each sheet inside this. */
   private readonly near: Int32Array;
   private readonly nearIn: Int32Array[];
   private readonly beside: Int32Array;
+  /** For how many steps yet each point is out of reach of each side of the body. */
+  private readonly clear: Uint8Array;
+  /** How far from a point those beside the place it is nearest to are, squared. */
+  private readonly apart = new Float64Array(BESIDE);
   /** For how many steps each point has been torn, and those let through the body. */
   private readonly torn: Uint8Array;
   private readonly loose: Uint8Array;
@@ -267,6 +286,7 @@ class Net {
     this.heldFrom = new Float64Array(columns * 3);
     this.heldTo = new Float64Array(columns * 3);
     this.near = new Int32Array(count * sides);
+    this.clear = new Uint8Array(count * sides);
     this.home = new Float32Array(count * 2);
     this.homeNow = new Float64Array(count * 3);
     this.nearIn = inner.map(() => new Int32Array(count));
@@ -421,18 +441,30 @@ class Net {
 
   /** Finds the places of the body, and of the sheets inside it, each point is nearest to, among all of them. */
   look(body: Float64Array, side: Uint8Array): void {
-    const nearest = (at: number, among: Float64Array, isOne: (other: number) => boolean): number => {
-      let [best, least] = [-1, Infinity];
-      for (let other = 0; other * 3 < among.length; other += 1) {
-        if (!isOne(other)) continue;
-        const apart = (among[other * 3] - this.places[at]) ** 2 + (among[other * 3 + 1] - this.places[at + 1]) ** 2 + (among[other * 3 + 2] - this.places[at + 2]) ** 2;
-        if (apart < least) [best, least] = [other, apart];
+    this.clear.fill(0);
+    const { places, near, nearIn, sides, inner, count } = this;
+    /** The nearest to a point among all, or those of a side. */
+    const nearest = (point: number, among: Float64Array, of: Uint8Array | null, one: number): number => {
+      const x = places[point * 3];
+      const y = places[point * 3 + 1];
+      const z = places[point * 3 + 2];
+      let best = -1;
+      let least = Infinity;
+      for (let other = 0, at = 0; at < among.length; other += 1, at += 3) {
+        if (of && of[other] !== one) continue;
+        const dx = among[at] - x;
+        const dy = among[at + 1] - y;
+        const dz = among[at + 2] - z;
+        const apart = dx * dx + dy * dy + dz * dz;
+        if (!(apart < least)) continue;
+        best = other;
+        least = apart;
       }
       return best;
     };
-    for (let point = 0; point < this.count; point += 1) {
-      for (let one = 0; one < this.sides; one += 1) this.near[point * this.sides + one] = nearest(point * 3, body, (other) => side[other] === one);
-      this.inner.forEach((net, index) => { this.nearIn[index][point] = nearest(point * 3, net.places, () => true); });
+    for (let point = 0; point < count; point += 1) {
+      for (let one = 0; one < sides; one += 1) near[point * sides + one] = nearest(point, body, side, one);
+      for (let index = 0; index < inner.length; index += 1) nearIn[index][point] = nearest(point, inner[index].places, null, 0);
     }
   }
 
@@ -612,7 +644,7 @@ class Net {
   private keepOut(point: number, near: number, nearBeside: number, among: Float64Array, faces: Float64Array, beside: Int32Array, gone: Float64Array | null, made: Float32Array | null, share: number, under: Float32Array | null, gap: number, most: number): number {
     const { places, before, scale, sheet: { feel } } = this;
     const at = point * 3;
-    const { met } = this;
+    const { met, apart: aparts } = this;
     met[3] = 0;
     const x = places[at];
     const y = places[at + 1];
@@ -636,16 +668,24 @@ class Net {
         const dy = among[other * 3 + 1] - y;
         const dz = among[other * 3 + 2] - z;
         const apart = dx * dx + dy * dy + dz * dz;
+        aparts[slot - from * BESIDE] = apart;
         // Written so that it ends whatever the numbers are.
         if (!(apart < least)) continue;
         best = other;
         least = apart;
       }
     }
+    met[4] = least;
     if (least > (MET_FROM * scale) ** 2) return best;
+    const spoken = SPEAKS_FOR * scale;
+    // Well out before all of them.
+    if (least > spoken * spoken) {
+      const out = (x - among[best * 3]) * faces[best * 3] + (y - among[best * 3 + 1]) * faces[best * 3 + 1] + (z - among[best * 3 + 2]) * faces[best * 3 + 2];
+      if (out > 0 && out * out > least * 0.5) return best;
+    }
     if (made && made[best * 3] * this.home[point * 2] + made[best * 3 + 2] * this.home[point * 2 + 1] < WRONG_SIDE) return best;
     // The skin there is what the places round it say together.
-    const speaks = Math.max((SPEAKS_FOR * scale) ** 2, least * 1.6);
+    const speaks = Math.max(spoken * spoken, least * 1.6);
     let sum = 0;
     let off = 0;
     let nx = 0;
@@ -657,13 +697,14 @@ class Net {
     for (let slot = best * BESIDE - 1; slot < best * BESIDE + BESIDE; slot += 1) {
       const other = slot < best * BESIDE ? best : beside[slot];
       if (other < 0) continue;
+      // The last it looked round was this one.
+      const nearly = 1 - (other === best ? least : aparts[slot - best * BESIDE]) / speaks;
+      if (nearly <= 0) continue;
+      const weight = nearly * nearly;
       const to = other * 3;
       const dx = x - among[to];
       const dy = y - among[to + 1];
       const dz = z - among[to + 2];
-      const nearly = 1 - (dx * dx + dy * dy + dz * dz) / speaks;
-      if (nearly <= 0) continue;
-      const weight = nearly * nearly;
       const fx = faces[to];
       const fy = faces[to + 1];
       const fz = faces[to + 2];
@@ -727,8 +768,9 @@ class Net {
     this.keepClose(goes);
     this.keepFitted();
     this.letThrough(time);
-    const { sheet: { columns, under, feel, fits }, count, places, near, nearIn, sides, inner, loose, met, homeNow } = this;
+    const { sheet: { columns, under, feel, fits }, count, places, near, clear, nearIn, sides, inner, loose, met, homeNow } = this;
     const gap = GAP + feel.thick / 2;
+    const reached = MET_FROM * this.scale;
     this.turn = (this.turn + 1) % BESIDE;
     for (let point = columns; point < count; point += 1) {
       // What lies under another garment keeps to its place there.
@@ -741,7 +783,12 @@ class Net {
       for (let one = 0; one < sides && !loose[point]; one += 1) {
         const at = point * sides + one;
         if (near[at] < 0) continue;
+        if (clear[at]) {
+          clear[at] -= 1;
+          continue;
+        }
         near[at] = this.keepOut(point, near[at], next < 0 ? -1 : near[next * sides + one], body.places, body.facings, body.beside, body.gone, body.made, share, under, gap, 0.05);
+        if (met[4] > reached * reached) clear[at] = Math.min(255, (Math.sqrt(met[4]) - reached) / (NEARS * this.scale));
         if (!met[3]) continue;
         if (pressed && px * met[0] + py * met[1] + pz * met[2] < PRESSED) {
           const out = Math.min(PRESSED_OUT * this.scale, pressed + met[3]);
@@ -944,8 +991,8 @@ export class FabricSurface {
   /** How many columns along and rows down each vertex is, by where it is made. */
   private readonly at: Float32Array;
 
-  /** `places` and `normals` are the mesh's own as made, where the net is as made. */
-  constructor(simulation: FabricSimulation, laid: LaidOn, places: ArrayLike<number>, normals: ArrayLike<number>) {
+  /** `places` and `normals` are the mesh's own as made, where the net is as made. What is laid just as `like`, on another simulation of the same fabrics, takes from it how. */
+  constructor(simulation: FabricSimulation, laid: LaidOn, places: ArrayLike<number>, normals: ArrayLike<number>, like: FabricSurface | null = null) {
     const net = simulation.nets[laid.net];
     this.net = net;
     this.laid = laid;
@@ -959,6 +1006,10 @@ export class FabricSurface {
     this.faces = new Float64Array(net.count * 3);
     this.runs = new Float64Array(net.count * 3);
     const count = laid.vertices.length;
+    if (like) {
+      ({ first: this.first, shares: this.shares, own: this.own, at: this.at } = like);
+      return;
+    }
     this.first = new Uint32Array(count);
     this.shares = new Float32Array(count * 10);
     this.own = new Float32Array(count * OWN);
