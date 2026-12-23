@@ -7,6 +7,7 @@ const PEOPLE_URL = new URL('../../data/character/people/people.json', import.met
 const PORTRAIT_URLS = import.meta.glob('../../data/character/people/*.jpg', { eager: true, query: '?url', import: 'default' }) as Record<string, string>;
 const BEARD_URLS = import.meta.glob('../../data/character/beards/*.jpg', { eager: true, query: '?url', import: 'default' }) as Record<string, string>;
 const HAIR_URLS = import.meta.glob('../../data/character/hair/*.jpg', { eager: true, query: '?url', import: 'default' }) as Record<string, string>;
+const CLOTHES_URLS = import.meta.glob('../../data/character/clothes/*.jpg', { eager: true, query: '?url', import: 'default' }) as Record<string, string>;
 const STAGE_URLS = import.meta.glob('../../data/character/{poses,faces,paints}/*.jpg', { eager: true, query: '?url', import: 'default' }) as Record<string, string>;
 const MARK_URLS = import.meta.glob('../../data/character/marks/*.webp', { eager: true, query: '?url', import: 'default' }) as Record<string, string>;
 const TEXTURE_URLS = import.meta.glob('../../data/character/textures/*', { eager: true, query: '?url', import: 'default' }) as Record<string, string>;
@@ -23,6 +24,8 @@ export const beardPicture = (id: string): string | null => BEARD_URLS[`../../dat
 
 /** Where the picture of a hair style is served from, if there is one. */
 export const hairPicture = (id: string): string | null => HAIR_URLS[`../../data/character/hair/${id}.jpg`] ?? null;
+/** Where the picture of a garment made to measure, or of a fabric, is served from, if there is one. */
+export const clothesPicture = (id: string): string | null => CLOTHES_URLS[`../../data/character/clothes/${id}.jpg`] ?? null;
 /** The picture of something to put on skin (designs.ts), or of an alphabet's letters. */
 export const markPicture = (id: string): string | null => MARK_URLS[`../../data/character/marks/${id}.webp`] ?? null;
 

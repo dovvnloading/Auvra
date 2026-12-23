@@ -38,6 +38,10 @@ import { plus, type Vector } from './vectors';
 import { teethPictureKey } from './teethShaders';
 import { markOpened, stretchKey } from './stretchedLobes';
 import { clothesOver, wornItems } from './worn';
+import type { TailorsWork } from './tailor/shop';
+import { tailoredPictureKey, type TailoredCloth, type TailoredLook } from './tailor/tailored';
+import { clothesKey, orderKey, tailoredFor } from './tailor/tailorRoom';
+import { wearsTailored } from './tailor/wardrobe';
 import { drawnIn, insideLegs, movedBy } from './underClothes';
 
 /**
@@ -354,6 +358,20 @@ const partPictures = (item: KitItem): string[] => {
   return (strands ? [strands] : [texture, alpha, normal]).filter((name): name is string => Boolean(name));
 };
 
+/** The pictures of clothes made to measure, for the way they were cut, and what each was last painted from. */
+interface TailoredPaint { cut: string; textures: Readonly<Record<SkinPicture, THREE.Texture>>; painted: Map<SkinPicture, string> }
+
+const disposeTailoredPaint = ({ textures }: TailoredPaint): void => {
+  for (const texture of Object.values(textures)) {
+    texture.dispose();
+    (texture.image as ImageBitmap | null)?.close();
+  }
+};
+/** So long after the last change, in milliseconds, clothes are made again: a slider is let go of first. */
+const TAILOR_WAITS = 180;
+
+const nextFrame = (): Promise<unknown> => new Promise((resolve) => { requestAnimationFrame(resolve); });
+
 /** Hair's painted pictures, and the colour each was last painted in. */
 interface HairPaint {
   textures: Readonly<Record<HairPicture, THREE.Texture>>;
@@ -609,6 +627,8 @@ export class CharacterFigure {
   readonly root = new THREE.Group();
   /** Called when a picture finishes loading, for a renderer that draws on demand. */
   onChange: () => void = () => undefined;
+  /** Called when clothes begin to be made to measure, and when they are done. */
+  onTailoring: (busy: boolean) => void = () => undefined;
   /** Called when the character cannot be painted, with why. */
   onProblem: (why: string) => void = () => undefined;
   /** Counts the times the character was placed again: a view that follows it checks this. */
@@ -636,6 +656,12 @@ export class CharacterFigure {
   private readonly jewels = newSquares();
   /** What is worn in hair is made of, in the same way. */
   private readonly beads = newSquares();
+  /** What was made to measure for it last, the recipe that was for, and its pictures by item id. */
+  private made: { recipe: CharacterRecipe; work: TailorsWork } | null = null;
+  private readonly tailored = new Map<string, TailoredPaint>();
+  private tailoring = false;
+  /** What it was last seen to wear: it keeps that on until what it is to wear is made. */
+  private dressed: CharacterRecipe | null = null;
   /** What is put aside while something under it is worked on: hair and hats, and clothes. */
   private aside: Aside = { hair: false, clothes: false };
   /** The picture every lock of hair wears, whatever the style. */
@@ -675,7 +701,7 @@ export class CharacterFigure {
   private soles: { points: Float32Array; held: Held } = { points: new Float32Array(0), held: { bones: new Uint8Array(0), weights: new Float32Array(0) } };
   private readonly bodyHeld: Held;
   private recipe: CharacterRecipe | null = null;
-  private hiddenKey = '';
+  private stretched = '';
   private hidden: Uint8Array | null = null;
   /** What lies over skin, and how far that skin is moved out of its way. */
   private covering: readonly KitItem[] = [];
@@ -916,7 +942,12 @@ export class CharacterFigure {
     if (reshaped || !previous) this.skeleton = characterSkeleton(this.kit, this.shaper.positions);
 
     // Add-ons put on and taken off.
-    const worn = wornItems(this.kit, recipe, this.shaper.positions);
+    // What was made last may be for clothes asked for in between: those it wears until these are made.
+    const before = this.made?.recipe ?? this.dressed;
+    const seen = this.isMade(recipe) || !before ? recipe : { ...recipe, outfit: before.outfit, shoes: before.shoes, cloth: before.cloth, clothes: before.clothes };
+    this.dressed = seen;
+    if (!wearsTailored(seen.clothes)) this.made = null;
+    const worn = wornItems(this.kit, seen, this.shaper.positions, this.made?.work);
     this.colourJewels(recipe);
     let changed = reshaped || !previous;
     for (const [id, part] of this.parts) {
@@ -927,6 +958,8 @@ export class CharacterFigure {
       this.parts.delete(id);
       this.glows.get(id)?.dispose();
       this.glows.delete(id);
+      if (this.tailored.has(id)) disposeTailoredPaint(this.tailored.get(id)!);
+      this.tailored.delete(id);
     }
     let added = false;
     const remade: FigurePart[] = [];
@@ -953,6 +986,81 @@ export class CharacterFigure {
     // What was being made is in the recipe now.
     if (recipe.marks !== previous?.marks) this.sketch = null;
     this.paintMaterials(recipe);
+    if (!this.tailoring && !this.isFitted(recipe)) this.attempt(this.tailor());
+  }
+
+  /** Whether what a recipe wears is there to be seen, if perhaps for another build. */
+  private isMade(recipe: CharacterRecipe): boolean {
+    return !wearsTailored(recipe.clothes) || (this.made !== null && clothesKey(this.made.recipe) === clothesKey(recipe));
+  }
+
+  private isFitted(recipe: CharacterRecipe): boolean {
+    return !wearsTailored(recipe.clothes) || (this.made !== null && orderKey(this.made.recipe) === orderKey(recipe));
+  }
+
+  /** Has clothes made to measure until those the recipe asks for are, and puts them on once they are painted too. */
+  private async tailor(): Promise<void> {
+    this.tailoring = true;
+    this.onTailoring(true);
+    try {
+      while (!this.disposed && this.recipe && !this.isFitted(this.recipe)) {
+        const { recipe } = this;
+        if (this.made) await new Promise((resolve) => { setTimeout(resolve, TAILOR_WAITS); });
+        if (recipe !== this.recipe) continue;
+        const work = await tailoredFor(this.kit, recipe, this.shaper.positions);
+        if (this.disposed) return;
+        if (!work) continue;
+        const paints: [string, TailoredPaint][] = [];
+        for (const { id, tailored } of work.made) {
+          if (!tailored || this.tailored.get(id)?.cut === tailored.cut) continue;
+          const paint: TailoredPaint = { cut: tailored.cut, textures: { colour: paintedTexture(true), normal: paintedTexture(false), surface: paintedTexture(false) }, painted: new Map() };
+          paints.push([id, paint]);
+          for (const picture of SKIN_PICTURES) {
+            const { look } = recipe.clothes[tailored.slot]!;
+            takePicture(paint.textures[picture], this.painter.paintTailored(tailored.cloth, look, picture));
+            paint.painted.set(picture, tailoredPictureKey(look, picture));
+            await nextFrame();
+            if (this.disposed) break;
+          }
+        }
+        if (this.disposed) {
+          for (const [, paint] of paints) disposeTailoredPaint(paint);
+          return;
+        }
+        for (const [id, paint] of paints) {
+          const before = this.tailored.get(id);
+          this.tailored.set(id, paint);
+          const part = this.parts.get(id);
+          if (part) this.dressPart(part);
+          if (before) disposeTailoredPaint(before);
+        }
+        this.made = { recipe, work };
+        this.update(this.recipe);
+      }
+    } catch (error) {
+      // Better seen without them than never.
+      if (!this.disposed && this.recipe) {
+        this.made = { recipe: this.recipe, work: { made: [], under: [] } };
+        this.update(this.recipe);
+      }
+      throw error;
+    } finally {
+      this.tailoring = false;
+      if (!this.disposed) this.onTailoring(false);
+    }
+  }
+
+  /** Has a part made to measure wear its pictures. */
+  private dressPart({ item, material }: FigurePart): void {
+    const { colour, normal, surface } = this.tailored.get(item.id)!.textures;
+    material.map = colour;
+    material.normalMap = normal;
+    material.normalScale.set(1, -1);
+    material.roughnessMap = surface;
+    material.metalnessMap = surface;
+    material.aoMap = surface;
+    material.roughness = 1;
+    material.metalness = 1;
   }
 
   /** Puts on the recipe's beard or takes the last one off, saying whether either was done. */
@@ -1050,12 +1158,12 @@ export class CharacterFigure {
   /** Shows what is ready to be seen, then tells the view. Each add-on appears once its pictures have arrived, so none is ever seen blank. */
   private changed(): void {
     // Until its skin and eyes are painted the character is not shown at all, rather than shown black.
-    this.lifted.visible = this.painted.size === SKIN_PICTURES.length + 1;
+    this.lifted.visible = this.painted.size === SKIN_PICTURES.length + 1 && (this.recipe === null || this.dressed === null || !wearsTailored(this.dressed.clothes) || this.made !== null);
     for (const part of this.parts.values()) {
       part.mesh.visible = !this.isAside(part.item)
         && partPictures(part.item).every((name) => this.textures.settled(name))
         && (part.item.kind !== 'teeth' || this.paintedTeeth.size === SKIN_PICTURES.length)
-        && (part.dyed.key !== null || !this.recipe || !clothKey(part.item.id, this.recipe.cloth))
+        && (part.dyed.key !== null || !this.recipe || !clothKey(part.item.id, (this.dressed ?? this.recipe).cloth))
         && (!part.item.material.coils || this.coils.painted.size === HAIR_PICTURES.length)
         && (!part.hair || (part.locks !== null && [part.hair, this.tufts].every(({ painted }) => painted.size === HAIR_PICTURES.length)));
     }
@@ -1079,7 +1187,8 @@ export class CharacterFigure {
         const hairColour = paintedFor(hairLook(this.recipe));
         const teethPicture = SKIN_PICTURES.find((candidate) => this.paintedTeeth.get(candidate) !== teethPictureKey(teeth, candidate));
         const hair = this.hairToPaint(hairColour);
-        const dyeing = this.clothToDye(this.recipe);
+        const dyeing = this.clothToDye(this.dressed ?? this.recipe);
+        const sewn = this.tailoredToPaint(this.recipe);
         // What the hair's locks and the beard are made of, each in its own colour.
         const tufts = [
           ...([...this.parts.values()].some((part) => part.hair) ? [{ paint: this.tufts, colour: hairColour, kind: 'paintTufts' as const }] : []),
@@ -1107,6 +1216,10 @@ export class CharacterFigure {
           }
           part.material.map = key ? part.dyed.texture : this.textures.get(part.item.material.texture!, true);
           part.dyed.key = key;
+        } else if (sewn) {
+          const { paint, picture: next, cloth, look: made } = sewn;
+          takePicture(paint.textures[next], this.painter.paintTailored(cloth, made, next));
+          paint.painted.set(next, tailoredPictureKey(made, next));
         } else if (hair) {
           const ready = await this.painter.prepareHair(hair.part.item);
           if (this.disposed) return;
@@ -1131,7 +1244,7 @@ export class CharacterFigure {
           for (const { part, picture: stale } of this.staleMarks(look)) this.paintMarks(look, part, stale);
         } else break;
         this.changed();
-        await new Promise((resolve) => { requestAnimationFrame(resolve); });
+        await nextFrame();
       }
     } finally {
       this.painting = false;
@@ -1222,6 +1335,19 @@ export class CharacterFigure {
       if (part.item.kind !== 'clothes' || !part.item.material.texture) continue;
       const key = clothKey(part.item.id, cloth);
       if ((part.dyed.key ?? '') !== key) return { part, key };
+    }
+    return null;
+  }
+
+  /** A picture of clothes made to measure that is not in the recipe's colours yet. */
+  private tailoredToPaint({ clothes }: CharacterRecipe): { paint: TailoredPaint; picture: SkinPicture; cloth: TailoredCloth; look: TailoredLook } | null {
+    for (const { item: { id, tailored } } of this.parts.values()) {
+      const [piece, paint] = [tailored && clothes[tailored.slot], this.tailored.get(id)];
+      // Until what it is to wear instead is made, what it has on stays as it is.
+      if (!tailored || !paint || piece?.garment !== tailored.garment) continue;
+      const { look } = piece;
+      const picture = SKIN_PICTURES.find((candidate) => paint.painted.get(candidate) !== tailoredPictureKey(look, candidate));
+      if (picture) return { paint, picture, cloth: tailored.cloth, look };
     }
     return null;
   }
@@ -1335,6 +1461,7 @@ export class CharacterFigure {
     }
     this.lifted.add(mesh);
     const part: FigurePart = { item, surface, ...roomFor(item), onFace: isOnFace(this.kit, item), material, mesh, fringe, hair, held, locks: null, grown: null, tinted: '', dyed: { texture: null, key: null } };
+    if (item.tailored) this.dressPart(part);
     if (hair) this.attempt(this.growLocks(part));
     return part;
   }
@@ -1401,9 +1528,9 @@ export class CharacterFigure {
   /** Leaves out the body under clothes, and what a stretched lobe is open to. */
   private coverBody(recipe: CharacterRecipe): void {
     const covering = [...this.parts.values()].map(({ item }) => item).filter((item) => item.hiddenRuns && !this.isAside(item));
-    const hiddenKey = [...covering.map(({ id }) => id), stretchKey(recipe.piercings)].join('|');
-    if (hiddenKey === this.hiddenKey) return;
-    this.hiddenKey = hiddenKey;
+    const stretched = stretchKey(recipe.piercings);
+    if (this.hidden && stretched === this.stretched && covering.length === this.covering.length && covering.every((item, at) => item === this.covering[at])) return;
+    this.stretched = stretched;
     const hidden = coveredBodyVertices(this.kit, covering);
     markOpened(this.kit, recipe.piercings, hidden);
     this.hidden = hidden;
@@ -1697,6 +1824,8 @@ export class CharacterFigure {
       texture.dispose();
       (texture.image as ImageBitmap | null)?.close();
     }
+    for (const paint of this.tailored.values()) disposeTailoredPaint(paint);
+    this.tailored.clear();
     this.textures.dispose();
     this.painter.dispose();
   }

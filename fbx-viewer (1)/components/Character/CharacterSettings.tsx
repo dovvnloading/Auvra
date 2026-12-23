@@ -3,7 +3,7 @@ import { SearchIcon } from '../UI/Icons';
 import { ColourField } from '../UI/ColourPicker';
 import { Section, TextInput } from '../UI/kit';
 import { DEFAULT_MACROS, ageInYears, ageSetting, isOneWay, type BodyMacros } from '../../utils/character/body';
-import type { CharacterKit, KitItemKind, KitItemSlot, KitSlider } from '../../utils/character/kit';
+import type { CharacterKit, KitItemKind, KitSlider } from '../../utils/character/kit';
 import { naturalHair } from '../../utils/character/hairDye';
 import { takesBeads } from '../../utils/character/hairBeads';
 import { hairLengths } from '../../utils/character/hairLength';
@@ -12,7 +12,7 @@ import { NATURAL_SWAY, wearing, type CharacterRecipe, type RecipeItemKey } from 
 import { EYE_COLOURS, irisColours } from '../../utils/character/skin';
 import { swingingHair } from '../../utils/character/softParts';
 import { ItemPicker, SettingGroup, SettingRow, type PickerChoice } from './controls';
-import { ClothColours } from './ClothSettings';
+import { ClothesSettings } from './ClothesSettings';
 import { BeadSettings } from './BeadSettings';
 import { FaceShapePicker, TakeSettings } from './FaceSettings';
 import { HairColour, HairLength } from './HairSettings';
@@ -110,9 +110,9 @@ export const CharacterSettings: React.FC<CharacterSettingsProps> = ({ kit, recip
   };
   const ancestryChanged = ANCESTRIES.some(({ key }) => Math.abs(shareOf(key) - 1 / 3) > 0.005);
 
-  const choices = (kind: KitItemKind, slot?: KitItemSlot, none = 'None'): PickerChoice[] => [
-    { id: null, label: none, picture: null },
-    ...kit.items.filter((item) => item.kind === kind && item.slot === slot).map((item) => ({ id: item.id, label: item.label, picture: item.thumbUrl })),
+  const choices = (kind: KitItemKind): PickerChoice[] => [
+    { id: null, label: 'None', picture: null },
+    ...kit.items.filter((item) => item.kind === kind).map((item) => ({ id: item.id, label: item.label, picture: item.thumbUrl })),
   ];
 
   const hairStyles = (coily: boolean): PickerChoice[] => kit.items
@@ -357,27 +357,5 @@ export const CharacterSettings: React.FC<CharacterSettingsProps> = ({ kit, recip
     );
   }
 
-  const outfits = choices('clothes', 'outfit');
-  const cutFor = (fits: 'female' | 'male') => outfits.filter((choice) => choice.id && kit.item(choice.id)?.fits === fits);
-  return (
-    <>
-      <Section title="Colours">
-        <ClothColours recipe={recipe} onChange={onChange} />
-      </Section>
-      <Section title="Outfit">
-        <ItemPicker label="Outfit" choices={outfits.slice(0, 1)} value={recipe.outfit} onChange={(id) => setItem('outfit', id)} captions />
-        <h4 className="mb-1 mt-2 text-2xs text-ink-3">Women&rsquo;s cut</h4>
-        <ItemPicker label="Women’s cut outfits" choices={cutFor('female')} value={recipe.outfit} onChange={(id) => setItem('outfit', id)} captions />
-        <h4 className="mb-1 mt-2 text-2xs text-ink-3">Men&rsquo;s cut</h4>
-        <ItemPicker label="Men’s cut outfits" choices={cutFor('male')} value={recipe.outfit} onChange={(id) => setItem('outfit', id)} captions />
-        <p className="mt-2 text-2xs leading-4 text-ink-3">Any outfit fits any body.</p>
-      </Section>
-      <Section title="Shoes">
-        <ItemPicker label="Shoes" choices={choices('clothes', 'shoes')} value={recipe.shoes} onChange={(id) => setItem('shoes', id)} captions />
-      </Section>
-      <Section title="Hat">
-        <ItemPicker label="Hat" choices={choices('clothes', 'hat')} value={recipe.hat} onChange={(id) => setItem('hat', id)} captions />
-      </Section>
-    </>
-  );
+  return <ClothesSettings kit={kit} recipe={recipe} onChange={onChange} />;
 };

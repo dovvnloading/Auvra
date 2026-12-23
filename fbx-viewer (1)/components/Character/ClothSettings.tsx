@@ -2,8 +2,7 @@ import React, { useRef, useState } from 'react';
 import { ColourField } from '../UI/ColourPicker';
 import { ChevronDownIcon, ResetIcon } from '../UI/Icons';
 import { IconButton, Popover } from '../UI/kit';
-import { CLOTH_PATTERNS, GARMENTS, PATTERN_SIZES, PLAIN_CLOTH, isUndyed, type ClothLook, type ClothPattern, type GarmentPart } from '../../utils/character/clothLook';
-import type { CharacterRecipe } from '../../utils/character/recipe';
+import { CLOTH_PATTERNS, PATTERN_SIZES, PLAIN_CLOTH, isUndyed, type ClothLook, type ClothPattern, type GarmentPart } from '../../utils/character/clothLook';
 import { SettingRow } from './controls';
 
 /** The colours and patterns of what a character wears, a row for each part of it. */
@@ -24,7 +23,10 @@ const sampleOf = (pattern: ClothPattern, ground: string, second: string): React.
   return { background: samples[pattern] };
 };
 
-const PatternPicker: React.FC<{ label: string; look: ClothLook; ground: string; onChange: (look: ClothLook) => void }> = ({ label, look, ground, onChange }) => {
+/** How a pattern is printed, whatever it is printed on. */
+type Printed = Pick<ClothLook, 'pattern' | 'second' | 'size'>;
+
+export const PatternPicker = <T extends Printed>({ label, look, ground, onChange }: { label: string; look: T; ground: string; onChange: (look: T) => void }) => {
   const anchor = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
   const chosen = CLOTH_PATTERNS.find(({ id }) => id === look.pattern)!;
@@ -89,7 +91,7 @@ const PatternPicker: React.FC<{ label: string; look: ClothLook; ground: string; 
   );
 };
 
-const ClothRow: React.FC<{ of: GarmentPart; look: ClothLook | undefined; onChange: (look: ClothLook | null) => void }> = ({ of: { label, colour, plainOnly }, look = PLAIN_CLOTH, onChange }) => {
+export const ClothRow: React.FC<{ of: GarmentPart; look: ClothLook | undefined; onChange: (look: ClothLook | null) => void }> = ({ of: { label, colour, plainOnly }, look = PLAIN_CLOTH, onChange }) => {
   const change = (next: ClothLook) => onChange(isUndyed(next) ? null : next);
   const ground = look.colour ?? colour;
   return (
@@ -98,28 +100,6 @@ const ClothRow: React.FC<{ of: GarmentPart; look: ClothLook | undefined; onChang
       <span className="min-w-0 flex-1 truncate text-2xs text-ink-2">{label}</span>
       {!isUndyed(look) && <IconButton label={`${label} as it came`} onClick={() => onChange(null)}><ResetIcon size={12} /></IconButton>}
       {!plainOnly && <PatternPicker label={label} look={look} ground={ground} onChange={change} />}
-    </div>
-  );
-};
-
-export const ClothColours: React.FC<{ recipe: CharacterRecipe; onChange: (recipe: CharacterRecipe) => void }> = ({ recipe, onChange }) => {
-  const parts = [recipe.outfit, recipe.hat, recipe.shoes].flatMap((id) => (id ? GARMENTS[id]?.parts ?? [] : []));
-  if (!parts.length) return <p className="text-2xs leading-4 text-ink-3">Nothing is worn yet: pick something below.</p>;
-  return (
-    <div className="space-y-1">
-      {parts.map((part) => (
-        <ClothRow
-          key={part.part}
-          of={part}
-          look={recipe.cloth[part.part]}
-          onChange={(look) => {
-            const cloth = { ...recipe.cloth };
-            if (look) cloth[part.part] = look;
-            else delete cloth[part.part];
-            onChange({ ...recipe, cloth });
-          }}
-        />
-      ))}
     </div>
   );
 };
