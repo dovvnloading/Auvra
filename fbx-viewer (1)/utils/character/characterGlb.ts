@@ -1,9 +1,9 @@
 import * as THREE from 'three';
 import { encodePng } from '../../texturing/png';
 import { writeGlb } from '../gltfContainer';
-import { BodyShaper, addExpression } from './body';
+import { BodyShaper, addExpression, isOnFace } from './body';
 import { SHADING_KEY, type ShadingModel } from '../../runtime/materials/shadingModel';
-import { faceMovementName } from './faceMovements';
+import { OWN_SHADE_KEY } from '../processing/ModelMaterials';
 import { SWING_KEY } from '../../runtime/swing';
 import { coveredBodyVertices, fitItem } from './fit';
 import { growBeard, placeBeard } from './beard';
@@ -22,6 +22,7 @@ import { movementClips, type MovementClip } from './movementClips';
 import { buildOf } from './movements';
 import { readRecipe, type CharacterRecipe } from './recipe';
 import { KIT_METRES, characterSkeleton } from './skeleton';
+import { FACE_SHAPES, SPEECH_SHAPES } from '../../runtime/face/faceNames';
 import { eyeLook, skinLook } from './skin';
 import { SkinPainter, type HairPicture } from './skinPainter';
 import { heldOf, softParts, swingRig } from './softParts';
@@ -34,8 +35,8 @@ import { drawnIn, insideLegs, movedBy } from './underClothes';
 
 /**
  * Writes a character as one rigged GLB: its body and everything it wears skinned to a 65-joint
- * humanoid skeleton named as most rigs name theirs, its face movements as morph targets named alike
- * on every mesh they move, and its pictures baked (its painted skin and eyes, hair in its colour). The
+ * humanoid skeleton named as most rigs name theirs, the shapes faces are driven by (runtime/face/faceNames.ts) as morph
+ * targets named alike on every mesh they move, and its pictures baked (its painted skin and eyes, hair in its colour). The
  * face is a mesh of its own, so it can have pictures as large as the rest of the body's, and so are the
  * locks grown on its hair. The model is in metres, standing on y = 0 and facing +Z, and carries its
  * recipe so the creator can open it again.
@@ -83,7 +84,9 @@ class Chunk {
   }
 
   /** A VEC3 accessor of `count` items, zero except at `indices`, which take `values` in turn. */
-  sparse(count: number, indices: Uint32Array, values: Float32Array, bounds: boolean): number {
+  sparse(count: number, at: readonly number[], values: Float32Array, bounds: boolean): number {
+    const wide = count > 65535;
+    const indices = wide ? Uint32Array.from(at) : Uint16Array.from(at);
     const extra: Record<string, unknown> = {};
     if (bounds) {
       const min = [0, 0, 0];
@@ -103,7 +106,7 @@ class Chunk {
       ...extra,
       sparse: {
         count: indices.length,
-        indices: { bufferView: this.view(new Uint8Array(indices.buffer, indices.byteOffset, indices.byteLength)), componentType: UNSIGNED_INT },
+        indices: { bufferView: this.view(new Uint8Array(indices.buffer, indices.byteOffset, indices.byteLength)), componentType: wide ? UNSIGNED_INT : UNSIGNED_SHORT },
         values: { bufferView: this.view(new Uint8Array(values.buffer, values.byteOffset, values.byteLength)) },
       },
     });
@@ -143,6 +146,9 @@ const boundsOf = (positions: Float32Array): { min: number[]; max: number[] } => 
   return { min, max };
 };
 
+/** The kit's points with a shape of the face made, and what that is called. */
+interface FaceMoved { name: string; body: Float32Array }
+
 /** A mesh to write: a kit surface, its vertices' places (kit decimetres) and skinning, and its face movements. */
 interface MeshSource {
   name: string;
@@ -166,16 +172,20 @@ interface MeshSource {
   normals?: Float32Array;
   /** Each vertex's tint, four bytes, or finer where one hair colour is many times as dark as another. */
   tints?: Uint8Array | Uint16Array;
-  /** The vertices' places with each face movement made, by morph name. */
-  moved: { name: string; positions: Float32Array }[];
+  /** The vertices' places on the kit's points moved by a shape of the face, for what goes with the face; and whether that is seen only from a little way off, as teeth are, so that the least of it is left out. */
+  moved?: (body: Float32Array) => Float32Array;
+  coarse?: boolean;
+  /** Its pictures have the shade it stands in. */
+  shaded?: boolean;
   material: number;
 }
 
-/** Below these a vertex is not moved by a face movement (metres, and normal length). */
-const STILL = 1e-6;
-const UNTURNED = 1e-4;
+/** Below these a vertex is not moved by a shape of the face (metres, and normal length): on skin, and on what is coarse. */
+const STILL = 2e-5;
+const UNTURNED = 0.004;
+const COARSE = [1.5e-4, 0.06] as const;
 
-const writeMesh = (chunk: Chunk, source: MeshSource, lift: number): Record<string, unknown> => {
+const writeMesh = (chunk: Chunk, source: MeshSource, lift: number, shapes: readonly FaceMoved[]): Record<string, unknown> => {
   const { surface, vertexCount } = source;
   // The triangles drawn, and the corners they use, numbered afresh.
   const cornerOf = new Int32Array(surface.corners.length).fill(-1);
@@ -237,10 +247,12 @@ const writeMesh = (chunk: Chunk, source: MeshSource, lift: number): Record<strin
     indices: chunk.accessor(count > 65535 ? Uint32Array.from(triangles) : new Uint16Array(triangles), count > 65535 ? UNSIGNED_INT : UNSIGNED_SHORT, 'SCALAR', ELEMENT_ARRAY_BUFFER),
     material: source.material,
   };
-  // Face movements: only the corners each moves are written.
+  // The face's shapes: only the corners each moves are written.
   const targets: Record<string, number>[] = [];
   const targetNames: string[] = [];
-  for (const { name, positions: moved } of source.moved) {
+  const [still, unturned] = source.coarse ? COARSE : [STILL, UNTURNED];
+  if (source.moved) for (const { name, body } of shapes) {
+    const moved = source.moved(body);
     // Normals given with a mesh stay as they are: how a face turns a beard's hairs is not worth its size.
     const movedNormals = source.normals ?? vertexNormals(surface, moved, vertexCount);
     if (source.eyes) domeEyeNormals(surface, moved, movedNormals);
@@ -253,22 +265,22 @@ const writeMesh = (chunk: Chunk, source: MeshSource, lift: number): Record<strin
       const dx = (moved[vertex] - source.positions[vertex]) * KIT_METRES;
       const dy = (moved[vertex + 1] - source.positions[vertex + 1]) * KIT_METRES;
       const dz = (moved[vertex + 2] - source.positions[vertex + 2]) * KIT_METRES;
-      if (Math.abs(dx) > STILL || Math.abs(dy) > STILL || Math.abs(dz) > STILL) {
+      if (Math.abs(dx) > still || Math.abs(dy) > still || Math.abs(dz) > still) {
         placeAt.push(at);
         placeBy.push(dx, dy, dz);
       }
       const nx = movedNormals[vertex] - normals[vertex];
       const ny = movedNormals[vertex + 1] - normals[vertex + 1];
       const nz = movedNormals[vertex + 2] - normals[vertex + 2];
-      if (Math.abs(nx) > UNTURNED || Math.abs(ny) > UNTURNED || Math.abs(nz) > UNTURNED) {
+      if (Math.abs(nx) > unturned || Math.abs(ny) > unturned || Math.abs(nz) > unturned) {
         turnAt.push(at);
         turnBy.push(nx, ny, nz);
       }
     });
     if (!placeAt.length) continue;
     targets.push({
-      POSITION: chunk.sparse(count, Uint32Array.from(placeAt), Float32Array.from(placeBy), true),
-      ...(turnAt.length ? { NORMAL: chunk.sparse(count, Uint32Array.from(turnAt), Float32Array.from(turnBy), false) } : {}),
+      POSITION: chunk.sparse(count, placeAt, Float32Array.from(placeBy), true),
+      ...(turnAt.length ? { NORMAL: chunk.sparse(count, turnAt, Float32Array.from(turnBy), false) } : {}),
     });
     targetNames.push(name);
   }
@@ -294,12 +306,11 @@ const writeClip = (chunk: Chunk, { name, times, turns, hips: moved, face }: Move
   };
   turns.forEach((keys, joint) => move(jointStart + joint, 'rotation', keys, 'VEC4', keys.length === 4));
   move(jointStart + hips, 'translation', moved.map((value, at) => value + hipsAt[at % 3]), 'VEC3');
-  const amounts = new Map([...face].map(([id, values]) => [faceMovementName(id), values]));
   meshes.forEach((mesh, node) => {
     const names = (mesh.extras as { targetNames?: string[] } | undefined)?.targetNames ?? [];
-    if (!names.some((target) => amounts.has(target))) return;
+    if (!names.some((target) => face.has(target))) return;
     const keys = new Float32Array(times.length * names.length);
-    names.forEach((target, at) => amounts.get(target)?.forEach((amount, key) => { keys[key * names.length + at] = amount; }));
+    names.forEach((target, at) => face.get(target)?.forEach((amount, key) => { keys[key * names.length + at] = amount; }));
     move(node, 'weights', keys, 'SCALAR');
   });
   return { name, samplers, channels };
@@ -315,6 +326,7 @@ interface GltfNode {
   translation?: number[];
   rotation?: number[];
   children?: number[];
+  extras?: Record<string, unknown>;
 }
 
 const toLinear = (value: number): number => (value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4);
@@ -437,7 +449,7 @@ export const buildCharacterGlb = async (kit: CharacterKit, recipe: CharacterReci
 
   const skeleton = characterSkeleton(kit, positions);
   const soft = softParts(kit, items.map((item, index) => ({ item, positions: fitted[index] })), positions, skeleton, recipe.sway);
-  const clips = movementClips(kit, positions, skeleton, buildOf(recipe.macros, skeleton, lowest), soft);
+  const clips = movementClips(kit, positions, skeleton, buildOf(recipe.macros, skeleton, lowest), soft, recipe.takes);
   const { joints } = skeleton;
   // The bones of what is loose come after the joints.
   const jointOfBone = [...skeleton.jointOfBone];
@@ -453,11 +465,11 @@ export const buildCharacterGlb = async (kit: CharacterKit, recipe: CharacterReci
   }));
   for (const joint of joints) joint.position = [joint.position[0], joint.position[1] + lift, joint.position[2]];
 
-  // Each face movement, made on the body and on what it carries along (lashes, brows, teeth, tongue).
-  const expressed = kit.expressions.map((expression) => {
-    const moved = new Float32Array(positions);
-    addExpression(kit, recipe.macros, positions, expression.id, 1, moved);
-    return { name: faceMovementName(expression.id), body: moved, items: items.map((item) => fitItem(item, moved, undefined, positions)) };
+  // Each shape of the face, made on the body, which takes along what is on it (lashes, brows, eyes, teeth, tongue).
+  const shapes = [...FACE_SHAPES, ...SPEECH_SHAPES].map(({ name }): FaceMoved => {
+    const body = new Float32Array(positions);
+    addExpression(kit, recipe.macros, positions, name, 1, body);
+    return { name, body };
   });
 
   const chunk = new Chunk();
@@ -537,7 +549,6 @@ export const buildCharacterGlb = async (kit: CharacterKit, recipe: CharacterReci
   const outfit = items.find(({ slot }) => slot === 'outfit');
   const drawn = drawnIn(kit, items, positions);
   const drawnBody = movedBy(positions, drawn);
-  const drawnMoves = expressed.map(({ name, body }) => ({ name, positions: movedBy(body, drawn) }));
   const meshSources: MeshSource[] = SKIN_PARTS.map((part, material) => ({
     name: SKIN_NAMES[part],
     surface: kit.body,
@@ -548,7 +559,8 @@ export const buildCharacterGlb = async (kit: CharacterKit, recipe: CharacterReci
     hidden,
     only: (at) => isFaceTriangle(bodyUvs, bodyTriangles[at], bodyTriangles[at + 1], bodyTriangles[at + 2]) === (part === 'face'),
     window: SKIN_WINDOWS[part],
-    moved: drawnMoves,
+    // A jaw takes the top of the neck along, which is the body's.
+    moved: (body) => movedBy(body, drawn),
     material,
   }));
 
@@ -556,7 +568,7 @@ export const buildCharacterGlb = async (kit: CharacterKit, recipe: CharacterReci
   /** Adds a mesh of locks and what it is made of. */
   const addLocks = (
     { name, label, roughness, shine, dyed, pictures }: { name: string; label: string; roughness: number; shine?: number; dyed: HairLook; pictures: { colour: number; normal: number } },
-    locks: GrownLocks, placed: PlacedLocks, held: { bones: Uint8Array; weights: Float32Array }, moved: MeshSource['moved'],
+    locks: GrownLocks, placed: PlacedLocks, held: { bones: Uint8Array; weights: Float32Array }, moved?: MeshSource['moved'],
   ): void => {
     materials.push({
       name: label,
@@ -578,7 +590,7 @@ export const buildCharacterGlb = async (kit: CharacterKit, recipe: CharacterReci
       hidden: null,
       tangents: true,
       tints: hairTints(locks.strands, locks.tints, dyed),
-      moved,
+      ...(moved ? { moved } : {}),
       material: materials.length - 1,
     });
   };
@@ -593,8 +605,9 @@ export const buildCharacterGlb = async (kit: CharacterKit, recipe: CharacterReci
     addLocks(
       { name: 'Beard', label: beardStyle.label, roughness: BEARD_ROUGHNESS, dyed: beard, shine: BEARD_SPECULAR, pictures: whiskers },
       grown, placedOn(positions), lockSkinWeights(grown, kit.body, kit.weightBones, bodyWeights),
-      expressed.map(({ name, body }) => ({ name, positions: placedOn(body).positions })),
+      (body) => placedOn(body).positions,
     );
+    meshSources[meshSources.length - 1].coarse = true;
   }
 
   for (const [index, item] of items.entries()) {
@@ -668,7 +681,8 @@ export const buildCharacterGlb = async (kit: CharacterKit, recipe: CharacterReci
       ...(item.grown ? { normals: item.grown.normals } : {}),
       ...(tints ? { tints } : {}),
       tangents: Boolean(look.strands),
-      moved: expressed.map(({ name, items: movedItems }) => ({ name, positions: movedItems[index] })),
+      ...(isOnFace(kit, item) ? { moved: (body: Float32Array) => fitItem(item, body, undefined, positions), coarse: item.kind === 'teeth' } : {}),
+      shaded: item.kind === 'teeth',
       material: materials.length - 1,
     });
 
@@ -679,12 +693,12 @@ export const buildCharacterGlb = async (kit: CharacterKit, recipe: CharacterReci
     placeHairLocks(locks, item.surface, fitted[index], vertexNormals(item.surface, fitted[index], item.vertexCount), placed);
     addLocks(
       { name: 'Hair locks', label: `${item.label} locks`, roughness: roughnessOf(item), dyed: hair, pictures: tufts },
-      locks, placed, lockSkinWeights(locks, item.surface, bones, weights), [],
+      locks, placed, lockSkinWeights(locks, item.surface, bones, weights),
     );
   }
 
-  const meshes = meshSources.map((source) => writeMesh(chunk, source, lift));
-  const nodes: GltfNode[] = meshSources.map((source, index) => ({ name: source.name, mesh: index, skin: 0 }));
+  const meshes = meshSources.map((source) => writeMesh(chunk, source, lift, shapes));
+  const nodes: GltfNode[] = meshSources.map((source, index) => ({ name: source.name, mesh: index, skin: 0, ...(source.shaded ? { extras: { [OWN_SHADE_KEY]: true } } : {}) }));
   const jointStart = nodes.length;
   const worldTurns = joints.map((joint) => new THREE.Quaternion(...joint.rotation));
   const worldPlaces = joints.map((joint) => new THREE.Vector3(...joint.position));

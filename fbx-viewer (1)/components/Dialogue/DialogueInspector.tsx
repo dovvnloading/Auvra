@@ -12,7 +12,7 @@ const plural = (count: number, word: string) => `${count} ${word}${count === 1 ?
  * and the button that opens its editor. Saving the editor commits the whole conversation as one edit.
  */
 export const DialogueInspector: React.FC<ComponentInspectorProps> = ({ object, component, onChangeProps }) => {
-    const { activeLevelBlueprint } = useScene();
+    const { activeLevelBlueprint, audioAssets } = useScene();
     const [editing, setEditing] = useState(false);
     const dialogue = useMemo(() => normalizeDialogue(component.props.dialogue), [component.props.dialogue]);
     const problems = useMemo(() => dialogueProblems(dialogue), [dialogue]);
@@ -41,6 +41,7 @@ export const DialogueInspector: React.FC<ComponentInspectorProps> = ({ object, c
                 <DialogueEditorModal
                     dialogue={dialogue}
                     variableNames={variableNames}
+                    voices={audioAssets}
                     subtitle={object.name || object.type}
                     onSave={(next) => onChangeProps({ dialogue: next })}
                     onClose={() => setEditing(false)}

@@ -18,6 +18,7 @@ import { JOINT_COMPONENTS } from './jointComponents';
 import { NAVIGATION_COMPONENTS } from './navigationComponents';
 import { LIGHTING_COMPONENTS } from './lightingComponents';
 import { NET_SYNC_COMPONENT } from './netSyncComponent';
+import { FACE_COMPONENT } from './faceComponent';
 import { LOD_COMPONENTS } from './lodComponents';
 import { LEVEL_STREAMING_COMPONENT } from './levelStreamingComponent';
 import { WORLD_GRID_COMPONENT } from './worldGridComponent';
@@ -40,7 +41,7 @@ export const COMPONENT_GROUPS: readonly { label: string; definitions: readonly C
     { label: 'World', definitions: [...NAVIGATION_COMPONENTS, ...SPLINE_COMPONENTS, SCATTER_COMPONENT, WATER_COMPONENT, ...LOD_COMPONENTS, LEVEL_STREAMING_COMPONENT, WORLD_GRID_COMPONENT] },
     { label: 'Rendering and effects', definitions: [PARTICLES_COMPONENT, DECAL_COMPONENT, POST_PROCESS_COMPONENT, REFLECTION_PROBE_COMPONENT, ...LIGHTING_COMPONENTS] },
     { label: 'Audio', definitions: [...AUDIO_COMPONENTS, ...AUDIO_ZONE_COMPONENTS] },
-    { label: 'Animation', definitions: [ANIMATION_COMPONENT, ...IK_COMPONENTS, PROCEDURAL_RIG_COMPONENT, TIMELINE_COMPONENT] },
+    { label: 'Animation', definitions: [ANIMATION_COMPONENT, FACE_COMPONENT, ...IK_COMPONENTS, PROCEDURAL_RIG_COMPONENT, TIMELINE_COMPONENT] },
     { label: 'Gameplay', definitions: [SCRIPT_COMPONENT, NET_SYNC_COMPONENT, DIALOGUE_COMPONENT, PICKUP_COMPONENT, ABILITIES_COMPONENT] },
 ];
 

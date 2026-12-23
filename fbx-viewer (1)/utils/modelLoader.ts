@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { LoadedModelData } from '../types';
-import { splitAlphaCards } from './processing/ModelMaterials';
+import { setModelShadows, splitAlphaCards } from './processing/ModelMaterials';
 import { compressModelTextures } from './textureCompression/compressTextures';
 import { withGltfDecoders } from './gltfDecoders';
 import { decodeDataUri, GLB_JSON_CHUNK, GLB_MAGIC, parseGltfJson, readGlb, type GltfDocument, type GltfResource } from './gltfContainer';
@@ -491,12 +491,7 @@ const prepareImportedModel = (object: THREE.Object3D): void => {
   // glTF UVs start top-left, so override textures for this model load with flipY off.
   object.userData[UV_ORIGIN_TOP_LEFT_KEY] = true;
   takeModelConventions(object, object.animations);
-  object.traverse((child) => {
-    if ((child as THREE.Mesh).isMesh) {
-      child.castShadow = true;
-      child.receiveShadow = true;
-    }
-  });
+  setModelShadows(object, true, true);
   restoreShadingModels(object);
 };
 

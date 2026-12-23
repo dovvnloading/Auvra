@@ -22,6 +22,7 @@ const fakeServices = (objects: WorldObjectTransform[] = []) => {
   const services = {
     spawnPrefab: vi.fn((prefabId: string) => [`${prefabId}-root`, `${prefabId}-child`]),
     playSound: vi.fn(),
+    say: vi.fn(),
     getObject: vi.fn((id: string) => world.get(id) ?? null),
     setObjectTransform: vi.fn(),
     applyImpulse: vi.fn(),
@@ -159,6 +160,14 @@ describe('level blueprint world nodes', () => {
     const badBus = harness('PlaySound', { Sound: 'boom', Bus: 'loud' });
     badBus.run();
     expect(badBus.services.playSound).toHaveBeenCalledWith('boom', undefined);
+    const said = harness('Say', { Actor: 'crate', Voice: 'hello', Text: 'Hello.' });
+    said.run();
+    expect(said.services.say).toHaveBeenCalledWith('crate', 'hello', 'Hello.');
+    const nobody = harness('Say', { Text: 'Hello.' });
+    nobody.run();
+    expect(nobody.services.say).not.toHaveBeenCalled();
+    expect([said.pins(), nobody.pins()]).toEqual([['Out'], ['Out']]);
+
     const silent = harness('PlaySound');
     silent.run();
     expect(silent.services.playSound).not.toHaveBeenCalled();

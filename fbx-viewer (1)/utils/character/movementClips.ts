@@ -1,9 +1,10 @@
 import { Quaternion, Vector3 } from 'three';
 import type { CharacterKit } from './kit';
-import { MOVEMENTS, type Build } from './movements';
+import { MOVEMENTS, type Build, type Movement } from './movements';
 import { bendBones } from './pose';
 import { KIT_METRES, type CharacterSkeleton } from './skeleton';
 import { MOST_SOFT_BONES, SoftSwing, type SoftParts } from './softParts';
+import { TAKE_RATE, movementOfTake, type Take } from './takes';
 
 /** A character's movements as clips its saved model carries: its joints as they are at even moments of each, the last the same as the first. */
 export interface MovementClip {
@@ -18,7 +19,7 @@ export interface MovementClip {
   turns: Float32Array[];
   /** The hips' place at each key, in metres, from where they are standing as made. */
   hips: Float32Array;
-  /** The amount of each face movement at each key, by the kit's name for it; only those the clip uses. */
+  /** The amount of each shape of the face at each key, by its name in the model; only those the clip uses. */
   face: Map<string, Float32Array>;
 }
 
@@ -38,9 +39,19 @@ const COMES_ROUND = 0.35;
 /** Turns nearer each other than this, by their quaternions' numbers, are the same. */
 const SAME = 1e-5;
 
-/** The clips of a character shaped to `positions` (kit vertex places, standing), whose joints stand as `skeleton` has them, with what is loose on it. */
-export const movementClips = (kit: CharacterKit, positions: Float32Array, skeleton: CharacterSkeleton, build: Build, soft: SoftParts | null = null): MovementClip[] => MOVEMENTS.map((movement) => {
-  const { name, rate } = CLIPS[movement.id];
+/** Every movement a character has, by what its clip is called, how many keys that has a second, and whether it goes round or is done once; no two are called the same. */
+const clipsWith = (takes: readonly Take[]): { movement: Movement; name: string; rate: number; once: boolean }[] => {
+  const clips = MOVEMENTS.map((movement) => ({ movement, ...CLIPS[movement.id], once: false }));
+  for (const take of takes) {
+    let name = take.name;
+    for (let count = 2; clips.some((clip) => clip.name === name); count += 1) name = `${take.name} ${count}`;
+    clips.push({ movement: movementOfTake(take), name, rate: TAKE_RATE, once: true });
+  }
+  return clips;
+};
+
+/** The clips of a character shaped to `positions` (kit vertex places, standing), whose joints stand as `skeleton` has them, with what is loose on it, and what its face was recorded doing. */
+export const movementClips = (kit: CharacterKit, positions: Float32Array, skeleton: CharacterSkeleton, build: Build, soft: SoftParts | null = null, takes: readonly Take[] = []): MovementClip[] => clipsWith(takes).map(({ movement, name, rate, once }) => {
   const seconds = movement.seconds(build);
   const count = Math.max(2, Math.round(seconds * rate));
   const { joints } = skeleton;
@@ -57,7 +68,7 @@ export const movementClips = (kit: CharacterKit, positions: Float32Array, skelet
   const hips = new Float32Array((count + 1) * 3);
   const face = new Map<string, Float32Array>();
   for (let key = 0; key <= count; key += 1) {
-    const moment = movement.at(build, (key % count) / count);
+    const moment = movement.at(build, (once ? key : key % count) / count);
     const bent = bendBones(kit, positions, [[moment.pose, 1]], skeleton)!;
     const held = bent.jointTurns.map((turn, joint) => turn.clone().multiply(standing[joint]));
     joints.forEach(({ parent }, joint) => {

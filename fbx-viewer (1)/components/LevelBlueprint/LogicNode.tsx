@@ -95,6 +95,7 @@ const NODE_STYLES: Record<string, { border: string, bg: string, icon: React.Reac
     'MakeNoise': { border: 'border-amber-800', bg: 'bg-amber-950/70', icon: <MegaphoneIcon size={14} className="text-amber-400" /> },
     'Raycast': { border: 'border-sky-800', bg: 'bg-sky-950/80', icon: <CrosshairIcon size={14} className="text-sky-400" /> },
     'PlaySound': { border: 'border-amber-800', bg: 'bg-amber-950/70', icon: <VolumeIcon size={14} className="text-amber-400" /> },
+    'Say': { border: 'border-amber-800', bg: 'bg-amber-950/70', icon: <ChatIcon size={14} className="text-amber-400" /> },
     'PlayPlayerAnimation': { border: 'border-fuchsia-800', bg: 'bg-fuchsia-950/70', icon: <FilmIcon size={14} className="text-fuchsia-400" /> },
     'SetMorphTarget': { border: 'border-fuchsia-800', bg: 'bg-fuchsia-950/70', icon: <FaceIcon size={14} className="text-fuchsia-400" /> },
     'SetMaterialNumber': { border: 'border-teal-800', bg: 'bg-teal-950/70', icon: <PaletteIcon size={14} className="text-teal-400" /> },

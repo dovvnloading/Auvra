@@ -30,6 +30,7 @@ export type WorldNodeType =
     | 'GetActorTransform'
     | 'SetActorTransform'
     | 'PlaySound'
+    | 'Say'
     | 'MakeNoise'
     | 'ApplyImpulse'
     | 'Raycast'
@@ -152,6 +153,8 @@ export interface WorldNodeServices {
     /** Instantiates a prefab in the session; returns the new object ids, root first. */
     spawnPrefab(prefabId: string, position: Vec3): string[];
     playSound(audioId: string, bus?: AudioBus): void;
+    /** Has an actor say something, a recording or a line only its lips say. Absent: nobody does. */
+    say?(objectId: string, voice: string, text: string): void;
     /** Makes a noise enemies within `radius` hear and come to look at. Absent: nobody hears it. */
     makeNoise?(position: Vec3, radius: number): void;
     getObject(id: string): WorldObjectTransform | null | undefined;
@@ -312,6 +315,14 @@ export const WORLD_NODE_DEFINITIONS: readonly WorldNodeDefinition[] = [
         inputs: [exec('Exec', 'Input'), input('Sound', 'String'), input('Bus', 'String')],
         outputs: [exec('Out', 'Output')],
         data: { default_Sound: '', default_Bus: 'sfx' },
+    },
+    {
+        type: 'Say',
+        title: 'Say',
+        description: "Has an actor say something, instead of what it was saying: Voice, an audio asset, is heard from where it is, and the mouth of its Face component moves with it. Without one, its mouth says Text silently.",
+        inputs: [exec('Exec', 'Input'), input('Actor', 'Object'), input('Voice', 'String'), input('Text', 'String')],
+        outputs: [exec('Out', 'Output')],
+        data: { default_Actor: '', default_Voice: '', default_Text: '' },
     },
     {
         type: 'MakeNoise',
@@ -933,6 +944,13 @@ const runPlaySound: WorldNodeExecutor = (_node, ctx) => {
     finish(ctx);
 };
 
+const runSay: WorldNodeExecutor = (_node, ctx) => {
+    const id = toActorId(ctx.evaluate('Actor'));
+    const [voice, text] = [toText(ctx.evaluate('Voice')), toText(ctx.evaluate('Text'))];
+    if (id && (voice || text)) ctx.services.say?.(id, voice, text);
+    finish(ctx);
+};
+
 const runMakeNoise: WorldNodeExecutor = (_node, ctx) => {
     const radius = toNumber(ctx.evaluate('Radius'), 0);
     if (radius > 0) ctx.services.makeNoise?.(readVector(ctx, 'Position', [0, 0, 0]), radius);
@@ -1304,6 +1322,7 @@ const executors = {
     GetActorTransform: runGetActorTransform,
     SetActorTransform: runSetActorTransform,
     PlaySound: runPlaySound,
+    Say: runSay,
     MakeNoise: runMakeNoise,
     ApplyImpulse: runApplyImpulse,
     Raycast: runRaycast,

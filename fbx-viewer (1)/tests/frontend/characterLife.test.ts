@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { gunzipSync } from 'node:zlib';
 import { beforeAll, describe, expect, it } from 'vitest';
+import { FACE_SHAPES } from '../../runtime/face/faceNames';
 import { AGE_ENDS, AGE_FORMS, AGE_PIECES } from '../../utils/character/ageLines';
 import { DEFAULT_MACROS, addExpression } from '../../utils/character/body';
 import { EXPRESSIONS } from '../../utils/character/expressions';
@@ -36,7 +37,7 @@ const cheeks = (): { inside: number; outside: number }[] => {
 
 describe('expressions', () => {
   it('names only face movements the kit has', () => {
-    const known = new Set(kit.expressions.map(({ id }) => id));
+    const known = new Set([...kit.expressions.map(({ id }) => id), ...FACE_SHAPES.map(({ name }) => name)]);
     for (const { moves } of EXPRESSIONS) for (const id of Object.keys(moves)) expect(known).toContain(id);
   });
 
