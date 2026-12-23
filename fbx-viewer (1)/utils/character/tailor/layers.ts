@@ -253,11 +253,13 @@ export const tucked = (kit: TailorsKit, positions: Float32Array, item: KitItem, 
       const anchor = item.anchorVertices[at];
       if (!hood && anchor < kit.bodyVertexCount && skin[anchor * 3] * way[0] + skin[anchor * 3 + 1] * way[1] + skin[anchor * 3 + 2] * way[2] < 0) return 0;
       const gap = near.reduce((sum, value, axis) => sum + (value - places[at + axis]) * way[axis], 0) / length;
-      if (gap >= UNDER) return depth;
+      // Cloth that swings hides nothing: it may be blown aside.
+      const hides = !outer.loosely?.ends[of[triangle * 3]];
+      if (gap >= UNDER) return hides ? depth : 0;
       const through = isGlove ? Math.min(1, Math.max(0, 2 + (2 * gap) / OUT_OF_SLEEVE)) : 1;
       const share = (hood ? 1 : Math.min(1, depth / 0.12)) * through;
       for (let axis = 0; axis < 3; axis += 1) places[at + axis] -= (way[axis] / length) * (UNDER - gap) * share;
-      return through < 1 ? 0 : depth;
+      return through < 1 || !hides ? 0 : depth;
     };
     for (let vertex = 0; vertex < item.vertexCount; vertex += 1) {
       const hood = onHood[vertex] === 1;

@@ -22,6 +22,8 @@ export interface Sheet {
   gone?: (column: number, row: number) => boolean;
   /** What an edge between two of its vertices is called; `up` if it runs from row to row. */
   rim?: (column: number, row: number, up: boolean) => EdgeName;
+  /** It hangs free: how far below where it comes free a vertex is, or less than 0 above that. */
+  free?: (column: number, row: number) => number;
   /** Each vertex on the kit's own body, and where to look for the skin it hangs from if not there. */
   places: ArrayLike<number>;
   hangsFrom?: ArrayLike<number>;
@@ -74,8 +76,15 @@ export const cutSheets = (kit: TailorsKit, sheets: readonly Sheet[]): CutCloth =
   }
   const named = new Map<EdgeName | SeamName, number[]>();
   for (const [edge, name] of [...rims, ...sewn]) named.set(name, [...(named.get(name) ?? []), edge]);
+  const ends = new Map<number, { end: number; down: number }>();
+  const loose = sheets.filter(({ free }) => free);
+  for (let vertex = 0; vertex < mesh.count; vertex += 1) {
+    const { sheet, column, row } = placeIn(vertex);
+    const down = sheet.free?.(column, row) ?? 0;
+    if (down > 0) ends.set(vertex, { end: loose.indexOf(sheet) + 1, down });
+  }
   return {
-    mesh, rims, sewn, pieces, hanging: new Map(), exact: true,
+    mesh, rims, sewn, pieces, hanging: new Map(), ends, exact: true,
     spots: Array.from({ length: mesh.count }, (_, vertex) => {
       const own = onBody(joints, [mesh.places[vertex * 3], mesh.places[vertex * 3 + 1], mesh.places[vertex * 3 + 2]], mesh.mix(arm, vertex));
       const { sheet, column, row } = placeIn(vertex);

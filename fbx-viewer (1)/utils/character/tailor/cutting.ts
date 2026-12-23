@@ -91,6 +91,15 @@ export const onBody = (joints: Joints, [x, y, z]: Vector, armShare: number): OnB
   return { x: across, y, z, right, arm, down, sleeve, front, under, inside: joints.hip[0] + (joints.knee[0] - joints.hip[0]) * smooth(-y, 0.5, 3.7) - across };
 };
 
+/** Vertices in even rows and columns, row by row from the top. */
+export interface Net {
+  columns: number;
+  rows: number;
+  /** Its last column is beside its first. */
+  round: boolean;
+  points: readonly number[];
+}
+
 /** Cloth as it is cut out: laid on the kit's own body, its triangles even. */
 export interface CutCloth {
   mesh: ClothMesh;
@@ -105,6 +114,10 @@ export interface CutCloth {
   away: ReadonlyMap<EdgeName | SeamName, Float32Array>;
   /** The vertices that hang free of the body. */
   hanging: ReadonlyMap<number, Hanging>;
+  /** The net those make with the edge they hang from, if they go about the legs. */
+  net?: Net;
+  /** Those of ends that hang down the chest: which end, from 1 on, and how far below where that comes free. */
+  ends?: ReadonlyMap<number, { end: number; down: number }>;
   /** About where a vertex of a triangle goes on its flat piece, if that is known: across and down. */
   laid?: (vertex: number, triangle: number) => readonly [number, number];
   /** That is just where it goes. */
@@ -216,8 +229,8 @@ export const cutOut = (kit: TailorsKit, { edges, fine, halves, aside = 0, freeTo
     rims.set(edge, edges[off.indexOf(Math.min(...off))].name);
   }
   const { pieces, sewn } = sewnOf(mesh, spots, Boolean(halves));
-  const hanging = freeTo === undefined ? new Map<number, Hanging>() : hangFree(kit, { mesh, spots, pieces, sewn, rims }, freeTo, fine);
+  const free = freeTo === undefined ? null : hangFree(kit, { mesh, spots, pieces, sewn, rims }, freeTo, fine);
   const named = new Map<EdgeName | SeamName, number[]>();
   for (const [edge, name] of [...rims, ...sewn]) named.set(name, [...(named.get(name) ?? []), edge]);
-  return { mesh, spots, rims, sewn, pieces, hanging, away: new Map([...named].map(([name, held]) => [name, farFrom(mesh, held, mesh.places, mesh.count)] as const)) };
+  return { mesh, spots, rims, sewn, pieces, hanging: free?.hanging ?? new Map(), ...(free ? { net: free.net } : {}), away: new Map([...named].map(([name, held]) => [name, farFrom(mesh, held, mesh.places, mesh.count)] as const)) };
 };

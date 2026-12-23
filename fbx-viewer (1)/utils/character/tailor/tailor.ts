@@ -1,4 +1,5 @@
 import type { KitItem } from '../kit';
+import type { FreeNet, LooseCloth } from '../looseCloth';
 import { bodyMapOf } from './bodyMap';
 import { ClothMesh } from './clothMesh';
 import { cutOut, farFrom, onBody, type CutCloth, type EdgeName, type Pattern, type PieceName, type SeamName } from './cutting';
@@ -6,6 +7,7 @@ import { putOn, type Sits } from './fitting';
 import type { Solid, TailorsKit } from './layers';
 import { layFlat, type FlatCloth } from './pieces';
 import { sew, trimsOn, type Finish, type Trim } from './sewing';
+import { FREE_FROM } from './skirts';
 import { cutStrip, placeStrip, type Strip, type StripId } from './strips';
 import type { TailoredCloth } from './tailored';
 
@@ -46,8 +48,9 @@ export interface Cut {
   hides: number[];
 }
 
-/** How far the cloth is folded in at an edge, in decimetres. */
+/** How far the cloth is folded in at an edge, in decimetres: less where it hangs free, or it would come through its own folds. */
 const TURNED_IN = 0.12;
+const TURNED_IN_FREE = 0.05;
 
 export const cutGarment = (kit: TailorsKit, making: Making): Cut => {
   const own = making.pattern.own?.(kit);
@@ -100,8 +103,30 @@ const unitOf = ([x, y, z]: Triple): Triple => {
   return [x / length, y / length, z / length];
 };
 
+/** Cloth that hangs free no farther down than this, as below the hem of a shirt, goes with the body as it is. */
+const LEAST_FREE = 1;
+
+/** How a garment's cloth falls. */
+export type Falls = Pick<LooseCloth, 'bends'> & Pick<FreeNet, 'feel'>;
+
+/** What of a garment hangs free, for add-on vertices that go with vertices of its mesh. */
+const freeOf = ({ mesh, hanging, net, ends }: CutCloth, on: readonly number[], { bends, feel }: Falls): LooseCloth | null => {
+  if (!hanging.size && !ends?.size) return null;
+  const free = {
+    ends: Uint8Array.from(on, (vertex) => (hanging.has(vertex) ? 1 : ends?.get(vertex)?.end ?? 0)),
+    down: Float32Array.from(on, (vertex) => (hanging.has(vertex) ? FREE_FROM - hanging.get(vertex)!.y : ends?.get(vertex)?.down ?? 0)),
+    bends,
+  };
+  if (!net || Math.max(...free.down) < LEAST_FREE) return { ...free, net: null };
+  const { columns, rows, round, points } = net;
+  const place = new Int32Array(mesh.count).fill(-1);
+  points.forEach((vertex, point) => { if (point >= columns) place[vertex] = point; });
+  const at = Float32Array.from(on.flatMap((vertex) => (place[vertex] < 0 ? [-1, -1] : [place[vertex] % columns, Math.floor(place[vertex] / columns)])));
+  return { ...free, net: { columns, rows, round, points: Uint32Array.from(points), at, feel } };
+};
+
 /** Puts a cut garment on a body, as an add-on that hangs from that body's skin. `over` is the body as large as it is with what is worn under the garment, and `shoes` those it wears. */
-export const wear = ({ making, cut, puts, flat, strip, hides }: Cut, positions: Float32Array, name: Pick<KitItem, 'id' | 'label' | 'slot'>, over: Float32Array = positions, shoes: readonly Solid[] = []): KitItem => {
+export const wear = ({ making, cut, puts, flat, strip, hides }: Cut, positions: Float32Array, name: Pick<KitItem, 'id' | 'label' | 'slot'>, over: Float32Array = positions, shoes: readonly Solid[] = [], falls: Falls | null = null): KitItem => {
   const { mesh, rims } = cut;
   const at = puts(over, shoes);
   const { count, triangles } = mesh;
@@ -153,13 +178,14 @@ export const wear = ({ making, cut, puts, flat, strip, hides }: Cut, positions: 
       for (let axis = 0; axis < 3; axis += 1) way[axis] += toward[axis];
     }
   }
+  const turnedIn = (vertex: number): number => (cut.hanging.has(vertex) ? TURNED_IN_FREE : TURNED_IN);
   const folded = new Map<number, [number, number]>();
   for (const [vertex, way] of byVertex) {
     const inward = unitOf(way);
     const facing = unitOf([normals[vertex * 3], normals[vertex * 3 + 1], normals[vertex * 3 + 2]]);
     const thick = Math.max(0.012, making.thick);
     const rows = [0.15, 1].map((share, row) => {
-      for (let axis = 0; axis < 3; axis += 1) places.push(at[vertex * 3 + axis] - facing[axis] * thick * (row ? 1.5 : 1) + inward[axis] * TURNED_IN * share);
+      for (let axis = 0; axis < 3; axis += 1) places.push(at[vertex * 3 + axis] - facing[axis] * thick * (row ? 1.5 : 1) + inward[axis] * turnedIn(vertex) * share);
       on.push(vertex);
       return on.length - 1;
     });
@@ -170,7 +196,7 @@ export const wear = ({ making, cut, puts, flat, strip, hides }: Cut, positions: 
     const length = Math.hypot(...way) || 1;
     const rows = folded.get(flat.corners[corner])!.map((vertex, row) => {
       corners.push(vertex);
-      const by = ((row ? TURNED_IN : 0.01) / flat.side) / length;
+      const by = ((row ? turnedIn(on[vertex]) : 0.01) / flat.side) / length;
       uvs.push(flat.uvs[corner * 2] + way[0] * by, flat.uvs[corner * 2 + 1] + way[1] * by);
       return corners.length - 1;
     });
@@ -214,10 +240,11 @@ export const wear = ({ making, cut, puts, flat, strip, hides }: Cut, positions: 
       anchorOffsets[own * 3 + axis] = places[own * 3 + axis] - skin;
     }
   });
+  const free = falls && freeOf(cut, on, falls);
   const standsOff: KitItem['standsOff'] = making.round === 'over' ? [0, making.band ?? 0] : strip ? [seamed, vertexCount] : undefined;
   return {
     ...name, kind: 'clothes', depth: 0, vertexCount, anchorVertices, anchorWeights, anchorOffsets, scales: [null, null, null],
     surface: { corners: Uint16Array.from(corners), uvs: Float32Array.from(uvs), triangles: Uint16Array.from(faces) },
-    covers: { outside, collar, hooded: making.strip === 'hood', round: making.round ?? null, band: making.band ?? 0 }, ...(standsOff ? { standsOff } : {}), hiddenRuns: hides.length ? runsOf(hides) : null, offSkin: null, underCloth: null, thumbUrl: null, material: { mode: 'opaque', doubleSided: true } as KitItem['material'],
+    covers: { outside, collar, hooded: making.strip === 'hood', round: making.round ?? null, band: making.band ?? 0 }, ...(standsOff ? { standsOff } : {}), ...(free ? { loosely: free } : {}), hiddenRuns: hides.length ? runsOf(hides) : null, offSkin: null, underCloth: null, thumbUrl: null, material: { mode: 'opaque', doubleSided: true } as KitItem['material'],
   };
 };
