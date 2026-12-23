@@ -896,6 +896,14 @@ void main() {
   result = vec4(clamp((sum / total - 0.5) * vec3(18.0, 11.0, 5.0) + 0.5, 0.0, 1.0), 1.0);
 }`;
 
+/** How many hairs are grey, and what the others' colour is times. */
+export const GREY_AMONG = /* glsl */ `uniform float grey;
+uniform vec3 among;
+vec3 greyOr(float chance) { return mix(vec3(1.0), among, step(grey, chance)); }
+/** All of them taken together: what lies between hairs has to be of that, as it is seen with them from farther off. */
+vec3 greyOnTheWhole() { return mix(among, vec3(1.0), grey); }
+`;
+
 const HAIR_INPUTS = /* glsl */ `
 in vec2 vUv;
 uniform sampler2D shade;
@@ -907,7 +915,7 @@ out vec4 result;
 /** Hair's colour. */
 export const HAIR_COLOUR_FRAGMENT = /* glsl */ `${HEAD}${HAIR_INPUTS}${TOOLS}
 uniform vec3 colour;
-/** What the stored light and shade averages. */
+${GREY_AMONG}/** What the stored light and shade averages. */
 uniform float mean;
 void main() {
   vec3 fine = texture(strands, vUv).rgb;
@@ -915,6 +923,7 @@ void main() {
   vec3 painted = colour * light * mix(0.5, 1.5, fine.r) * mix(0.84, 1.16, fine.g);
   // No head of hair is one colour: some locks are lighter and warmer.
   painted *= mix(vec3(0.93, 0.92, 0.93), vec3(1.1, 1.05, 1.0), fine.b);
+  if (grey > 0.0) painted *= mix(among, vec3(1.0), smoothstep(-0.1, 0.1, 0.55 * fine.r + 0.45 * fine.g - mix(0.92, 0.08, grey)));
   result = vec4(toSrgb(painted), 1.0);
 }`;
 
@@ -953,7 +962,7 @@ void main() {
 export const TUFTS_FRAGMENT = /* glsl */ `${HEAD}
 in vec2 vUv;
 uniform vec3 colour;
-uniform float tufts;
+${GREY_AMONG}uniform float tufts;
 /** 0 its colour, 1 which way it faces, 2 how much is there. */
 uniform float kind;
 out vec4 result;
@@ -970,6 +979,7 @@ void main() {
   float cover = 0.0;
   float light = 1.0;
   float lean = 0.0;
+  vec3 hue = greyOnTheWhole();
   for (int strand = 0; strand < strands; strand += 1) {
     vec4 one = ofStrand(tuft, float(strand));
     vec4 two = ofStrand(tuft + 64.0, float(strand));
@@ -978,19 +988,21 @@ void main() {
     float gather = stray ? -0.15 : (0.35 + 0.4 * two.x) * smoothstep(0.25, 1.0, y);
     float middle = mix(from, 0.5 + 0.12 * (two.y - 0.5), gather);
     middle += (stray ? 0.05 : 0.018) * sin(y * (3.0 + 6.0 * two.z) + 6.283 * two.w) * smoothstep(0.0, 0.3, y);
-    float starts = 0.2 * one.z * one.z;
+    // It starts as a point: the ones at its sides start last.
+    float starts = 0.17 * pow(2.0 * abs(from - 0.5), 1.4) + 0.12 * one.z * one.z;
     float ends = 1.0 - (stray ? 0.25 : 0.55) * one.w * one.w * one.w - 0.02;
-    float width = (stray ? 0.011 : mix(0.011, 0.022, two.w)) * (1.0 - 0.65 * smoothstep(ends - 0.4, ends, y));
+    float width = (stray ? 0.011 : mix(0.011, 0.022, two.w)) * (1.0 - 0.65 * smoothstep(ends - 0.4, ends, y)) * mix(0.4, 1.0, smoothstep(starts, starts + 0.16, y));
     float away = (x - middle) / width;
     float there = (1.0 - smoothstep(0.65, 1.0, abs(away))) * smoothstep(starts, starts + 0.08, y) * (1.0 - smoothstep(ends - 0.06, ends, y));
     if (there <= 0.0) continue;
     light = mix(light, 0.5 + 1.0 * two.y * two.y, there);
+    hue = mix(hue, greyOr(chance(vec3(strand, tuft, 91.0)).y), there);
     lean = mix(lean, clamp(away, -1.0, 1.0), there);
     cover = max(cover, there);
   }
   // No strand reaches the edges of its own tuft, or it would show in the next.
   cover *= smoothstep(0.0, 0.03, x) * smoothstep(0.0, 0.03, 1.0 - x);
-  if (kind < 0.5) result = vec4(toSrgb(colour * light * mix(0.8, 1.0, smoothstep(0.0, 0.3, y)) * mix(1.0, 1.12, smoothstep(0.6, 1.0, y))), 1.0);
+  if (kind < 0.5) result = vec4(toSrgb(colour * hue * light * mix(0.8, 1.0, smoothstep(0.0, 0.3, y)) * mix(1.0, 1.12, smoothstep(0.6, 1.0, y))), 1.0);
   else if (kind < 1.5) result = vec4(normalize(vec3(lean * 0.75, 0.0, 1.0)) * 0.5 + 0.5, 1.0);
   else result = vec4(vec3(cover), 1.0);
 }`;
@@ -1002,7 +1014,7 @@ void main() {
 export const WHISKERS_FRAGMENT = /* glsl */ `${HEAD}
 in vec2 vUv;
 uniform vec3 colour;
-uniform float tiles;
+${GREY_AMONG}uniform float tiles;
 /** 0 its colour, 1 which way it faces, 2 how much is there. */
 uniform float kind;
 out vec4 result;
@@ -1017,7 +1029,7 @@ void main() {
   bool sparse = !scattered && tile > tiles - 2.5;
   int hairs = scattered ? 19 : sparse ? 6 : tile > 1.5 ? 12 : 17;
   float cover = 0.0;
-  vec3 shade = vec3(1.0);
+  vec3 shade = greyOnTheWhole();
   float lean = 0.0;
   for (int hair = 0; hair < hairs; hair += 1) {
     vec4 one = vec4(chance(vec3(tile, hair, 31.0)), chance(vec3(hair, tile, 47.0)).x);
@@ -1047,7 +1059,7 @@ void main() {
     if (there <= 0.0) continue;
     // No two hairs of a beard are quite the same colour.
     float warm = 0.16 * (two.z - 0.35);
-    shade = mix(shade, (0.62 + 0.75 * two.y) * vec3(1.0 + warm, 1.0, 1.0 - warm), there);
+    shade = mix(shade, (0.62 + 0.75 * two.y) * vec3(1.0 + warm, 1.0, 1.0 - warm) * greyOr(chance(vec3(hair, tile, 91.0)).y), there);
     lean = mix(lean, clamp(away, -1.0, 1.0), there);
     cover = max(cover, there);
   }

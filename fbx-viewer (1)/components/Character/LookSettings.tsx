@@ -3,6 +3,7 @@ import { ColourField } from '../UI/ColourPicker';
 import { IconButton, Section } from '../UI/kit';
 import { DiceIcon, ResetIcon } from '../UI/Icons';
 import { BEARDS, MAKEUP_COLOURS, PLAIN_SKIN, SCARS, type MakeupColours, type SkinDetails } from '../../utils/character/detail';
+import { naturalHair } from '../../utils/character/hairDye';
 import { beardPicture } from '../../utils/character/loadKit';
 import type { CharacterRecipe } from '../../utils/character/recipe';
 import { ItemPicker, SettingGroup, SettingRow } from './controls';
@@ -139,7 +140,22 @@ export const FacialHair: React.FC<LookProps> = ({ recipe, onChange }) => (
     />
     <div className="mt-2 space-y-2">
       <AmountRow recipe={recipe} onChange={onChange} of="stubble" label="Stubble" />
-      {(recipe.beard || recipe.skin.stubble > 0) && <FollowingColour label="Facial hair colour" value={recipe.beardColour} hair={recipe.hairColour} onChange={(beardColour) => onChange({ ...recipe, beardColour })} />}
+      {(recipe.beard || recipe.skin.stubble > 0) && (
+        <>
+          <FollowingColour label="Facial hair colour" value={recipe.beardColour} hair={naturalHair(recipe)} onChange={(beardColour) => onChange({ ...recipe, beardColour })} />
+          <SettingRow
+            label="Greying"
+            hint="Grey hairs in it. As many as in the hair until you change it"
+            value={recipe.beardGrey ?? recipe.dye.grey}
+            min={0}
+            max={1}
+            shown={percent(recipe.beardGrey ?? recipe.dye.grey)}
+            changed={recipe.beardGrey !== null}
+            onChange={(beardGrey) => onChange({ ...recipe, beardGrey })}
+            onReset={() => onChange({ ...recipe, beardGrey: null })}
+          />
+        </>
+      )}
     </div>
   </Section>
 );

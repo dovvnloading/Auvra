@@ -1,5 +1,6 @@
 import { coilyStyle } from './coilyHair';
 import { scarStrokes } from './detail';
+import { beardLook, hairLook, rootColour } from './hairDye';
 import type { CharacterKit } from './kit';
 import { holesInSkin } from './piercedSkin';
 import type { CharacterRecipe } from './recipe';
@@ -104,7 +105,7 @@ export const skinLook = (kit: CharacterKit, recipe: CharacterRecipe, positions: 
   layers: skinLayers(kit, recipe),
   tone: share(recipe.skinTone),
   old: Math.max(oldShare(recipe), share(recipe.skin.lines)),
-  hairColour: recipe.hairColour,
+  hairColour: rootColour(hairLook(recipe)),
   roots: recipe.hair ? ROOTS_UNDER_HAIR : ROOTS_SHAVEN,
   scalp: coilyStyle(recipe.hair)?.id ?? null,
   flush: recipe.skin.redness,
@@ -115,7 +116,7 @@ export const skinLook = (kit: CharacterKit, recipe: CharacterRecipe, positions: 
   eyeliner: recipe.skin.eyeliner,
   stubble: recipe.skin.stubble,
   beard: recipe.beard,
-  beardColour: recipe.beardColour ?? recipe.hairColour,
+  beardColour: rootColour(beardLook(recipe)),
   lipstick: [recipe.makeup.lipstick, recipe.skin.lipstick],
   eyeshadow: [recipe.makeup.eyeshadow, recipe.skin.eyeshadow],
   blush: [recipe.makeup.blush, recipe.skin.blush],

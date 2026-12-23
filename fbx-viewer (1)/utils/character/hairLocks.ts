@@ -1,5 +1,7 @@
+import { isCombed, partedAt, roomForStrands, sheetStrands, strandChance, type StrandPlaces } from './hairStrands';
 import type { KitItem, KitSurface } from './kit';
-import { cross, dot, minus, steadyRandom, unit, type Vector } from './vectors';
+import { mix } from './scalp';
+import { cross, dot, minus, plus, steadyRandom, unit, type Vector } from './vectors';
 
 /**
  * LOCKS OF HAIR
@@ -47,8 +49,9 @@ const STYLES: Readonly<Record<string, Partial<LockStyle>>> = {
   'hair-side-swept': { length: 1.1 },
 };
 
-/** Rows of points along a lock, less one. */
-const ROWS = 6;
+/** Rows of points along a lock, less one: one for each stretch this long, so that it bends with the head and dips under no other. */
+const ROW = 0.2;
+const rowsOf = (length: number): number => Math.min(12, Math.max(5, Math.round(length / ROW)));
 /** How far a lock is walked at a time. */
 const STEP = 0.04;
 const MOST_LOCKS = 1500;
@@ -61,8 +64,10 @@ const THIN_COVER = 0.4;
 const PARTING = 0.02;
 /** No lock starts this near a parting: the strands picture has its two sides mixed there. */
 const BESIDE_PARTING = 0.05;
+/** How far locks go on past where the sheet they grow on was cut, at the least and the most. */
+const PAST_CUT = [0.05, 0.42] as const;
 /** How far down the tufts' picture most of their strands have started. */
-const ROOTED = 0.16;
+const ROOTED = 0.22;
 
 /** Locks, however they are held: how many points they have and what those look like. */
 export interface GrownLocks {
@@ -70,6 +75,8 @@ export interface GrownLocks {
   uvs: Float32Array;
   /** Red, green and blue its colour is times, 255 being 1. */
   tints: Uint8Array;
+  /** Where each point is along its lock, and which lock that is. */
+  strands: StrandPlaces;
   triangles: Uint16Array;
 }
 
@@ -131,7 +138,11 @@ class Ground {
   /** Where there is less hair than this, none grows. */
   readonly least: number;
 
-  constructor(surface: KitSurface, positions: Float32Array, field: StrandField, tail: boolean) {
+  /** 1 for each vertex on a cut. */
+  private readonly cut: Uint8Array | null;
+
+  constructor(surface: KitSurface, positions: Float32Array, field: StrandField, tail: boolean, cut: Uint8Array | null) {
+    this.cut = cut;
     this.tail = tail;
     this.least = tail ? LEAST_TAIL_COVER : LEAST_COVER;
     this.surface = surface;
@@ -227,8 +238,13 @@ class Ground {
     return Math.hypot(...way) > 1e-9 ? unit(way) : null;
   }
 
-  /** Walks with the strands from a place, `way` saying which of the two ways, until the hair or the sheet ends, or its `half` of the head (-1 or 1, 0 for either). */
-  walk(from: Place, farthest: number, half: number): Place[] {
+  private isCut(triangle: number, side: number): boolean {
+    const { corners, triangles } = this.surface;
+    return [side, (side + 1) % 3].every((corner) => this.cut?.[corners[triangles[triangle * 3 + corner]]]);
+  }
+
+  /** Walks with the strands from a place, `way` saying which of the two ways, until the hair or the sheet ends, or its `half` of the head (-1 or 1, 0 for either). It goes `past` a cut. */
+  walk(from: Place, farthest: number, half: number, past = 0): Place[] {
     const out: Place[] = [];
     let { triangle, s, t } = from;
     let way = from.way;
@@ -253,7 +269,12 @@ class Ground {
         left -= until;
         if (side < 0) break;
         const next = this.over[triangle * 3 + side];
-        if (next < 0) return out;
+        if (next < 0) {
+          if (!past || !this.isCut(triangle, side)) return out;
+          // Where the sheet was cut hair hangs on from it, each lock as far as it likes.
+          for (let on = left; on < past && gone + on < farthest + past; on += STEP) out.push({ triangle, s: s + step[0] * on, t: t + step[1] * on, way });
+          return out;
+        }
         const here = this.place({ triangle, s, t });
         const there = this.along(next, minus(here, this.frame(next)[0]));
         if (!there) return out;
@@ -283,9 +304,12 @@ class Ground {
 
 /** Grows a style's locks on its sheets, `positions` being the sheets' vertices on the kit's plain body. */
 export const growHairLocks = (item: KitItem, positions: Float32Array, field: StrandField): HairLocks => {
-  const style = { ...PLAIN, ...STYLES[item.id] };
+  const plain = { ...PLAIN, ...STYLES[item.id] };
+  const long = item.locksLong ?? 1;
+  // Longer ones stand farther off, and are as many as cover the head.
+  const style = { ...plain, length: plain.length * long, rise: plain.rise * long };
   const { surface } = item;
-  const ground = new Ground(surface, positions, field, style.tail);
+  const ground = new Ground(surface, positions, field, style.tail, item.cut ?? null);
   const random = steadyRandom(item.id.length * 7919 + surface.triangles.length);
 
   // Triangles are picked by their size.
@@ -335,7 +359,7 @@ export const growHairLocks = (item: KitItem, positions: Float32Array, field: Str
     const start: Place = { triangle, s, t, way };
     const back = ground.walk({ ...start, way: [-way[0], -way[1], -way[2]] }, longest * share, half);
     const toRoot = back.reverse().map((place) => ({ ...place, way: [-place.way[0], -place.way[1], -place.way[2]] as Vector }));
-    const places = [...toRoot, start, ...ground.walk(start, longest * (1 - share), half)];
+    const places = [...toRoot, start, ...ground.walk(start, longest * (1 - share), half, item.cut ? mix(...PAST_CUT, random()) : 0)];
     // What is left of a lock cut short in thin hair would look like a splinter.
     if (places.length < 4 || (cover < THIN_COVER && places.length * STEP < style.length * 0.35)) continue;
     const height = stray ? 1 : random();
@@ -352,7 +376,8 @@ export const growHairLocks = (item: KitItem, positions: Float32Array, field: Str
   // The outer ones are drawn over the inner ones.
   locks.sort((a, b) => a.height - b.height);
 
-  const count = locks.length * (ROWS + 1) * 2;
+  const rows = locks.reduce((sum, { length }) => sum + rowsOf(length), 0);
+  const count = (rows + locks.length) * 2;
   const out: HairLocks = {
     count,
     on: new Uint32Array(count),
@@ -362,11 +387,16 @@ export const growHairLocks = (item: KitItem, positions: Float32Array, field: Str
     lift: new Float32Array(count),
     uvs: new Float32Array(count * 2),
     tints: new Uint8Array(count * 3),
-    triangles: new Uint16Array(locks.length * ROWS * 6),
+    strands: roomForStrands(count),
+    triangles: new Uint16Array(rows * 6),
   };
+  // Locks of long hair are pieces of longer strands, which the sheets know; short ones are whole.
+  const along = isCombed(item.id) ? sheetStrands(item, () => positions).along : null;
+  const farAt = ({ triangle, s, t }: Place): number => [1 - s - t, s, t].reduce((sum, share, at) => sum + share * along![surface.corners[surface.triangles[triangle * 3 + at]]], 0);
   let point = 0;
   let corner = 0;
-  for (const { places, height, width, tuft, length, rooted } of locks) {
+  for (const [number, { places, height, width, tuft, length, rooted }] of locks.entries()) {
+    const home = plus(ground.place(places[places.length >> 1]), [-1, 0, 0], partedAt(item.id));
     const mirrored = random() < 0.5 ? -1 : 1;
     // Lighter and darker, warmer and cooler, and darker below, where less light gets.
     const light = (0.72 + 0.34 * height) * (0.86 + 0.28 * random());
@@ -377,8 +407,9 @@ export const growHairLocks = (item: KitItem, positions: Float32Array, field: Str
     // At a parting all of a tuft's strands start together; elsewhere the picture has them start one after another.
     const top = rooted ? ROOTED : 0.006;
     const first = point;
-    for (let row = 0; row <= ROWS; row += 1) {
-      const down = row / ROWS;
+    const last = rowsOf(length);
+    for (let row = 0; row <= last; row += 1) {
+      const down = row / last;
       const place = places[Math.round(down * (places.length - 1))];
       const [, e1, e2] = ground.frame(place.triangle);
       const sideways = unit(cross(unit(cross(e1, e2)), place.way));
@@ -393,9 +424,13 @@ export const growHairLocks = (item: KitItem, positions: Float32Array, field: Str
         out.lift[point] = lift;
         out.uvs.set([(tuft + 0.5 + side * mirrored * 0.48) / TUFTS, top + down * (0.994 - top)], point * 2);
         out.tints.set(tint, point * 3);
+        out.strands.along[point] = along ? farAt(place) : down;
+        // Its two sides are two strands, so that no colour ends at its edge.
+        out.strands.strand[point] = strandChance(number * 2 + (side > 0 ? 2 : 1));
+        out.strands.home.set(home, point * 3);
         point += 1;
       }
-      if (row === ROWS) break;
+      if (row === last) break;
       const here = first + row * 2;
       out.triangles.set([here, here + 2, here + 1, here + 1, here + 2, here + 3], corner);
       corner += 6;

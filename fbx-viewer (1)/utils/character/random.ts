@@ -4,6 +4,9 @@ import { GARMENTS, PLAIN_CLOTH, type ClothPattern } from './clothLook';
 import { MAKEUP_COLOURS, PLAIN_SKIN, SCARS } from './detail';
 import { NO_PIERCINGS, spotOf, twinOf, withPiercing, type FinishId, type JewelId, type Piercing, type PiercingId, type Piercings } from './piercings';
 import { randomTattoos } from './markSets';
+import { BEAD_SETS, NO_BEADS, takesBeads } from './hairBeads';
+import { DYE_LOOKS, PLAIN_DYE } from './hairDye';
+import { hairLengths } from './hairLength';
 import type { CharacterRecipe } from './recipe';
 import { MOST_LAYERS, NO_MARKS } from './skinMarks';
 import { GEM_COLOURS, GUM_COLOURS, MOST_SEED, TEETH, TOOTH_COLOURS, withCare, type TeethLook, type ToothWork } from './teeth';
@@ -112,7 +115,7 @@ const COLOURS: Readonly<Record<Ancestry, { tone: readonly [number, number]; eyes
     hair: { '#2e2119': 5, '#4a3123': 5, '#6b3a22': 2, '#9a4a24': 1, '#8a6a40': 3, '#c9a66b': 2, '#1d1512': 2 },
   },
 };
-const GREY_HAIR = ['#8d8a86', '#b9b5ae', '#dcd8d0'] as const;
+const GREY_HAIR: readonly string[] = ['#8d8a86', '#b9b5ae', '#dcd8d0'];
 
 /** Straight and wavy hair styles, and brows, by who mostly wears them, with how common each is; null is none. */
 const HAIR_STYLES: Readonly<Record<'female' | 'male', readonly (readonly [string | null, number])[]>> = {
@@ -129,6 +132,8 @@ const BROWS: Readonly<Record<'female' | 'male', readonly string[]>> = {
   male: ['brows-1', 'brows-4', 'brows-6', 'brows-9', 'brows-10', 'brows-11'],
 };
 
+/** The ways of DYE_LOOKS hair is worn in, and how often against each other. */
+const DYES_WORN: readonly (readonly [string, number])[] = [['highlights', 4], ['lowlights', 2], ['melted', 3], ['grown', 3], ['framed', 1.5], ['dipped', 0.6], ['split', 0.2]];
 /** Beards by how common they are on men who have one. */
 const BEARDS_WORN: readonly (readonly [string, number])[] = [
   ['scruff', 5], ['short', 6], ['full', 3], ['goatee', 2], ['moustache', 1.2], ['long', 0.4], ['chinstrap', 0.3], ['chops', 0.2],
@@ -244,10 +249,23 @@ export const rollRecipe = (kit: CharacterKit, recipe: CharacterRecipe, { part, r
     const coiled = random() < (macros.african / total - 0.2) / 0.3;
     next.browColour = null;
     next.beardColour = null;
+    next.beardGrey = null;
+    // Grey comes in from the late thirties; and some dye their hair, the young most of all.
+    const dyed = grown && random() < 0.2 * (1 - years / 90) ? pick(DYES_WORN) : null;
+    next.dye = {
+      ...PLAIN_DYE,
+      ...(dyed ? DYE_LOOKS.find(({ id }) => id === dyed)?.of(next.hairColour) : {}),
+      grey: dyed || GREY_HAIR.includes(next.hairColour) ? 0 : share(about((years - 36) / 50, 0.1)) * (years > 36 ? 1 : 0),
+    };
     const bearded = kind === 'male' && grown;
     next.beard = bearded && random() < 0.42 ? pick(BEARDS_WORN) : null;
     next.skin.stubble = bearded ? share(next.beard ? between(0.1, 0.5) : random() < 0.55 ? between(0.2, 0.8) : 0.12) : 0;
     next.hair = pick((coiled ? COILY_WORN : HAIR_STYLES)[kind]);
+    // Most wear a style much as it is made; the steps are those of the slider.
+    const [shortest, longest] = hairLengths(next.hair) ?? [0, 0];
+    next.hairLength = Math.round(Math.min(longest, Math.max(shortest, about(0, 0.35))) * 10) / 10;
+    // One in three or so has something in their braids.
+    next.hairBeads = { ...NO_BEADS, ...(takesBeads(next.hair) && random() < 0.35 ? oneOf(BEAD_SETS.slice(1)).of : {}) };
   }
 
   if (whole || part === 'face') {

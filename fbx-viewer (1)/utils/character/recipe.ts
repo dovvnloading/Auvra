@@ -1,6 +1,8 @@
 import { DEFAULT_MACROS, isOneWay, type BodyMacros } from './body';
 import { CLOTH_PARTS, CLOTH_PATTERNS, PATTERN_SIZES, PLAIN_CLOTH, SLOT_PARTS, isUndyed, type ClothLook, type ClothPart } from './clothLook';
 import { BEARDS, MAKEUP_COLOURS, PLAIN_SKIN, SCARS, type MakeupColours, type SkinDetails } from './detail';
+import { NO_BEADS, readBeads, sameBeads, type HairBeads } from './hairBeads';
+import { PLAIN_DYE, readDye, sameDye, type HairDye } from './hairDye';
 import type { CharacterKit, KitItemKind, KitItemSlot } from './kit';
 import { isEyeColour } from './skin';
 import { NO_MARKS, readMarks, sameMarks, type MarkLayer } from './skinMarks';
@@ -23,8 +25,14 @@ export interface CharacterRecipe {
   /** As #rrggbb. Brows and lashes take it too. */
   hairColour: string;
   hair: string | null;
+  /** Other colours at the hair's roots, ends or in streaks, and grey in it. */
+  dye: HairDye;
+  /** Beads, cuffs and shells in braids, twists and locs; other hair keeps them for when it is one of those. */
+  hairBeads: HairBeads;
   /** How much the hair swings: 0 hardly, 0.5 as such hair does, 1 twice that. */
   sway: number;
+  /** How long the hair is: 0 as its style is made, down to -1 the shortest and up to 1 the longest it can be. */
+  hairLength: number;
   brows: string | null;
   lashes: string | null;
   outfit: string | null;
@@ -39,7 +47,9 @@ export interface CharacterRecipe {
   beard: string | null;
   /** As #rrggbb, or null for the hair's own. */
   beardColour: string | null;
-  /** The same for the brows and lashes. */
+  /** How much of it has gone grey, 0 to 1, or null for as much as the hair. */
+  beardGrey: number | null;
+  /** The colour of the brows and lashes, or null for the hair's own. */
   browColour: string | null;
   /** The parts of the clothes that are not as the kit has them. */
   cloth: Partial<Record<ClothPart, ClothLook>>;
@@ -75,6 +85,8 @@ export const wearing = (recipe: CharacterRecipe, key: RecipeItemKey, id: string 
     next.cloth = { ...recipe.cloth };
     for (const part of SLOT_PARTS[key]) delete next.cloth[part];
   }
+  // Another style comes as it is made.
+  if (key === 'hair' && recipe.hair !== id) next.hairLength = 0;
   return next;
 };
 
@@ -90,7 +102,10 @@ export const startingRecipe = (body: 'female' | 'male'): CharacterRecipe => ({
   eyeColour: 'brown',
   hairColour: body === 'female' ? '#4a3123' : '#2e2119',
   hair: body === 'female' ? 'hair-long-straight' : 'hair-short-tousled',
+  dye: PLAIN_DYE,
+  hairBeads: NO_BEADS,
   sway: NATURAL_SWAY,
+  hairLength: 0,
   brows: body === 'female' ? 'brows-5' : 'brows-1',
   lashes: body === 'female' ? 'lashes-2' : 'lashes-1',
   outfit: body === 'female' ? 'clothes-fitted-tee-jeans' : 'clothes-white-tee-jeans',
@@ -101,6 +116,7 @@ export const startingRecipe = (body: 'female' | 'male'): CharacterRecipe => ({
   scars: [],
   beard: null,
   beardColour: null,
+  beardGrey: null,
   browColour: null,
   cloth: {},
   teeth: PLAIN_TEETH,
@@ -163,7 +179,10 @@ export const readRecipe = (kit: CharacterKit, stored: unknown): CharacterRecipe 
     eyeColour,
     hairColour: colourOr(source.hairColour, fallback.hairColour),
     hair: itemOf('hair'),
+    dye: readDye(source.dye),
+    hairBeads: readBeads(source.hairBeads),
     sway: clamp(source.sway, 0, 1, NATURAL_SWAY),
+    hairLength: clamp(source.hairLength, -1, 1, 0),
     brows: itemOf('brows'),
     lashes: itemOf('lashes'),
     outfit: itemOf('outfit'),
@@ -174,6 +193,7 @@ export const readRecipe = (kit: CharacterKit, stored: unknown): CharacterRecipe 
     scars: Array.isArray(source.scars) ? SCARS.map(({ id }) => id).filter((id) => (source.scars as unknown[]).includes(id)) : [],
     beard: BEARDS.find(({ id }) => id === source.beard)?.id ?? null,
     beardColour: colourOr(source.beardColour, null),
+    beardGrey: typeof source.beardGrey === 'number' ? clamp(source.beardGrey, 0, 1, 0) : null,
     browColour: colourOr(source.browColour, null),
     cloth: readCloth(source.cloth),
     teeth: readTeeth(source.teeth),
@@ -195,7 +215,9 @@ const sameCloth = (a: ClothLook = PLAIN_CLOTH, b: ClothLook = PLAIN_CLOTH): bool
 export const changedSettings = (a: CharacterRecipe, b: CharacterRecipe): string[] => [
   ...(Object.keys(DEFAULT_MACROS) as (keyof BodyMacros)[]).filter((key) => a.macros[key] !== b.macros[key]),
   ...[...new Set([...Object.keys(a.details), ...Object.keys(b.details)])].filter((id) => (a.details[id] ?? 0) !== (b.details[id] ?? 0)).sort(),
-  ...(['skinTone', 'eyeColour', 'hairColour', 'sway', 'beard', 'beardColour', 'browColour', ...Object.keys(RECIPE_ITEM_KINDS) as RecipeItemKey[]] as const).filter((key) => a[key] !== b[key]),
+  ...(['skinTone', 'eyeColour', 'hairColour', 'hairLength', 'sway', 'beard', 'beardColour', 'beardGrey', 'browColour', ...Object.keys(RECIPE_ITEM_KINDS) as RecipeItemKey[]] as const).filter((key) => a[key] !== b[key]),
+  ...(sameDye(a.dye, b.dye) ? [] : ['dye']),
+  ...(sameBeads(a.hairBeads, b.hairBeads) ? [] : ['beads']),
   ...(Object.keys(PLAIN_SKIN) as (keyof SkinDetails)[]).filter((key) => a.skin[key] !== b.skin[key]).map((key) => `skin ${key}`),
   ...(Object.keys(MAKEUP_COLOURS) as (keyof MakeupColours)[]).filter((key) => a.makeup[key] !== b.makeup[key]).map((key) => `makeup ${key}`),
   ...(a.scars.join() === b.scars.join() ? [] : ['scars']),

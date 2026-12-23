@@ -1,5 +1,6 @@
 import { beardCover, earFront, type BeardStyle } from './detail';
 import type { GrownLocks, PlacedLocks } from './hairLocks';
+import { roomForStrands, strandChance } from './hairStrands';
 import type { CharacterKit, KitSurface } from './kit';
 import { vertexNormals } from './surface';
 import { cross, dot, minus, plus, readAt, steadyRandom, unit, type Vector } from './vectors';
@@ -241,11 +242,12 @@ export const growBeard = (kit: CharacterKit, style: BeardStyle, coiled: boolean)
     acrosses: new Float32Array(count * 3),
     uvs: new Float32Array(count * 2),
     tints: new Uint8Array(count * 3),
+    strands: roomForStrands(count),
     triangles: new Uint16Array(locks.length * rows * 6),
   };
   let point = 0;
   let corner = 0;
-  for (const { triangle, s, t, points, height, width, tile, roll, scattered } of locks) {
+  for (const [number, { triangle, s, t, points, height, width, tile, roll, scattered }] of locks.entries()) {
     const { from, axes } = rootFrame(surface, positions, normals, triangle, s, t);
     const seen = (way: Vector): Vector => [dot(way, axes[0]), dot(way, axes[1]), dot(way, axes[2])];
     const mirrored = random() < 0.5 ? -1 : 1;
@@ -277,6 +279,9 @@ export const growBeard = (kit: CharacterKit, style: BeardStyle, coiled: boolean)
         beard.acrosses.set(seen(sideways.map((value) => value * mirrored) as Vector), point * 3);
         beard.uvs.set([(tile + 0.5 + side * mirrored * 0.49) / WHISKERS, (coiled ? 0.5 : 0) + (0.01 + down * 0.98) / 2], point * 2);
         beard.tints.set(tint, point * 3);
+        beard.strands.along[point] = down;
+        beard.strands.strand[point] = strandChance(number + 1);
+        beard.strands.home.set(from, point * 3);
         point += 1;
       }
       if (row === rows) return;
