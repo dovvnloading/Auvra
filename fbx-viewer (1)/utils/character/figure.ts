@@ -1619,7 +1619,7 @@ export class CharacterFigure {
   }
 
   private isAside({ kind, slot }: KitItem): boolean {
-    return (this.aside.hair && (kind === 'hair' || kind === 'beads' || slot === 'hat')) || (this.aside.clothes && (kind === 'clothes' || kind === 'gear' || kind === 'lenses'));
+    return (this.aside.hair && (kind === 'hair' || kind === 'beads' || slot === 'hat')) || (this.aside.clothes && slot !== 'hat' && (kind === 'clothes' || kind === 'gear' || kind === 'lenses'));
   }
 
   /** Leaves out the body under clothes, and what a stretched lobe is open to. */

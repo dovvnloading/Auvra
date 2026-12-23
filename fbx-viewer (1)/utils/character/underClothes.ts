@@ -91,10 +91,11 @@ const depthUnder = (kit: CharacterKit, item: KitItem): Float32Array => {
 
 /**
  * How far the skin under `items` is moved, three numbers a body vertex, to be out of the way of cloth: when limbs swing,
- * cloth and the skin under it do not bend quite alike, and skin would show through. Null where nothing covers any.
+ * cloth and the skin under it do not bend quite alike, and skin would show through. A head does not bend under a hat, whose
+ * brim is over the face besides. Null where nothing covers any.
  */
 export const drawnIn = (kit: CharacterKit, items: readonly KitItem[], positions: Float32Array): Float32Array | null => {
-  const over = items.filter((item) => item.hiddenRuns);
+  const over = items.filter((item) => item.hiddenRuns && item.slot !== 'hat');
   if (!over.length) return null;
   const normals = vertexNormals(kit.body, positions, kit.bodyVertexCount);
   const under = over.map((item) => ({ depth: depthUnder(kit, item), most: item.tailored?.slot === 'hands' ? DRAWN_IN_GLOVES : DRAWN_IN }));

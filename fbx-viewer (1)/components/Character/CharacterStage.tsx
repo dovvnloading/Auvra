@@ -11,12 +11,14 @@ import type { KitSlider } from '../../utils/character/kit';
 import { spotOf, type PiercingId } from '../../utils/character/piercings';
 import type { Vector } from '../../utils/character/vectors';
 import { TEETH } from '../../utils/character/teeth';
+import { MadeOnStage } from './MadeOnStage';
 import { MarksByHand, MarksOverlay, type MarksByHandProps } from './MarksByHand';
 import { PiercingsByHand, type PiercingsByHandProps } from './PiercingsByHand';
 import { SculptByHand, type SculptByHandProps } from './SculptByHand';
 import { ShapeByHand, type ShapeByHandProps } from './ShapeByHand';
 import { StageActor, type Role } from './StageActor';
 import { TeethByHand, type TeethByHandProps } from './TeethByHand';
+import type { MadeModel } from './useMadeModel';
 
 /** `close` is on the place that is being pierced, or on a mark on the skin. */
 export type CharacterView = 'body' | 'face' | 'mouth' | 'close';
@@ -311,12 +313,14 @@ export interface CharacterStageProps {
   sculpt: Omit<SculptByHandProps, 'figure' | 'holding' | 'overlay'> | null;
   /** The place the close view is on. */
   closeTo: CloseUp;
+  /** The model as it will be saved, to look at in the character's place, and whether its triangles are drawn on it. */
+  made: { model: MadeModel; lines: boolean } | null;
   /** The name of the part of the body a slider shapes. */
   partName: (slider: KitSlider) => string;
 }
 
 /** The character on a lit stage with a floor. */
-export const CharacterStage: React.FC<CharacterStageProps> = ({ figure, view, lighting, floor, turntable, frameSignal, role, hand, teeth, piercings, marks, sculpt, closeTo, partName }) => {
+export const CharacterStage: React.FC<CharacterStageProps> = ({ figure, view, lighting, floor, turntable, frameSignal, role, hand, teeth, piercings, marks, sculpt, closeTo, made, partName }) => {
   const rig = PORTRAIT[lighting];
   // A brush is worked with from as near as need be.
   const near = marks || sculpt ? 'close' : view;
@@ -339,7 +343,8 @@ export const CharacterStage: React.FC<CharacterStageProps> = ({ figure, view, li
         {rig.ambient > 0 && <ambientLight intensity={rig.ambient} />}
         {rig.lights.map((light) => <StageLight key={light.from.join()} from={light.from} intensity={light.intensity} color={light.color} unit={STAGE_UNIT} casts={floor && Boolean(light.shadowed)} />)}
 
-        <primitive object={figure.root} />
+        <group visible={!made}><primitive object={figure.root} /></group>
+        {made && <MadeOnStage made={made.model} lines={made.lines} />}
 
         {floor && (
           <>

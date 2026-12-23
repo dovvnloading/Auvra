@@ -368,6 +368,7 @@ export const GLYPHS = {
     m: [...body(rect(1, 1, 10, 10, 1)), 'M4 1v10M8 1v10M1 4h10M1 8h10'],
     s: [...body(rect(2, 2, 8, 8, 1)), 'M6 2v8M2 6h8'],
   },
+  triangles: { m: [...body('M6 1l5 10H1Z'), 'M3.5 6h5L6 11Z'] },
   tiles: { m: [...body(rect(1, 1, 4, 4, 1)), rect(7, 1, 4, 4, 1), rect(1, 7, 4, 4, 1), ...body(rect(7, 7, 4, 4, 1))] },
   layout: {
     m: [...body(rect(1, 1, 10, 3, 1)), rect(1, 6, 4, 5, 1), rect(7, 6, 4, 5, 1)],

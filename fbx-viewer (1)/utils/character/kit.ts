@@ -221,6 +221,10 @@ export interface KitItem {
   cut?: Uint8Array;
   /** For hair that lies over clothes (hairOver.ts): the same hair before it did, on which its locks are grown. */
   laidFrom?: KitItem;
+  /** For hair under a hat (underHat.ts): what keeps vertices on their side of it, each from a triangle of the hat's own vertices. */
+  underHat?: { hat: KitItem; pairs: KitClearance };
+  /** For hair under a hat: how far off each vertex its locks may stand, in decimetres; none grow where that is not more than 0. */
+  lidded?: Float32Array;
   /** How many times as long as its style's the locks grown on it are. */
   locksLong?: number;
   /** A small preview picture, if it has one. */

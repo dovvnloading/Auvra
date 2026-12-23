@@ -334,6 +334,13 @@ export const growHairLocks = (item: KitItem, positions: Float32Array, field: Str
   let crown: Vector = [0, -Infinity, 0];
   for (let at = 0; at < positions.length; at += 3) if (positions[at + 1] > crown[1]) crown = [0, positions[at + 1], positions[at + 2]];
 
+  const shareOf = (values: Float32Array, { triangle, s, t }: Place): number => [1 - s - t, s, t].reduce((sum, share, at) => sum + share * values[surface.corners[surface.triangles[triangle * 3 + at]]], 0);
+  /** As far along some places as there is room for a lock. */
+  const free = (places: Place[]): Place[] => {
+    const end = item.lidded ? places.findIndex((place) => shareOf(item.lidded!, place) <= 0) : -1;
+    return end < 0 ? places : places.slice(0, end);
+  };
+
   interface Lock { places: Place[]; height: number; width: number; tuft: number; length: number; rooted: boolean }
   const locks: Lock[] = [];
   const typicalWidth = Math.min(0.1, 0.045 + style.length * 0.03) * style.wide;
@@ -357,9 +364,10 @@ export const growHairLocks = (item: KitItem, positions: Float32Array, field: Str
     const longest = style.length * (0.45 + 0.55 * random());
     const share = 0.25 + 0.5 * random();
     const start: Place = { triangle, s, t, way };
-    const back = ground.walk({ ...start, way: [-way[0], -way[1], -way[2]] }, longest * share, half);
+    if (!free([start]).length) continue;
+    const back = free(ground.walk({ ...start, way: [-way[0], -way[1], -way[2]] }, longest * share, half));
     const toRoot = back.reverse().map((place) => ({ ...place, way: [-place.way[0], -place.way[1], -place.way[2]] as Vector }));
-    const places = [...toRoot, start, ...ground.walk(start, longest * (1 - share), half, item.cut ? mix(...PAST_CUT, random()) : 0)];
+    const places = [...toRoot, start, ...free(ground.walk(start, longest * (1 - share), half, item.cut ? mix(...PAST_CUT, random()) : 0))];
     // What is left of a lock cut short in thin hair would look like a splinter.
     if (places.length < 4 || (cover < THIN_COVER && places.length * STEP < style.length * 0.35)) continue;
     const height = stray ? 1 : random();
@@ -392,7 +400,6 @@ export const growHairLocks = (item: KitItem, positions: Float32Array, field: Str
   };
   // Locks of long hair are pieces of longer strands, which the sheets know; short ones are whole.
   const along = isCombed(item.id) ? sheetStrands(item, () => positions).along : null;
-  const farAt = ({ triangle, s, t }: Place): number => [1 - s - t, s, t].reduce((sum, share, at) => sum + share * along![surface.corners[surface.triangles[triangle * 3 + at]]], 0);
   let point = 0;
   let corner = 0;
   for (const [number, { places, height, width, tuft, length, rooted }] of locks.entries()) {
@@ -415,7 +422,7 @@ export const growHairLocks = (item: KitItem, positions: Float32Array, field: Str
       const sideways = unit(cross(unit(cross(e1, e2)), place.way));
       const half = ground.along(place.triangle, sideways.map((value) => (value * width) / 2) as Vector) ?? [0, 0];
       // Up from the scalp within the first of it, then along at its height, and its end a little away.
-      const lift = lie * Math.min(1, (down * length) / 0.12 + 0.25) + rise * down * down;
+      const lift = Math.min(lie * Math.min(1, (down * length) / 0.12 + 0.25) + rise * down * down, item.lidded ? shareOf(item.lidded, place) : Infinity);
       for (const side of [-1, 1]) {
         out.on[point] = place.triangle * 3;
         out.at.set([place.s, place.t], point * 2);
@@ -424,7 +431,7 @@ export const growHairLocks = (item: KitItem, positions: Float32Array, field: Str
         out.lift[point] = lift;
         out.uvs.set([(tuft + 0.5 + side * mirrored * 0.48) / TUFTS, top + down * (0.994 - top)], point * 2);
         out.tints.set(tint, point * 3);
-        out.strands.along[point] = along ? farAt(place) : down;
+        out.strands.along[point] = along ? shareOf(along, place) : down;
         // Its two sides are two strands, so that no colour ends at its edge.
         out.strands.strand[point] = strandChance(number * 2 + (side > 0 ? 2 : 1));
         out.strands.home.set(home, point * 3);

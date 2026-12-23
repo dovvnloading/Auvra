@@ -31,6 +31,7 @@ export const fitItem = (item: KitItem, positions: Float32Array, out: Float32Arra
   if (item.besideEars) keepBeside(item.besideEars, positions, out);
   if (item.offSkin) keepOffSkin(item.offSkin, positions, out);
   if (item.underCloth) keepUnderCloth(item.underCloth, positions, out);
+  if (item.underHat) keepOffSkin(item.underHat.pairs, fitItem(item.underHat.hat, positions, undefined, measureOn), out);
   return out;
 };
 
@@ -44,7 +45,7 @@ const keepBeside = ({ vertices, points, shares, gaps }: KitFollowers, positions:
   });
 };
 
-/** Pushes each paired add-on vertex out along its skin triangle's facing until it lies its least gap out from its place on that triangle. */
+/** Pushes each paired add-on vertex out along its skin triangle's facing until it lies its least gap out from its place on that triangle. The triangle may be another add-on's as well, `positions` being that one's. */
 const keepOffSkin = (pairs: KitClearance, positions: Float32Array, out: Float32Array): void => {
   const { vertices, corners, weights, gaps } = pairs;
   for (let entry = 0; entry < vertices.length; entry += 1) {
