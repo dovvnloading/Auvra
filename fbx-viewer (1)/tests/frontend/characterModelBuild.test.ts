@@ -12,6 +12,7 @@ import { CharacterKit, type KitItem, type KitSurface } from '../../utils/charact
 import { fewerLocks, simplified, simplifierReady } from '../../utils/character/lighter';
 import { BUILD_PRESETS, MESH_DETAILS, USUAL_BUILD, pictureLimit, presetOf, readBuild, sameBuild, shapesOf, trianglesLeft } from '../../utils/character/modelBuild';
 import { readRecipe, startingRecipe } from '../../utils/character/recipe';
+import { KIT_METRES } from '../../utils/character/skeleton';
 import { overHair, underHat } from '../../utils/character/underHat';
 import { wornItems } from '../../utils/character/worn';
 
@@ -105,7 +106,14 @@ describe('lighter meshes', () => {
       name: 'Face', use: 'cloth', surface, vertexCount, positions, hidden: null, material: 0,
       joints: new Uint16Array(vertexCount * 4), weights: Float32Array.from({ length: vertexCount * 4 }, (_, at) => Number(at % 4 === 0)),
     };
+    // Where each vertex lies on what is simulated of it is kept, whichever vertices are left.
+    const cloth = Uint16Array.from({ length: vertexCount * 4 }, (_, at) => Math.floor(at / 4) + (at % 4));
+    const hanging = buildMesh({ ...source, cloth }, 0, []);
+    const places = new Map(Array.from({ length: vertexCount }, (_, vertex) => [cloth[vertex * 4], positions[vertex * 3]]));
+    expect(hanging.cloth).toHaveLength(hanging.count * 4);
+    for (let vertex = 0; vertex < hanging.count; vertex += 1) expect(hanging.positions[vertex * 3]).toBeCloseTo(places.get(hanging.cloth![vertex * 4])! * KIT_METRES, 5);
     const built = buildMesh(source, 0, []);
+    expect(built.cloth).toBeNull();
     const all = Array.from({ length: built.count }, (_, at) => at);
     built.moves = FACE_SHAPES.map(({ name }) => ({ name, placeAt: all, placeBy: all.flatMap(() => [0, 0.01, 0]), turnAt: [], turnBy: [] }));
     const chunk = new Chunk();
@@ -148,13 +156,14 @@ describe('a character in one piece', () => {
   });
 
   it('keeps every part\'s triangles, tints and shapes its own', () => {
-    const part = (name: string, tints: Uint8Array | null): BuiltMesh => ({
+    const part = (name: string, tints: Uint8Array | null, cloth: Uint16Array | null = null): BuiltMesh => ({
       name, use: 'cloth', count: 3, positions: new Float32Array(9), normals: new Float32Array(9), uvs: Float32Array.from([0, 0, 1, 0, 0, 1]),
-      joints: new Uint16Array(12), weights: new Float32Array(12), tangents: null, tints, triangles: Uint32Array.from([0, 1, 2]),
+      joints: new Uint16Array(12), weights: new Float32Array(12), cloth, tangents: null, tints, triangles: Uint32Array.from([0, 1, 2]),
       moves: [{ name: 'jawOpen', placeAt: [1], placeBy: [0, 1, 0], turnAt: [], turnBy: [] }], material: 0, shaded: false, clear: false,
     });
     const cell = (x: number) => ({ cell: { x, y: 0, width: 50, height: 50 }, from: [0, 0] as const, over: [1, 1] as const });
-    const { triangles, tints, moves, uvs, count } = mergedMesh('All', [{ mesh: part('A', null), ...cell(0) }, { mesh: part('B', new Uint8Array(12).fill(128)), ...cell(50) }], 100, 0);
+    const { triangles, tints, moves, uvs, count, cloth } = mergedMesh('All', [{ mesh: part('A', null), ...cell(0) }, { mesh: part('B', new Uint8Array(12).fill(128), new Uint16Array(12).fill(7)), ...cell(50) }], 100, 0);
+    expect([...cloth!]).toEqual([...new Array<number>(12).fill(0), ...new Array<number>(12).fill(7)]);
     expect(count).toBe(6);
     expect([...triangles]).toEqual([0, 1, 2, 3, 4, 5]);
     expect([tints![0], tints![12]]).toEqual([65535, 128 * 257]);

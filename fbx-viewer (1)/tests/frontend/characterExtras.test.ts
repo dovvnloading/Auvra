@@ -10,6 +10,7 @@ import { FRAMES, freshGlasses, readGlasses, sameGlasses } from '../../utils/char
 import { laidOver } from '../../utils/character/hairOver';
 import { CharacterKit } from '../../utils/character/kit';
 import { startingRecipe } from '../../utils/character/recipe';
+import { MOST_SOFT_BONES, softPlan } from '../../utils/character/softParts';
 import type { TailoredSlot } from '../../utils/character/tailor/garments';
 import { openShop } from '../../utils/character/tailor/shop';
 import { NO_WARDROBE, freshPiece } from '../../utils/character/tailor/wardrobe';
@@ -133,6 +134,18 @@ describe('hair', () => {
 
     const short = kit.item('hair-short-crop')!;
     expect(farthest(fitItem(laidOver(kit, short, [scarf], body), body), fitItem(short, body))).toBeLessThan(0.1);
+  }, 60_000);
+
+  it('has the ends of a scarf swing, held whole by bones it has room for, and nothing of a bow tie', () => {
+    const [scarf] = openShop(kit)({ positions: body, pieces: [piece('neck', 'scarf')], under: [] }).made;
+    const { chains, first, held } = softPlan(kit, scarf)!;
+    expect(chains).toHaveLength(2);
+    const last = first + chains.reduce((sum, { spots }) => sum + spots.length - 1, 0);
+    expect(last).toBeLessThan(kit.bones.length + MOST_SOFT_BONES + 1);
+    expect(held.bones.some((bone, slot) => held.weights[slot] > 0 && bone >= first)).toBe(true);
+    expect(held.bones.every((bone, slot) => !held.weights[slot] || bone < last)).toBe(true);
+    const [bow] = openShop(kit)({ positions: body, pieces: [piece('neck', 'bow-tie')], under: [] }).made;
+    expect(softPlan(kit, bow)).toBeNull();
   }, 60_000);
 
   it('in braids bends over a hood as long and as round as it was', () => {
