@@ -1,8 +1,10 @@
 import { CharacterKit } from './kit';
+import { readFinder, type FinderModel } from './photoFinder';
 import { readRecipe, type CharacterRecipe } from './recipe';
 
 /** Where the editor serves the character kit and its pictures from. */
 const KIT_URL = new URL('../../data/character/body.kit', import.meta.url).href;
+const FINDER_URL = new URL('../../data/character/face-finder.bin', import.meta.url).href;
 const PEOPLE_URL = new URL('../../data/character/people/people.json', import.meta.url).href;
 const PORTRAIT_URLS = import.meta.glob('../../data/character/people/*.jpg', { eager: true, query: '?url', import: 'default' }) as Record<string, string>;
 const BEARD_URLS = import.meta.glob('../../data/character/beards/*.jpg', { eager: true, query: '?url', import: 'default' }) as Record<string, string>;
@@ -48,6 +50,13 @@ export const loadCharacterKit = (): Promise<CharacterKit> => {
     throw error;
   });
   return loading;
+};
+
+/** What finds a face on a photo, loaded when a photo is first opened. */
+export const loadFaceFinder = async (): Promise<FinderModel> => {
+  const response = await fetch(FINDER_URL);
+  if (!response.ok) throw new Error('What finds faces on photos could not be loaded.');
+  return readFinder(await response.arrayBuffer());
 };
 
 /** A person made beforehand, to start a character from or blend into one. */

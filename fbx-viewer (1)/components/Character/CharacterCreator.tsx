@@ -9,6 +9,7 @@ import type { GrownSetting } from '../../utils/character/grownParts';
 import type { CharacterKit, KitSlider } from '../../utils/character/kit';
 import { loadCharacterKit, textureUrl } from '../../utils/character/loadKit';
 import { USUAL_BUILD, presetOf, sameBuild, type ModelBuild } from '../../utils/character/modelBuild';
+import { photoPoints } from '../../utils/character/photoPoints';
 import { spotOf, twinOf, type PiercingId } from '../../utils/character/piercings';
 import type { Movement } from '../../utils/character/movements';
 import { movementOfTake } from '../../utils/character/takes';
@@ -28,6 +29,8 @@ import { CharacterStage, type CharacterView, type CloseUp } from './CharacterSta
 import { DentalSettings } from './DentalSettings';
 import { MOUTH_POSES, type MouthPose } from './mouthPoses';
 import { PeopleSettings, rollAgain } from './PeopleSettings';
+import { PhotoBoard, type PhotoLayout, type PhotoPlace } from './PhotoBoard';
+import { PhotoSettings } from './PhotoSettings';
 import { PiercingSettings } from './PiercingSettings';
 import { MadeBar, PRESET_LABELS, QualitySettings } from './QualitySettings';
 import { RoleBar } from './RoleBar';
@@ -38,6 +41,7 @@ import { StageBoundary } from './StageBoundary';
 import { groupOfSliders, partOfSlider } from './sliderWords';
 import type { PickHow } from './ToothChart';
 import { useMadeModel } from './useMadeModel';
+import { usePhotoMatch } from './usePhotoMatch';
 import { useSkinWork } from './useSkinWork';
 import { useTakes } from './useTakes';
 
@@ -200,6 +204,9 @@ export const CharacterCreator: React.FC = () => {
   };
 
   const [saving, setSaving] = useState(false);
+  /** The character as it was when matching its face to a photo began, while that goes on. */
+  const [photoFrom, setPhotoFrom] = useState<CharacterRecipe | null>(null);
+  const onPhoto = photoFrom !== null;
   const setRecipe = useCallback((recipe: CharacterRecipe) => setDraft((current) => ({ ...current, recipe })), []);
   /** The settings last changed, and when, to tell one drag of a slider from two changes. */
   const lastChange = useRef<{ settings: string; at: number } | null>(null);
@@ -209,7 +216,7 @@ export const CharacterCreator: React.FC = () => {
       lastChange.current = null;
       setRecipe(recipe);
     },
-    active: !saving,
+    active: !saving && !onPhoto,
     resetKey: draft.sitting,
   });
   const changeRecipe = (recipe: CharacterRecipe, what?: string) => {
@@ -347,6 +354,25 @@ export const CharacterCreator: React.FC = () => {
   const [frameSignal, setFrameSignal] = useState(0);
   const [message, setMessage] = useState<string | null>(null);
 
+  // Matching the face to a photo. Until the face found is used, the character itself stays as it is.
+  const photoWork = usePhotoMatch(kit, photoFrom);
+  const [photoLayout, setPhotoLayout] = useState<PhotoLayout>('beside');
+  const [photoCover, setPhotoCover] = useState(0.5);
+  const [photoPlace, setPhotoPlace] = useState<PhotoPlace | null>(null);
+  const [photoLinked, setPhotoLinked] = useState(true);
+  const freePhoto = useCallback(() => setPhotoLinked(false), []);
+  // Another character takes no photo along.
+  useEffect(() => { setPhotoFrom(null); }, [draft.sitting]);
+  const matchPhoto = () => {
+    setTurntable(false);
+    setShownMade(null);
+    setPhotoLinked(true);
+    setPhotoPlace(null);
+    setPhotoLayout('beside');
+    setPhotoFrom(draft.recipe);
+  };
+  const shownRecipe = photoWork?.recipe ?? draft.recipe;
+
   // The character as shown.
   const [figure, setFigure] = useState<CharacterFigure | null>(null);
   const [sewing, setSewing] = useState(false);
@@ -369,12 +395,12 @@ export const CharacterCreator: React.FC = () => {
   useEffect(() => {
     if (!figure) return;
     try {
-      figure.update(draft.recipe);
+      figure.update(shownRecipe);
       setHeightCm(Math.round(figure.height() * 100));
     } catch (error) {
       setMessage(`The character could not be shown. ${error instanceof Error ? error.message : String(error)}`);
     }
-  }, [figure, draft.recipe]);
+  }, [figure, shownRecipe]);
 
   // A face movement shown while the face page is open.
   const [movement, setMovement] = useState<readonly string[]>([]);
@@ -401,11 +427,14 @@ export const CharacterCreator: React.FC = () => {
   const [lively, setLively] = useState(true);
   // A movement of the face is shown by itself, and the mouth is held open for work on the teeth and the tongue.
   const onTongue = onPiercings && view === 'close' && spotOf(placeAt)?.site.region === 'tongue';
+  const photoMix = photoWork?.mix;
   const role = useMemo(() => {
+    // Beside a photo it stands still and does what the face on the photo does.
+    if (photoMix) return { doing: POSES[0], face: photoMix, lively: false, breathes: false };
     const teethShown = MOUTH_POSES.find(({ value }) => value === mouth)!.face;
     const face: FaceMix = onTeeth ? teethShown : onTongue ? TONGUE_SHOWN : takes.playing ? {} : movement.length ? shownShapes(movement, movementAmount) : expression.moves;
     return { doing, face, lively, breathes: lively && !heldStill };
-  }, [doing, expression, heldStill, lively, mouth, movement, movementAmount, onTeeth, onTongue, takes.playing]);
+  }, [doing, expression, heldStill, lively, mouth, movement, movementAmount, onTeeth, onTongue, photoMix, takes.playing]);
 
   const characters = useMemo(
     () => models.filter((model) => model.category !== 'Animation' && isCharacterModel(model.object)).sort((a, b) => a.name.localeCompare(b.name)),
@@ -548,7 +577,7 @@ export const CharacterCreator: React.FC = () => {
   const frame = useCallback(() => setFrameSignal((value) => value + 1), []);
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (isEditableTarget(event.target) || event.ctrlKey || event.metaKey || event.altKey) return;
+      if (onPhoto || isEditableTarget(event.target) || event.ctrlKey || event.metaKey || event.altKey) return;
       if (event.key.toLowerCase() === 'f') frame();
       else if (event.key.toLowerCase() === 't') setTurntable((value) => !value);
       else if (event.key.toLowerCase() === 'h' && page !== 'skin' && page !== 'sculpt') toggleShapingNow.current();
@@ -557,13 +586,14 @@ export const CharacterCreator: React.FC = () => {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [frame, page]);
+  }, [frame, onPhoto, page]);
 
   const preset = presetOf(draft.build);
   const closeQuality = useCallback(() => setQualityOpen(false), []);
   const changeBuild = (build: ModelBuild) => setDraft((current) => ({ ...current, build }));
   const status = saving || downloading
     ? 'Making the model'
+    : onPhoto ? 'Use the face or cancel to go on'
     : draft.modelId
       ? (dirty ? 'Changes not saved' : 'Saved in the project')
       : 'Not in the project yet';
@@ -619,7 +649,7 @@ export const CharacterCreator: React.FC = () => {
                 role={role}
                 partName={partOfSlider}
                 made={lookingAtMade && made ? { model: made, lines: madeLines } : null}
-                hand={pulls && !moving && !lookingAtMade ? {
+                hand={pulls && !moving && !lookingAtMade && !photoWork ? {
                   pulls,
                   // With the sides apart, the one that is pulled is shaped, and its settings are shown.
                   details: (pulled) => {
@@ -668,6 +698,7 @@ export const CharacterCreator: React.FC = () => {
                   onBrush: setSculptBrush,
                 } : null}
                 closeTo={onSkin && markAt ? markAt : placeAt}
+                photo={photoWork && { camera: photoWork.camera, place: photoPlace, linked: photoLinked || photoLayout === 'over', onFree: freePhoto, beside: photoLayout === 'beside' }}
               />
               {lookingAtMade && (
                 <MadeBar
@@ -681,7 +712,21 @@ export const CharacterCreator: React.FC = () => {
                   onClose={() => setShownMade(null)}
                 />
               )}
-              {!lookingAtMade && <>
+              {photoWork && kit && !lookingAtMade && (
+                <PhotoBoard
+                  work={photoWork}
+                  points={photoPoints(kit, photoWork.view)}
+                  layout={photoLayout}
+                  onLayout={setPhotoLayout}
+                  cover={photoCover}
+                  onCover={setPhotoCover}
+                  place={photoPlace}
+                  onPlace={setPhotoPlace}
+                  linked={photoLinked}
+                  onLink={() => setPhotoLinked(true)}
+                />
+              )}
+              {!lookingAtMade && !photoWork && <>
               <div role="toolbar" aria-label="Change the character" className="absolute left-2 top-2 flex items-center gap-0.5 rounded bg-ground/80 p-0.5">
                 {onPiercings && (
                   <>
@@ -749,13 +794,13 @@ export const CharacterCreator: React.FC = () => {
               />
               </>}
               <div role="toolbar" aria-label="View" className="absolute right-2 top-2 flex items-center gap-0.5 rounded bg-ground/80 p-0.5">
-                <Segmented label="Look at" value={view} onChange={setView} options={onPiercings ? PIERCING_VIEWS : onSkin ? SKIN_VIEWS.map((option) => ({ ...option, disabled: option.value === 'close' && !markAt })) : VIEWS} className="!bg-transparent" />
-                <span className="mx-0.5 h-4 w-px bg-line" />
+                {!photoWork && <><Segmented label="Look at" value={view} onChange={setView} options={onPiercings ? PIERCING_VIEWS : onSkin ? SKIN_VIEWS.map((option) => ({ ...option, disabled: option.value === 'close' && !markAt })) : VIEWS} className="!bg-transparent" />
+                <span className="mx-0.5 h-4 w-px bg-line" /></>}
                 <Segmented label="Lighting" value={lighting} onChange={setLighting} options={LIGHTING_OPTIONS} className="!bg-transparent" />
-                <span className="mx-0.5 h-4 w-px bg-line" />
+                {!photoWork && <><span className="mx-0.5 h-4 w-px bg-line" />
                 <IconButton label="Floor" active={floor} onClick={() => setFloor((value) => !value)}><GridIcon size={14} /></IconButton>
                 <IconButton label="Turntable" shortcut="T" active={turntable} onClick={() => setTurntable((value) => !value)}><RotateIcon size={14} /></IconButton>
-                <IconButton label="Frame the character" shortcut="F" onClick={frame}><FrameIcon size={14} /></IconButton>
+                <IconButton label="Frame the character" shortcut="F" onClick={frame}><FrameIcon size={14} /></IconButton></>}
               </div>
             </StageBoundary>
           ) : (
@@ -798,7 +843,7 @@ export const CharacterCreator: React.FC = () => {
               {(saving || downloading) && <Spinner className="text-accent" />}
               {status}
             </span>
-            <Button ref={qualityButton} size="lg" aria-expanded={qualityOpen} disabled={!kit || saving} onClick={() => setQualityOpen((value) => !value)}>
+            <Button ref={qualityButton} size="lg" aria-expanded={qualityOpen} disabled={!kit || saving || onPhoto} onClick={() => setQualityOpen((value) => !value)}>
               Quality: {preset ? PRESET_LABELS[preset] : 'My own'}
               <ChevronUpIcon size={11} />
             </Button>
@@ -810,8 +855,8 @@ export const CharacterCreator: React.FC = () => {
                 </Button>
               </div>
             </Popover>
-            <Button size="lg" disabled={!kit || saving || downloading} onClick={() => void downloadModel()} icon={<DownloadIcon size={13} />}>Download</Button>
-            <Button variant="primary" size="lg" disabled={!kit || saving || (Boolean(draft.modelId) && !dirty)} onClick={() => void save()}>
+            <Button size="lg" disabled={!kit || saving || downloading || onPhoto} onClick={() => void downloadModel()} icon={<DownloadIcon size={13} />}>Download</Button>
+            <Button variant="primary" size="lg" disabled={!kit || saving || onPhoto || (Boolean(draft.modelId) && !dirty)} onClick={() => void save()}>
               {draft.modelId ? 'Save changes' : 'Add to project'}
             </Button>
           </div>
@@ -820,7 +865,20 @@ export const CharacterCreator: React.FC = () => {
 
       <PanelEdge side="right" width={right.width} onResize={right.setWidth} onDone={right.save} min={right.min} max={right.max} label="Resize the settings panel" />
       <aside style={{ width: right.width }} className="flex shrink-0 flex-col bg-panel">
-        <div className="flex shrink-0 items-center gap-1 border-b border-line px-2 py-1">
+        {photoWork && kit && (
+          <PhotoSettings
+            kit={kit}
+            work={photoWork}
+            onKeep={() => {
+              lastChange.current = null;
+              changeRecipe(photoWork.recipe, 'photo');
+              setView('face');
+              setPhotoFrom(null);
+            }}
+            onLeave={() => setPhotoFrom(null)}
+          />
+        )}
+        {!photoWork && <><div className="flex shrink-0 items-center gap-1 border-b border-line px-2 py-1">
           <Segmented label="Settings" value={page} onChange={choosePage} options={PAGES} className="!grid !h-auto min-w-0 flex-1 grid-cols-5 [&>button]:px-0" />
           <IconButton label={PAGE_ROLL[page]?.label ?? 'Nothing to roll here'} shortcut="R" disabled={!kit || !PAGE_ROLL[page]} onClick={() => PAGE_ROLL[page] && roll(PAGE_ROLL[page].part)}><DiceIcon size={14} /></IconButton>
         </div>
@@ -830,6 +888,7 @@ export const CharacterCreator: React.FC = () => {
               kit={kit}
               recipe={draft.recipe}
               onChange={changeRecipe}
+              onPhoto={matchPhoto}
               others={characters.filter((character) => character.id !== draft.modelId).map((character) => ({
                 id: character.id,
                 name: shownName(character),
@@ -884,7 +943,7 @@ export const CharacterCreator: React.FC = () => {
               onLookAt={setView}
             />
           )}
-        </div>
+        </div></>}
       </aside>
     </div>
   );
