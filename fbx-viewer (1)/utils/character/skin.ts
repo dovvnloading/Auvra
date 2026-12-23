@@ -1,6 +1,8 @@
 import { coilyStyle } from './coilyHair';
 import { scarStrokes } from './detail';
 import { beardLook, hairLook, rootColour } from './hairDye';
+import type { FantasyEyes } from './fantasy';
+import type { FantasySkinLook } from './fantasyShaders';
 import type { CharacterKit } from './kit';
 import { holesInSkin } from './piercedSkin';
 import type { CharacterRecipe } from './recipe';
@@ -49,9 +51,11 @@ export interface SkinLook {
   holes: number[];
   /** What was put on it by hand. */
   marks: readonly MarkLayer[];
+  /** Its colour, pattern and scales if it is no person's. */
+  fantasy: FantasySkinLook;
 }
 
-export interface EyeLook {
+export interface EyeLook extends Omit<FantasyEyes, 'glow' | 'colour'> {
   eyeColour: string;
   /** 0 for the young, 1 for the old: old eyes are yellower and more veined. */
   old: number;
@@ -125,9 +129,13 @@ export const skinLook = (kit: CharacterKit, recipe: CharacterRecipe, positions: 
   scars: scarStrokes(recipe.scars),
   holes: holesInSkin(kit, recipe.piercings, positions),
   marks: recipe.marks,
+  fantasy: recipe.fantasy,
 });
 
-export const eyeLook = (recipe: CharacterRecipe): EyeLook => ({ eyeColour: recipe.eyeColour, old: oldShare(recipe) });
+export const eyeLook = (recipe: CharacterRecipe): EyeLook => {
+  const { glow: _glow, colour, ...eyes } = recipe.fantasy.eyes;
+  return { eyeColour: colour ?? recipe.eyeColour, old: oldShare(recipe), ...eyes };
+};
 
 /** An eye colour with a name: an iris's colour round the pupil, then out toward its rim. */
 export interface EyeColour { id: string; label: string; inner: string; outer: string }

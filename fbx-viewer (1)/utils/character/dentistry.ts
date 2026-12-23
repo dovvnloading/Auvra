@@ -593,6 +593,9 @@ const breakOff = (places: Vector[], round: number, { from, slope }: { from: numb
 
 const CAPS: ReadonlySet<ToothWork | null> = new Set(['gold', 'silver', 'rose', 'black', 'frame'] as const);
 
+/** How far each tooth from the middle back comes to a point when all are pointed. */
+const SHARPENED = [1, 1, 1, 0.85, 0.7, 0.4, 0.3, 0.2] as const;
+
 /** Moves one tooth's vertices to where the look has them; `on` is where on the tooth they are, and is told what broke off. */
 const shapeTooth = ({ teeth }: Mouthful, look: TeethLook, tooth: number, places: Float32Array, on: Float32Array): void => {
   const { vertices, round, middle, along, out, bite, size, gumLine } = teeth[tooth];
@@ -620,6 +623,8 @@ const shapeTooth = ({ teeth }: Mouthful, look: TeethLook, tooth: number, places:
   const flat = wornTo(look, tooth);
   const broken = breakOf(look, tooth);
   const point = number === 3 ? look.canines : 0;
+  const fang = number === 3 ? look.fangs * (upper ? 1 : 0.3) : 0;
+  const sharp = look.sharp * SHARPENED[number - 1];
   const grown = vertices.map((vertex) => readAt(on, vertex * 3));
   if (broken) {
     breakOff(grown, round, broken, tooth);
@@ -643,6 +648,19 @@ const shapeTooth = ({ teeth }: Mouthful, look: TeethLook, tooth: number, places:
       x *= taper;
       z *= taper;
       y += 0.24 * point * free * free;
+    }
+    if (sharp) {
+      const taper = 1 - 0.88 * sharp * free ** 1.25;
+      x *= taper;
+      z *= mix(1, taper, 0.7);
+      y += 0.16 * sharp * (1 - Math.min(1, Math.abs(x) * 1.4)) * free ** 3;
+    }
+    if (fang) {
+      // Drawn out to a point that bends back.
+      const taper = 1 - 0.6 * fang * free ** 1.6;
+      x *= taper;
+      z = z * taper - 0.3 * fang * free ** 3;
+      y += 0.95 * fang * free ** 1.6;
     }
     let from: Vector = plus(plus([along[0] * x * size[0] * narrow * swell, 0, along[2] * x * size[0] * narrow * swell], out, z * size[2] * swell), bite, 0);
     // It leans and turns about where it comes out of the gum.

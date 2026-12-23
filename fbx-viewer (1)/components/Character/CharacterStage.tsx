@@ -56,7 +56,8 @@ const STAGE_UNIT = 2;
 interface Rig {
   environment: number;
   ambient: number;
-  lights: { from: [number, number, number]; intensity: number; color: string }[];
+  /** Those that are `shadowed` are kept off what lies behind something else: the strongest from before, and that from behind, which would shine through heads into ears and noses. */
+  lights: { from: [number, number, number]; intensity: number; color: string; shadowed?: boolean }[];
   /** What the character's eyes and skin reflect, and the light that gives them from all round. */
   panels: LightPanel[];
   surround: string;
@@ -68,9 +69,9 @@ const PORTRAIT: Record<StageLighting, Rig> = {
     environment: 0.9,
     ambient: 0,
     lights: [
-      { from: [3.4, 4.6, 5], intensity: 2.1, color: '#fff1e2' },
+      { from: [3.4, 4.6, 5], intensity: 2.1, color: '#fff1e2', shadowed: true },
       { from: [-5, 2, 3.5], intensity: 0.45, color: '#dbe6ff' },
-      { from: [-3.6, 4.2, -5], intensity: 2.2, color: '#eaf1ff' },
+      { from: [-3.6, 4.2, -5], intensity: 2.2, color: '#eaf1ff', shadowed: true },
       { from: [4.5, 3, -4.5], intensity: 1.1, color: '#ffe9d2' },
     ],
     panels: [
@@ -84,7 +85,7 @@ const PORTRAIT: Record<StageLighting, Rig> = {
   daylight: {
     environment: 1.1,
     ambient: 0,
-    lights: [{ from: [6, 8, 4.5], intensity: 3, color: '#fff3e0' }],
+    lights: [{ from: [6, 8, 4.5], intensity: 3, color: '#fff3e0', shadowed: true }],
     panels: [
       { color: '#bcd7ff', intensity: 1.5, position: [0, 7, 0], scale: [22, 22] },
       { color: '#fff1da', intensity: 9, position: [6, 7, 4.5], scale: [1.6, 1.6] },
@@ -322,7 +323,7 @@ export const CharacterStage: React.FC<CharacterStageProps> = ({ figure, view, li
       <AuvraCanvas surfaceId="preview-character-creator" role="preview" frameloop="demand" shadows="soft" camera={{ position: [0.8, 1.3, 4], fov: 30, near: 0.01, far: 200 }} className="absolute inset-0">
         <PortraitSurround lighting={lighting} />
         {rig.ambient > 0 && <ambientLight intensity={rig.ambient} />}
-        {rig.lights.map((light, index) => <StageLight key={light.from.join()} from={light.from} intensity={light.intensity} color={light.color} unit={STAGE_UNIT} casts={floor && index === 0} />)}
+        {rig.lights.map((light) => <StageLight key={light.from.join()} from={light.from} intensity={light.intensity} color={light.color} unit={STAGE_UNIT} casts={floor && Boolean(light.shadowed)} />)}
 
         <primitive object={figure.root} />
 

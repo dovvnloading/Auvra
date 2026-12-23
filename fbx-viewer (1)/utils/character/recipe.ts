@@ -1,6 +1,7 @@
 import { DEFAULT_MACROS, canDiffer, fromSides, isOneWay, sidesOf, type BodyMacros } from './body';
 import { CLOTH_PARTS, CLOTH_PATTERNS, GARMENTS, PATTERN_SIZES, PLAIN_CLOTH, SLOT_PARTS, isUndyed, type ClothLook, type ClothPart } from './clothLook';
 import { BEARDS, MAKEUP_COLOURS, PLAIN_SKIN, SCARS, type MakeupColours, type SkinDetails } from './detail';
+import { NO_FANTASY, changedFantasy, readFantasy, type Fantasy } from './fantasy';
 import { readGlasses, sameGlasses, type Glasses } from './glasses';
 import { NO_BEADS, readBeads, sameBeads, type HairBeads } from './hairBeads';
 import { PLAIN_DYE, readDye, sameDye, type HairDye } from './hairDye';
@@ -71,6 +72,8 @@ export interface CharacterRecipe {
   piercings: Piercings;
   /** Tattoos, scars, paint and the like put on the skin by hand, the lowest first. */
   marks: readonly MarkLayer[];
+  /** What it has that no person has: skin, eyes and ears of another kind. */
+  fantasy: Fantasy;
   /** Lines it says and performances of its face, saved with it as animations. */
   takes: readonly Take[];
 }
@@ -199,6 +202,7 @@ export const startingRecipe = (body: 'female' | 'male'): CharacterRecipe => ({
   teeth: PLAIN_TEETH,
   piercings: NO_PIERCINGS,
   marks: NO_MARKS,
+  fantasy: NO_FANTASY,
   takes: NO_TAKES,
 });
 
@@ -287,6 +291,7 @@ export const readRecipe = (kit: CharacterKit, stored: unknown): CharacterRecipe 
     teeth: readTeeth(source.teeth),
     piercings: readPiercings(source.piercings),
     marks: readMarks(source.marks),
+    fantasy: readFantasy(source.fantasy, isEyeColour),
     takes: readTakes(source.takes),
   };
 };
@@ -318,6 +323,7 @@ export const changedSettings = (a: CharacterRecipe, b: CharacterRecipe): string[
   ...changedTeeth(a.teeth, b.teeth),
   ...changedPiercings(a.piercings, b.piercings),
   ...(sameMarks(a.marks, b.marks) ? [] : ['marks']),
+  ...changedFantasy(a.fantasy, b.fantasy),
   ...(sameTakes(a.takes, b.takes) ? [] : ['takes']),
 ];
 

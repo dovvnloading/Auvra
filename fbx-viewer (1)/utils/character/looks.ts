@@ -13,6 +13,8 @@ export const roughnessOf = (item: KitItem): number => (item.kind === 'eyes' ? EY
 
 /** Eyes: a soft white and iris under a clear, wet coat. */
 export const EYES = { roughness: 0.42, coat: 1, coatRoughness: 0.025 } as const;
+/** How bright irises that shine of themselves are at their brightest, against their colour in plain light. */
+export const EYES_BRIGHTEST = 2.2;
 
 /** Teeth sit in the shade of the mouth, which nothing else tells the light. */
 export const TEETH_SHADE = 0.92;

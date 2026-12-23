@@ -101,10 +101,10 @@ export const ItemPicker: React.FC<{
   onChange: (id: string | null) => void;
   /** Names under the pictures, for add-ons whose names say what they are. */
   captions?: boolean;
-  columns?: 3 | 4 | 5 | 6;
+  columns?: 3 | 4 | 5 | 6 | 7;
   disabled?: boolean;
 }> = ({ label, choices, value, onChange, captions = false, columns = 3, disabled = false }) => (
-  <div role="group" aria-label={label} className={`grid gap-1 ${{ 3: 'grid-cols-3', 4: 'grid-cols-4', 5: 'grid-cols-5', 6: 'grid-cols-6' }[columns]}`}>
+  <div role="group" aria-label={label} className={`grid gap-1 ${{ 3: 'grid-cols-3', 4: 'grid-cols-4', 5: 'grid-cols-5', 6: 'grid-cols-6', 7: 'grid-cols-7' }[columns]}`}>
     {choices.map((choice) => {
       const chosen = choice.id === value;
       return (

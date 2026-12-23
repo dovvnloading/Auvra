@@ -9,6 +9,7 @@ import { jewelleryOf } from './jewellery';
 import type { CharacterKit, KitItem } from './kit';
 import { spotOnBody } from './piercedSkin';
 import { spotOf, type PiercingId } from './piercings';
+import { hairOffEars } from './pointedEars';
 import { wornItemIds, type CharacterRecipe } from './recipe';
 import { TAILORED_SLOTS, tailoredNamed } from './tailor/garments';
 import type { TailorsWork } from './tailor/shop';
@@ -26,7 +27,7 @@ export const wornItems = (kit: CharacterKit, recipe: CharacterRecipe, positions:
     items.push(...work.made.filter(({ tailored }) => tailored && recipe.clothes[tailored.slot]));
   }
   const at = items.findIndex(({ kind }) => kind === 'hair');
-  if (at >= 0) items[at] = laidOver(kit, items[at], items, positions);
+  if (at >= 0) items[at] = laidOver(kit, recipe.fantasy.ears.long > 0 ? hairOffEars(kit, items[at]) : items[at], items, positions);
   const hair = items[at];
   const beads = hair?.grown && takesBeads(hair.id) ? beadsIn(kit, hair, recipe.hairBeads) : null;
   if (beads) items.push(beads);

@@ -22,7 +22,7 @@ import type { CharacterRecipe } from './recipe';
 import type { BodyPoint, Carry } from './shaping';
 import { spotOnBody } from './piercedSkin';
 import { PIERCING_SPOTS, areaOf, spotOf, type PiercingId, type PiercingSpot } from './piercings';
-import { BEARD_ROUGHNESS, BEARD_SPECULAR, COILS_RELIEF, EYES, HAIR_DRAWN_OUT, HAIR_SPECULAR, HAIR_UNDER_SHADE, JEWELLERY_COAT, LENSES, MOUTH_SPECULAR, SPIT, TEETH_SHADE, coilsRoughness, hairHighlight, isPolished, roughnessOf } from './looks';
+import { BEARD_ROUGHNESS, BEARD_SPECULAR, COILS_RELIEF, EYES, EYES_BRIGHTEST, HAIR_DRAWN_OUT, HAIR_SPECULAR, HAIR_UNDER_SHADE, JEWELLERY_COAT, LENSES, MOUTH_SPECULAR, SPIT, TEETH_SHADE, coilsRoughness, hairHighlight, isPolished, roughnessOf } from './looks';
 import { eyeLook, skinLook, type SkinLook } from './skin';
 import { changedAreas, designEdge, designUnder, layersIn, sameLayers, type EdgePlace } from './markReach';
 import type { MarkLayer, Placed } from './skinMarks';
@@ -640,6 +640,9 @@ export class CharacterFigure {
   private readonly painter: SkinPainter;
   private readonly skins: Readonly<Record<SkinPart, PartSkin>> = { face: new PartSkin('face'), body: new PartSkin('body') };
   private readonly eyes = paintedTexture(true);
+  /** What shines of itself in them, and the eyes it was last painted for. */
+  private readonly eyesGlow = paintedTexture(true);
+  private glowOf: string | null = null;
   /** What each painted picture was last painted from. */
   private readonly painted = new Map<SkinPicture | 'eyes', string>();
   /** The marks each of the skin's pictures was last painted with, by part and picture, and those since painted on in places. */
@@ -1234,6 +1237,10 @@ export class CharacterFigure {
         if (this.painted.get('eyes') !== eyesKey) {
           takePicture(this.eyes, this.painter.paintEyes(eyes));
           this.painted.set('eyes', eyesKey);
+        } else if (this.recipe.fantasy.eyes.glow > 0 && this.glowOf !== eyesKey) {
+          takePicture(this.eyesGlow, this.painter.paintEyes(eyes, true));
+          this.glowOf = eyesKey;
+          this.lightEyes(this.recipe.fantasy.eyes.glow);
         } else if (teethPicture) {
           takePicture(this.teeth[teethPicture], this.painter.paintTeeth(teeth, teethPicture));
           this.paintedTeeth.set(teethPicture, teethPictureKey(teeth, teethPicture));
@@ -1417,6 +1424,19 @@ export class CharacterFigure {
     const out = new Float32Array(this.shaper.positions);
     for (const [id, amount] of moves) addExpression(this.kit, this.recipe.macros, this.shaper.positions, id, amount, out);
     return out;
+  }
+
+  /** Has the irises shine of themselves, once there is a picture of what shines. */
+  private lightEyes(glow: number): void {
+    const map = glow > 0 && this.glowOf !== null ? this.eyesGlow : null;
+    for (const { item, material } of this.parts.values()) {
+      if (item.kind !== 'eyes') continue;
+      material.emissive.setScalar(map ? 1 : 0);
+      material.emissiveIntensity = glow * EYES_BRIGHTEST;
+      if (material.emissiveMap === map) continue;
+      material.emissiveMap = map;
+      material.needsUpdate = true;
+    }
   }
 
   private surfaceOf(item: KitItem): SurfaceGeometry {
@@ -1776,6 +1796,7 @@ export class CharacterFigure {
 
   private paintMaterials(recipe: CharacterRecipe): void {
     this.tintHair(recipe);
+    this.lightEyes(recipe.fantasy.eyes.glow);
     for (const part of this.parts.values()) {
       const { kind } = part.item;
       const materials = [part.material, ...(part.fringe ? [part.fringe.material as THREE.MeshStandardMaterial] : []), ...(part.locks?.materials ?? [])];
@@ -1879,7 +1900,7 @@ export class CharacterFigure {
       colour.dispose();
       surface.dispose();
     }
-    for (const texture of [this.eyes, ...Object.values(this.teeth)]) {
+    for (const texture of [this.eyes, this.eyesGlow, ...Object.values(this.teeth)]) {
       texture.dispose();
       (texture.image as ImageBitmap | null)?.close();
     }

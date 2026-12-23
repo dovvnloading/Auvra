@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import type { CharacterRecipe } from '../../utils/character/recipe';
 import {
-  BAND_COLOURS, GEM_COLOURS, GEM_CUTS, GUM_COLOURS, MOST_SEED, PLAIN_TEETH, TEETH, TEETH_AMOUNTS, TEETH_SETS, TOOTH_COLOURS, TOOTH_STANDS, TOOTH_WORK,
+  BAND_COLOURS, GEM_COLOURS, GEM_CUTS, GUM_COLOURS, MOST_SEED, PLAIN_TEETH, TEETH, TEETH_SETS, TOOTH_COLOURS, TOOTH_STANDS, TOOTH_WORK,
   changedTeeth, leastOf, withCare, type Gem, type TeethAmount, type TeethLook, type ToothCare, type ToothId, type ToothStand, type ToothWork,
 } from '../../utils/character/teeth';
 import { DiceIcon, ResetIcon } from '../UI/Icons';
@@ -25,7 +25,9 @@ const AMOUNT_WORDS: Record<TeethAmount, { label: string; hint: string }> = {
   gaps: { label: 'Gaps', hint: 'Room between the teeth' },
   frontGap: { label: 'Front gap', hint: 'The gap between the two upper front teeth' },
   worn: { label: 'Worn down', hint: 'Edges and points ground away' },
-  canines: { label: 'Pointed canines', hint: 'Longer and sharper, up to fangs' },
+  canines: { label: 'Pointed canines', hint: 'A little longer and sharper, as some people have them' },
+  fangs: { label: 'Fangs', hint: 'Upper canines drawn out to long points' },
+  sharp: { label: 'All pointed', hint: 'Every tooth filed to a point, as a shark has them' },
   stains: { label: 'Stains', hint: 'Yellow and brown, most of all by the gums' },
   size: { label: 'Size', hint: 'Smaller or bigger teeth' },
   corners: { label: 'Shape', hint: 'Square teeth with sharp corners, or round ones' },
@@ -33,7 +35,7 @@ const AMOUNT_WORDS: Record<TeethAmount, { label: string; hint: string }> = {
   receding: { label: 'Receding', hint: 'Gums drawn back, so the teeth look longer and their roots show' },
   sore: { label: 'Sore', hint: 'Red, swollen edges round the teeth' },
 };
-const AMOUNT_ORDER: readonly TeethAmount[] = ['size', 'corners', 'bite', 'crooked', 'gaps', 'frontGap', 'canines', 'worn', 'stains'];
+const AMOUNT_ORDER: readonly TeethAmount[] = ['size', 'corners', 'bite', 'crooked', 'gaps', 'frontGap', 'canines', 'fangs', 'sharp', 'worn', 'stains'];
 const GUM_AMOUNTS: readonly TeethAmount[] = ['receding', 'sore'];
 
 /** What the two ends of a setting that goes both ways are called: below nothing, and above it. */

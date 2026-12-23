@@ -27,6 +27,7 @@ import { MOUTH_POSES, type MouthPose } from './mouthPoses';
 import { PeopleSettings, rollAgain } from './PeopleSettings';
 import { PiercingSettings } from './PiercingSettings';
 import { RoleBar } from './RoleBar';
+import { FantasySettings } from './FantasySettings';
 import { SculptSettings, useSculptBrush } from './SculptSettings';
 import { SkinSettings } from './SkinSettings';
 import { StageBoundary } from './StageBoundary';
@@ -45,6 +46,7 @@ const PAGES: readonly { value: SettingsPage; label: string; hint: string }[] = [
   { value: 'piercings', label: 'Piercings', hint: 'Rings, studs and stones in the ears, face and body, and the holes they leave' },
   { value: 'hair', label: 'Hair', hint: 'Hair style and colour' },
   { value: 'clothes', label: 'Clothes', hint: 'Tops, bottoms and jackets made to fit, shoes, hats and whole outfits' },
+  { value: 'fantasy', label: 'Fantasy', hint: 'Elves, orcs, lizard folk and others: skin of any colour, scales, eyes, ears and fangs' },
 ];
 
 const VIEWS: readonly { value: CharacterView; label: string; hint: string }[] = [
@@ -62,7 +64,7 @@ const LIGHTING_OPTIONS: readonly { value: StageLighting; label: string; hint: st
 ];
 
 /** Each page's view: the face for what is on the head, the mouth for the teeth, close up for piercings, the whole body for the rest. */
-const PAGE_VIEW: Record<SettingsPage, CharacterView> = { people: 'face', body: 'body', face: 'face', sculpt: 'face', skin: 'body', teeth: 'mouth', piercings: 'close', hair: 'face', clothes: 'body' };
+const PAGE_VIEW: Record<SettingsPage, CharacterView> = { people: 'face', body: 'body', face: 'face', sculpt: 'face', skin: 'body', teeth: 'mouth', piercings: 'close', hair: 'face', clothes: 'body', fantasy: 'face' };
 
 /** What the dice makes anew on each page; sculpting is all by hand. */
 const PAGE_ROLL: Partial<Record<SettingsPage, { part: RollPart; label: string }>> = {
@@ -74,6 +76,7 @@ const PAGE_ROLL: Partial<Record<SettingsPage, { part: RollPart; label: string }>
   piercings: { part: 'piercings', label: 'Other piercings at random' },
   hair: { part: 'hair', label: 'New hair at random' },
   clothes: { part: 'clothes', label: 'New clothes at random' },
+  fantasy: { part: 'fantasy', label: 'Other folk at random' },
 };
 
 /** Import settings of a made character: its own size, which is in metres. */
@@ -738,8 +741,8 @@ export const CharacterCreator: React.FC = () => {
 
       <PanelEdge side="right" width={right.width} onResize={right.setWidth} onDone={right.save} min={right.min} max={right.max} label="Resize the settings panel" />
       <aside style={{ width: right.width }} className="flex shrink-0 flex-col bg-panel">
-        <div className="flex h-8 shrink-0 items-center justify-between border-b border-line px-2">
-          <Segmented label="Settings" value={page} onChange={choosePage} options={PAGES} />
+        <div className="flex shrink-0 items-center gap-1 border-b border-line px-2 py-1">
+          <Segmented label="Settings" value={page} onChange={choosePage} options={PAGES} className="!grid !h-auto min-w-0 flex-1 grid-cols-5 [&>button]:px-0" />
           <IconButton label={PAGE_ROLL[page]?.label ?? 'Nothing to roll here'} shortcut="R" disabled={!kit || !PAGE_ROLL[page]} onClick={() => PAGE_ROLL[page] && roll(PAGE_ROLL[page].part)}><DiceIcon size={14} /></IconButton>
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto">
@@ -780,7 +783,8 @@ export const CharacterCreator: React.FC = () => {
           {kit && page === 'sculpt' && (
             <SculptSettings kit={kit} recipe={draft.recipe} onChange={changeRecipe} brush={sculptBrush} onBrush={setSculptBrush} />
           )}
-          {kit && page !== 'people' && page !== 'sculpt' && page !== 'skin' && page !== 'teeth' && page !== 'piercings' && (
+          {kit && page === 'fantasy' && <FantasySettings recipe={draft.recipe} onChange={changeRecipe} />}
+          {kit && page !== 'people' && page !== 'sculpt' && page !== 'skin' && page !== 'teeth' && page !== 'piercings' && page !== 'fantasy' && (
             <CharacterSettings
               kit={kit}
               recipe={draft.recipe}

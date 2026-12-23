@@ -1,5 +1,6 @@
 import { AGE_PIECES } from './ageLines';
 import { MOST_STROKES } from './detail';
+import { PUPIL_SHAPES, fantasySkin } from './fantasyShaders';
 import { MARKED } from './markShaders';
 import { naturalSkin } from './naturalSkin';
 import { MOST_HOLES } from './piercedSkin';
@@ -338,7 +339,7 @@ uniform float gloss;
 uniform vec4 ageEnds[${AGE_PIECES}];
 uniform vec4 ageForms[${AGE_PIECES}];
 out vec4 result;
-${TOOLS}${MARKS}${HOLES}${MARKED}${naturalSkin(EACH_NEIGHBOUR)}
+${TOOLS}${MARKS}${HOLES}${MARKED}${naturalSkin(EACH_NEIGHBOUR)}${fantasySkin(EACH_NEIGHBOUR)}
 /** What lines of age do here: how far the skin stands in or out (mm), and how deep in a line it is, 0 to 1. */
 vec2 agedAt(vec3 place, vec3 mm) {
   if (old < 0.02 || place.y < 5.2 || place.z < 0.25 || place.y > 8.0) return vec2(0.0);
@@ -432,6 +433,14 @@ void main() {
   float stretched = stretchedAt(at, limb);
   height -= 0.2 * stretched;
   rough = mix(rough, 0.42, 0.6 * stretched);
+  // Scales, and cracks that go into the skin (fantasyShaders.ts).
+  if (scaled.x > 0.0) {
+    vec3 scale = scaleAt(vPlace, texel);
+    height = mix(height, 0.35 * height + min(0.95, 0.075 * scaled.y) * (scale.y - 0.5), scale.x);
+    rough = mix(rough, mix(mix(0.6, 0.2, scaled.z), 0.7, 1.0 - smoothstep(0.0, 0.5, scale.y)), scale.x);
+    pit *= 1.0 - scale.x;
+  }
+  if (patternForm.x > 5.5) height -= 0.5 * patternAt(vPlace, at, limb);
   vec2 nail = nailAt(at);
   height = mix(height, 0.12 * polish.a, nail.x);
   rough = mix(rough, mix(0.4, 0.2, polish.a), nail.x);
@@ -557,7 +566,7 @@ uniform vec4 eyeshadow;
 uniform vec4 blush;
 uniform float eyeliner;
 out vec4 result;
-${TOOLS}${MARKS}${GROWTH}${HOLES}${MARKED}${naturalSkin(EACH_NEIGHBOUR)}
+${TOOLS}${MARKS}${GROWTH}${HOLES}${MARKED}${naturalSkin(EACH_NEIGHBOUR)}${fantasySkin(EACH_NEIGHBOUR)}
 /** A patch of forehead, in the picture: plain skin, to stand in for the painted scalp. */
 const vec2 FOREHEAD = vec2(0.795, 0.5176);
 
@@ -589,6 +598,15 @@ void main() {
   // The scalp: the stored pictures have stubble of one colour painted on. Its light and dark is kept, in the hair's colour.
   float scalp = scalpShare(vPlace);
   vec3 plain = toLinear(textureLod(skin, FOREHEAD, 5.0).rgb);
+  // The lining of the mouth, whose place in the pictures is that in mouth.ts, is flesh whatever the skin is.
+  bool lining = vUv.x > 0.755 && vUv.y > 0.855 && vPlace.y > 6.0;
+  if (dyed.a > 0.0 && !lining) {
+    // No skin is dyed evenly: here and there it is a little warmer, colder or darker.
+    vec3 dye = dyed.rgb * (1.0 + 0.3 * (vec3(clouds(mm * 0.03 + 41.0), clouds(mm * 0.03 + 61.0), clouds(mm * 0.03 + 81.0)) - 0.5));
+    colour = mix(colour, dyedSkin(colour, plain, dye, mix(0.55, 0.3, lips)), dyed.a);
+    plain = mix(plain, dyed.rgb, dyed.a);
+  }
+  vec3 stored = colour;
   float stubble = clamp(1.0 - lightOf(colour) / max(lightOf(plain), 1e-3), 0.0, 1.0);
   float grown = clamp((0.45 + 1.1 * stubble) * roots, 0.0, 1.0)
     // The skin shows between pale roots, which stand out from it far less than dark ones.
@@ -598,7 +616,7 @@ void main() {
   colour = mix(colour, mix(bare, hairColour, grown), scalp);
   float covered = scalp * grown;
   if (mapped > 0.5) {
-    colour = mix(toLinear(texture(skin, vUv).rgb), bare, scalp);
+    colour = mix(stored, bare, scalp);
     // Cut short it is dots, and where it is cut to the skin only the shadow of them.
     vec2 at = scalpPlace(vPlace);
     float here = vPlace.y > 6.4 ? textureLod(scalpMap, at, 0.0).r : 0.0;
@@ -629,6 +647,18 @@ void main() {
   // Arms and legs: what the sun has reached, knuckles and elbows, veins, and the spots of age.
   vec3 at = oneSide(vPlace);
   Limb limb = limbAt(at);
+  // Paler below, patterned and scaled (fantasyShaders.ts).
+  if (!lining) {
+    float shade = clamp(lightOf(colour) / max(lightOf(plain), 1e-3), 0.3, 1.6);
+    if (paler > 0.0) colour = mix(colour, mix(plain, vec3(0.78, 0.68, 0.52), 0.62) * shade, 0.92 * paler * skinOnly * (1.0 - 0.75 * lips) * smoothstep(0.75, 0.15, upperSide(at, limb) + 0.25 * (patchy - 0.5)));
+    if (patterned.a > 0.0) colour = mix(colour, patterned.rgb * mix(1.0, shade, 0.8), patternAt(vPlace, at, limb) * (1.0 - (patternForm.x < 3.5 ? 0.75 : 0.1) * lips) * (1.0 - covered));
+    if (scaled.x > 0.0) {
+      vec3 scale = scaleAt(vPlace, max(length(dFdx(mm)), length(dFdy(mm))));
+      vec3 own = mix(colour, mix(scaleColour.rgb, colour, 0.18) * mix(1.0, shade, 0.5), scaleColour.a) * mix(0.74, 1.24, scale.z);
+      // Dark between them, and lightest along the far edge of each.
+      colour = mix(colour, own * mix(0.36, 1.12, smoothstep(0.05, 0.95, scale.y)), scale.x * (1.0 - covered));
+    }
+  }
   if (weather.x > 0.0) colour *= mix(vec3(1.0), mix(vec3(0.73, 0.53, 0.41), vec3(0.68, 0.62, 0.6), tone), clamp(weather.x * sunnedAt(at, limb), 0.0, 1.0) * skinOnly);
   float joint = jointsAt(at, limb) * worn.x * (0.75 + 0.5 * blood);
   colour *= mix(vec3(1.0), mix(vec3(0.99, 0.7, 0.67), vec3(0.6, 0.55, 0.55), tone), clamp(joint, 0.0, 1.0));
@@ -761,8 +791,8 @@ void main() {
     colour = mix(colour, beardColour * mix(0.42, 0.7, lightOf(beardColour)), (0.85 - 0.5 * lightOf(beardColour)) * behind * smoothstep(0.02, 0.3, bearded));
   }
 
-  // The lining of the mouth goes into the dark towards the throat (its place in the pictures is that in mouth.ts).
-  if (vUv.x > 0.755 && vUv.y > 0.855 && vPlace.y > 6.0) colour *= mix(0.14, 0.78, smoothstep(0.75, 1.4, vPlace.z));
+  // The lining of the mouth goes into the dark towards the throat.
+  if (lining) colour *= mix(0.14, 0.78, smoothstep(0.75, 1.4, vPlace.z));
 
   // Make-up, in the order it is put on.
   if (blush.a > 0.0) {
@@ -1086,16 +1116,27 @@ export const EYES_FRAGMENT = /* glsl */ `${HEAD}
 in vec2 vUv;
 uniform vec4 middles;
 uniform float irisSize;
+/** Each iris's colours, the character's left one's and its right one's: round the pupil, then toward the rim. */
 uniform vec3 innerColour;
 uniform vec3 outerColour;
-uniform float pupil;
+uniform vec3 innerRight;
+uniform vec3 outerRight;
+/** How much larger than people's the irises are, 1 as theirs. */
+uniform float irisGrown;
 uniform vec3 white;
 uniform float veins;
+/** 1 to draw only what shines of itself. */
+uniform float glowing;
 out vec4 result;
-${TOOLS}
+${TOOLS}${PUPIL_SHAPES}
 void main() {
   bool left = distance(vUv, middles.xy) < distance(vUv, middles.zw);
-  vec2 at = (vUv - (left ? middles.xy : middles.zw)) / irisSize;
+  // Where on the eye it is, by the size of a person's iris, and where on this one's own.
+  vec2 on = (vUv - (left ? middles.xy : middles.zw)) / irisSize;
+  // The eyes lie a little turned in their picture, each the other way.
+  float roll = left ? 0.127 : -0.127;
+  on = vec2(cos(roll) * on.x - sin(roll) * on.y, sin(roll) * on.x + cos(roll) * on.y);
+  vec2 at = on / irisGrown;
   float seed = left ? 0.0 : 40.0;
   float away = length(at);
   float turn = atan(at.y, at.x);
@@ -1103,37 +1144,45 @@ void main() {
   vec2 around = vec2(cos(turn), sin(turn));
 
   // The white: warmer and veined toward the corners.
-  float outward = smoothstep(1.0, 2.3, away);
+  float outward = smoothstep(1.0, 2.3, away * irisGrown);
   vec3 eyeWhite = white * mix(vec3(1.0), vec3(0.93, 0.70, 0.63), outward * 0.8);
   vec3 bend = vec3(at * 1.4, seed) + 0.5 * vec3(noise(vec3(at * 3.0, seed)), noise(vec3(at * 3.0, seed + 9.0)), 0.0);
   float vein = 1.0 - smoothstep(0.0, 0.07, abs(noise(bend * vec3(1.3, 3.4, 1.0)) - 0.5));
   vein = max(vein, 0.7 * (1.0 - smoothstep(0.0, 0.05, abs(noise(bend * vec3(2.6, 5.2, 1.0) + 13.0) - 0.5))));
-  eyeWhite = mix(eyeWhite, vec3(0.55, 0.09, 0.07), vein * veins * smoothstep(1.1, 2.1, away) * 0.7);
+  eyeWhite = mix(eyeWhite, vec3(0.55, 0.09, 0.07) * min(1.0, 0.25 + 1.4 * lightOf(white)), vein * veins * smoothstep(1.1, 2.1, away * irisGrown) * 0.7);
   eyeWhite *= 1.0 + 0.05 * (clouds(vec3(at * 2.0, seed)) - 0.5);
 
   // The iris: threads running out from the pupil, a paler ruffle round it and a dark rim.
   float threads = noise(vec3(around * 26.0, away * 1.6 + seed)) * 0.55 + noise(vec3(around * 52.0, away * 2.4 + seed)) * 0.45;
   float waves = noise(vec3(around * 7.0, away * 3.0 + seed));
-  float ruffle = pupil + 0.17 + 0.07 * waves;
-  vec3 iris = mix(innerColour, outerColour, smoothstep(ruffle - 0.08, ruffle + 0.22, away));
+  float ruffle = 0.17 + 0.07 * waves;
+  float outside = outsidePupil(at);
+  vec3 iris = mix(left ? innerColour : innerRight, left ? outerColour : outerRight, smoothstep(ruffle - 0.08, ruffle + 0.22, outside));
   iris *= 0.45 + 1.15 * pow(threads, 1.25);
-  iris *= 1.0 + 0.6 * exp(-pow((away - ruffle) / 0.05, 2.0)) * (0.4 + threads);
+  iris *= 1.0 + 0.6 * exp(-pow((outside - ruffle) / 0.05, 2.0)) * (0.4 + threads);
   // Holes in the weave show the dark behind it.
   vec3 holes = spots(vec3(around * 5.0, away * 5.0 + seed));
-  iris *= 1.0 - 0.45 * smoothstep(0.3, 0.12, holes.x) * smoothstep(ruffle, ruffle + 0.1, away);
+  iris *= 1.0 - 0.45 * smoothstep(0.3, 0.12, holes.x) * smoothstep(ruffle, ruffle + 0.1, outside);
+  float open = smoothstep(-0.025, 0.035, outside + 0.02 * (threads - 0.5));
+  if (glowing > 0.5) {
+    // Light has no shade on it: all of the iris, brightest about the pupil, and deeper in colour, since what is bright looks paler than it is.
+    float most = max(max(iris.r, max(iris.g, iris.b)), 1e-3);
+    result = vec4(toSrgb(pow(iris / most, vec3(2.2)) * most * mix(1.5, 0.8, smoothstep(0.0, 0.8, outside)) * open * (1.0 - smoothstep(0.86, 1.02, away))), 1.0);
+    return;
+  }
   // Light comes in from above and gathers on the far, lower side.
   iris *= 0.72 + 0.62 * smoothstep(-0.7, 0.8, at.y);
   iris *= mix(1.0, 0.2, smoothstep(0.76, 0.99, away));
-  iris *= smoothstep(pupil - 0.025, pupil + 0.035, away + 0.02 * (threads - 0.5));
+  iris *= open;
 
   float isWhite = smoothstep(0.93, 1.1, away);
   vec3 colour = mix(iris, eyeWhite, isWhite);
   // A soft dark line where the white begins.
   colour *= 1.0 - 0.28 * exp(-pow((away - 1.05) / 0.09, 2.0));
   // The upper lid shades the top of the eye, and both corners lie deep.
-  colour *= mix(0.3, 1.0, smoothstep(-0.95, 0.15, at.y + 0.08 * abs(at.x)));
-  colour *= mix(1.0, 0.72, smoothstep(0.55, 1.0, at.y));
-  colour *= mix(1.0, 0.5, smoothstep(1.35, 2.3, away));
+  colour *= mix(0.3, 1.0, smoothstep(-0.95, 0.15, on.y + 0.08 * abs(on.x)));
+  colour *= mix(1.0, 0.72, smoothstep(0.55, 1.0, on.y));
+  colour *= mix(1.0, 0.5, smoothstep(1.35, 2.3, length(on)));
   result = vec4(toSrgb(colour), 1.0);
 }`;
 

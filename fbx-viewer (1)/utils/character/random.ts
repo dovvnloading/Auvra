@@ -2,6 +2,8 @@ import { ageInYears, ageSetting, isOneWay, type BodyMacros } from './body';
 import type { CharacterKit, KitItemKind, KitItemSlot } from './kit';
 import { GARMENTS, PLAIN_CLOTH, type ClothPattern } from './clothLook';
 import { MAKEUP_COLOURS, PLAIN_SKIN, SCARS } from './detail';
+import { NO_FANTASY } from './fantasy';
+import { folkAtRandom } from './folk';
 import { NO_PIERCINGS, spotOf, twinOf, withPiercing, type FinishId, type JewelId, type Piercing, type PiercingId, type Piercings } from './piercings';
 import { randomTattoos } from './markSets';
 import { BEAD_SETS, NO_BEADS, takesBeads } from './hairBeads';
@@ -24,7 +26,7 @@ import { GEM_COLOURS, GUM_COLOURS, MOST_SEED, TEETH, TOOTH_COLOURS, withCare, ty
  */
 
 /** What a roll changes; the rest of the character stays as it is. */
-export type RollPart = 'person' | 'face' | 'body' | 'hair' | 'clothes' | 'teeth' | 'piercings' | 'tattoos';
+export type RollPart = 'person' | 'face' | 'body' | 'hair' | 'clothes' | 'teeth' | 'piercings' | 'tattoos' | 'fantasy';
 
 export interface RollOptions {
   part: RollPart;
@@ -218,6 +220,8 @@ export const rollRecipe = (kit: CharacterKit, recipe: CharacterRecipe, { part, r
     next.macros[others[0]] = share((1 - most) * split);
     next.macros[others[1]] = share((1 - most) * (1 - split));
   }
+  if (part === 'fantasy') return folkAtRandom(recipe, { random, pick }, strength);
+  if (whole) next.fantasy = NO_FANTASY;
   const { macros } = next;
   const kind = macros.gender < 0.5 ? 'female' : 'male';
 
@@ -394,7 +398,7 @@ export const rollRecipe = (kit: CharacterKit, recipe: CharacterRecipe, { part, r
     };
     if (whole) {
       // What dentists and the years have done, to some.
-      let mouth: TeethLook = { ...teeth, braces: null, care: {} };
+      let mouth: TeethLook = { ...teeth, fangs: 0, sharp: 0, braces: null, care: {} };
       const back = TEETH.filter(({ number }) => number >= 4 && number <= 7);
       const done = (work: ToothWork, chance: number, among = back) => { if (random() < chance) mouth = withCare(mouth, [oneOf(among).id], { work }); };
       if (ageInYears(macros.age) >= 18) {

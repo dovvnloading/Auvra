@@ -11,6 +11,7 @@ import { SOUP } from './tailor/sewing';
 import type { TailoredCloth, TailoredLook } from './tailor/tailored';
 import { CLOTH_PATTERNS, GARMENTS, isUndyed, type ClothLook, type ClothPart, type GarmentPart } from './clothLook';
 import { BEARDS, MOST_STROKES, STUBBLE_PARTS, beardParts } from './detail';
+import { dyedTone, fantasyColourKey, fantasyReliefKey, fantasyValues, pupilValues } from './fantasyShaders';
 import { TUFTS } from './hairLocks';
 import type { CharacterKit, KitItem } from './kit';
 import { MARKS_ACROSS, MARKS_ROUND, MarkPainter } from './markPainter';
@@ -376,11 +377,11 @@ const layersKey = (layers: readonly [string, number][]): string => layers.map(([
 
 /** What each skin picture is painted from but for the marks on it (layersIn has those): a picture whose key has not changed is not painted again. */
 export const skinPictureKey = (look: SkinLook, picture: SkinPicture): string => {
-  const relief = `${look.scalp ? 'haired' : ''}/${layersKey(look.layers)}/${look.old.toFixed(3)}/${look.moles.toFixed(3)}/${look.arrangement}/${look.scars.join()}/${look.holes.map((value) => Math.round(value * 1e4)).join()}/${[look.nature[0], look.nature[3], look.weather[1], look.weather[2], look.worn[1], look.nails[1]].map((value) => value.toFixed(3)).join()}`;
+  const relief = `${look.scalp ? 'haired' : ''}/${layersKey(look.layers)}/${look.old.toFixed(3)}/${look.moles.toFixed(3)}/${look.arrangement}/${look.scars.join()}/${look.holes.map((value) => Math.round(value * 1e4)).join()}/${[look.nature[0], look.nature[3], look.weather[1], look.weather[2], look.worn[1], look.nails[1]].map((value) => value.toFixed(3)).join()}/${fantasyReliefKey(look.fantasy)}`;
   if (picture === 'normal') return `${relief}/${look.gloss.toFixed(3)}`;
   if (picture === 'surface') return `${relief}/${look.gloss.toFixed(3)}/${look.stubble}/${look.beard}`;
   const { hairColour, roots, scalp, flush, freckles, eyeliner, stubble, beard, beardColour, lipstick, eyeshadow, blush, nails, nature, weather, worn } = look;
-  return JSON.stringify([relief, look.tone.toFixed(3), hairColour, roots, scalp, flush, freckles, eyeliner, stubble, beard, stubble || beard ? beardColour : '', nature, weather, worn, ...[lipstick, eyeshadow, blush, nails].map((made) => (made[1] ? made : 0))]);
+  return JSON.stringify([relief, fantasyColourKey(look.fantasy), look.tone.toFixed(3), hairColour, roots, scalp, flush, freckles, eyeliner, stubble, beard, stubble || beard ? beardColour : '', nature, weather, worn, ...[lipstick, eyeshadow, blush, nails].map((made) => (made[1] ? made : 0))]);
 };
 
 /** A colour of make-up in linear light, and how much of it. */
@@ -533,7 +534,7 @@ export class SkinPainter {
       holeKinds.set(look.holes.slice(at * 8 + 4, at * 8 + 8), at * 4);
     }
     const pierced = { holes, holeKinds, holeCount: look.holes.length / 8 };
-    const natural = { nature: look.nature, weather: look.weather, worn: look.worn, polish: madeUp(look.nails) };
+    const natural = { nature: look.nature, weather: look.weather, worn: look.worn, polish: madeUp(look.nails), ...fantasyValues(look.fantasy) };
     const reliefKey = skinPictureKey(look, 'normal');
     const raised = picture === 'colour' && relief.key ? relief.marks : layersIn(this.kit, look.marks, part, 'surface');
     if (picture === 'colour' ? !relief.key : relief.key !== reliefKey || !sameLayers(relief.marks, raised)) {
@@ -568,7 +569,7 @@ export class SkinPainter {
       const all: Values = {
         scalpMap: scalp ?? bench.mixed, mapped: scalp ? 1 : 0,
         skin: bench.mixed, relief: relief.texture, window, rows: -1,
-        hairColour: linear(look.hairColour), roots: look.roots, tone: look.tone, old: look.old, flush: look.flush,
+        hairColour: linear(look.hairColour), roots: look.roots, tone: dyedTone(look.tone, look.fantasy), old: look.old, flush: look.flush,
         freckles: look.freckles, ...marks, ...pierced, beardColour: linear(look.beardColour), ...growth, eyeliner: look.eyeliner,
         lipstick: madeUp(look.lipstick), eyeshadow: madeUp(look.eyeshadow), blush: madeUp(look.blush), ...natural,
       };
@@ -585,17 +586,19 @@ export class SkinPainter {
     return canvas;
   }
 
-  /** Paints both eyes; the canvas is the painter's own, as with `paint`. */
-  paintEyes(look: EyeLook): OffscreenCanvas {
+  /** Paints both eyes, or only what shines of itself in them; the canvas is the painter's own, as with `paint`. */
+  paintEyes(look: EyeLook, glowing = false): OffscreenCanvas {
     const bench = this.start();
     const canvas = this.sized(bench, EYES_SIZE);
     const [inner, outer] = irisColours(look.eyeColour);
+    const [innerRight, outerRight] = irisColours(look.other ?? look.eyeColour);
     const fresh = [0.62, 0.59, 0.56];
     const aged = [0.55, 0.48, 0.38];
     bench.use(FILL_VERTEX, EYES_FRAGMENT, {
       window: SKIN_WINDOWS.body, rows: -1, middles: EYE_MIDDLES, irisSize: IRIS_SIZE,
-      innerColour: linear(inner), outerColour: linear(outer), pupil: 0.34,
-      white: fresh.map((value, at) => value + (aged[at] - value) * look.old), veins: 0.45 + 0.4 * look.old,
+      innerColour: linear(inner), outerColour: linear(outer), innerRight: linear(innerRight), outerRight: linear(outerRight),
+      ...pupilValues(look), glowing: glowing ? 1 : 0,
+      white: look.whites ? linear(look.whites) : fresh.map((value, at) => value + (aged[at] - value) * look.old), veins: 0.45 + 0.4 * look.old,
     });
     bench.fill();
     return canvas;
